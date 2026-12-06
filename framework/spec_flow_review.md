@@ -273,7 +273,7 @@ Chain reading exists only when the executor must follow a link to understand wha
 Cross-file links are acceptable only for:
 
 1. non-essential background context or design rationale
-2. optional skill files that the Agent may choose to load
+2. optional guidance documents that the Agent may choose to load
 3. data references (file paths to specs, truth, evidence) that the Agent needs to read as input — these are not instructions about what to do
 
 A review must find a self-containment finding when a governance file requires the Agent to follow a chain of two or more links to obtain essential phase instructions for the current decision point that should have been stated directly.
@@ -437,7 +437,7 @@ The default scope includes:
    - `<framework-root>/_atoms/**/*.md` (recursive, all atom source files)
 3. framework concept and command rules
    - `<framework-root>/concepts.md`
-   - `<framework-root>/guidance/*/SKILL.md`
+   - `<framework-root>/guidance/*/GUIDE.md`
 4. tooling contract and tooling source
    - `<framework-root>/tooling_execution_policy.md`
    - `<tooling-root>/README.md`
@@ -496,7 +496,7 @@ Local slices review one owner area for internal closure, side effects, contract 
    - reviews `spec_flow_review.md`, `spec_flow_design_review.md`, `governance/review.md`, `governance/review_scope.md`, and `severity_policy.md`
    - verifies review entry meaning, output contracts, finding contracts, and stop behavior
 3. `concept_and_command_policy`
-   - reviews `concepts.md`, `commands.md`, `agent_suggestion_rules.md`, `operations/operation_scope.md`, `operations/update.md`, `validation_cache.md`, and `guidance/*/SKILL.md`
+   - reviews `concepts.md`, `commands.md`, `agent_suggestion_rules.md`, `operations/operation_scope.md`, `operations/update.md`, `validation_cache.md`, and `guidance/*/GUIDE.md`
    - verifies the four commands (next, validate, verify, promote) have defined input, output, and failure behavior per Section 2.4, and verifies that their cache lifecycle is defined by `validation_cache.md`
    - verifies project-instance format-update routing and guidance entry behavior
 4. `truth_and_implementation_gates`
@@ -863,7 +863,7 @@ The output must report at least:
 7. the dynamic slice table and slice statuses, or explicit `none`
 8. the stale slice result
 9. the rule-governance coverage result
-10. the guidance-skill coverage result
+10. the guidance coverage result
 11. the impact-reconciliation coverage result
 12. the tooling coverage result
 13. the project-instance format-update result

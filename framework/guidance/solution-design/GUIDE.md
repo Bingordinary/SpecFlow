@@ -1,13 +1,8 @@
----
-name: solution-design
-description: Use when the goal and scope are clear enough to discuss design, but the solution direction, tradeoffs, affected formal objects, or candidate writeback content are not yet locked.
----
-
 # Solution Design
 
 ## Purpose
 
-Use this skill to compare solution directions before writing candidate truth.
+Use this guidance document to compare solution directions before writing candidate truth.
 
 The design is still discussion-stage material. Only the approved direction written into candidate Spec becomes durable truth.
 

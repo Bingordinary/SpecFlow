@@ -624,7 +624,7 @@ func writeReviewScope(stdout io.Writer, repoRoot, flow string) error {
 	writeList(stdout, "Framework guideline files", scope.FrameworkGuidelineFiles)
 	writeList(stdout, "Command files", scope.CommandFiles)
 	writeList(stdout, "Candidate intent files", scope.CandidateIntentFiles)
-	writeList(stdout, "Guidance skill files", scope.GuidanceSkillFiles)
+	writeList(stdout, "Guidance files", scope.GuidanceFiles)
 	writeList(stdout, "Rule-governance minimum files", scope.RuleGovernanceFiles)
 	writeList(stdout, "Template governance files", scope.TemplateGovernanceFiles)
 	writeList(stdout, "Template entry files", scope.TemplateEntryFiles)

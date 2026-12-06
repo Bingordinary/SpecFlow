@@ -725,7 +725,7 @@ func specFlowReviewBaselineDefinitions() []sliceDefinition {
 			SliceType:      "local",
 			ReviewQuestion: "Does the default governance baseline scope include every required governance input family.",
 			InputFiles: func(scope reviewscope.SpecFlowScope) []string {
-				return union(scope.FrameworkGuidelineFiles, scope.CommandFiles, scope.CandidateIntentFiles, scope.GuidanceSkillFiles, scope.RuleGovernanceFiles, scope.TemplateGovernanceFiles, scope.TemplateEntryFiles, scope.ProjectEntryFiles, scope.SourceRepoEntryExampleFiles, scope.AgentOperabilityFiles, scope.ToolingContractFiles, scope.ToolingSourceFiles, scope.ToolingScriptFiles, scope.ToolingRuntimeFiles)
+				return union(scope.FrameworkGuidelineFiles, scope.CommandFiles, scope.CandidateIntentFiles, scope.GuidanceFiles, scope.RuleGovernanceFiles, scope.TemplateGovernanceFiles, scope.TemplateEntryFiles, scope.ProjectEntryFiles, scope.SourceRepoEntryExampleFiles, scope.AgentOperabilityFiles, scope.ToolingContractFiles, scope.ToolingSourceFiles, scope.ToolingScriptFiles, scope.ToolingRuntimeFiles)
 			},
 		},
 		{
@@ -755,7 +755,7 @@ func specFlowReviewBaselineDefinitions() []sliceDefinition {
 					scope.FrameworkPath("operations/update.md"),
 					scope.FrameworkPath("operations/version.md"),
 					scope.FrameworkPath("validation_cache.md"),
-				}, scope.GuidanceSkillFiles)
+				}, scope.GuidanceFiles)
 			},
 		},
 		{

@@ -1,15 +1,10 @@
----
-name: spec-writeback-guidance
-description: Use when a user-approved guidance conclusion must be written into formal candidate Spec truth, and the executor must choose the legal specFlow writeback route without treating chat as durable truth.
----
-
 # Spec Writeback Guidance
 
 ## Purpose
 
-Use this skill to move approved guidance conclusions into formal specFlow truth.
+Use this guidance document to move approved guidance conclusions into formal specFlow truth.
 
-This skill is a bridge into existing specFlow routing. It does not create a new command family.
+This guidance document is a bridge into existing specFlow routing. It does not create a new command family.
 
 ## Process
 

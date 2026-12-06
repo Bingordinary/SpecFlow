@@ -9,7 +9,7 @@ Normal user-triggered paths:
 
 ## State Model
 
-**File existence is state.** Neither file: create the candidate. Stable only: fork before editing. Both: edit candidate; leave stable unchanged. Candidate only: keep editing it. Promote only after applicable gates pass and the user confirms. Deletion is an ordinary file edit: delete the candidate file (and, to retire a whole unit or rule, its stable file too). No separate removal command or approval protocol.
+**File existence is state.** Neither file: create the candidate. Stable only: fork before editing. Both: edit candidate; leave stable unchanged. Candidate only: keep editing it. Deletion is an ordinary file edit: delete the candidate file (and, to retire a whole unit or rule, its stable file too). No separate removal command or approval protocol.
 
 Units (one independently governed engineering responsibility) live under `docs/specs/units/{stable,candidate}/`; rules (reusable shared constraints) under `docs/specs/rules/{stable,candidate}/`. **Stable** is accepted truth. **Candidate** is proposed truth and the normal editable layer. Stable changes use promote — a **mirror publication**: for the promoted unit the stable file set becomes the candidate file set, so an evidence record the candidate round dropped is removed on promote once it is declared with `--drop-evidence` — except the documented `spec_flow_update` update exception. Caches: `docs/specs/meta/validation/`.
 
@@ -52,7 +52,7 @@ Resolve mode, then read the target row and packages.
 | `spec_flow_update` | Follow `framework/operations/update.md`; only its update procedure may edit stable structure. |
 | `spec_flow_version` | Follow `framework/operations/version.md`. |
 | `issue@{n}` / `issue@{selector}` | Follow `framework/operations/issues.md`. |
-| Design, quality-check, code-review, or completion signal | Read `framework/agent_suggestion_rules.md` before responding. |
+| Design, quality-check, code-review, or completion signal | Read `framework/agent_suggestion_rules.md` before responding. Design guidance: `framework/guidance/using-specflow-guidance/GUIDE.md`. |
 | Adoption intent ("把这几个模块登记一下" / "继续建档") | Follow `framework/operations/adopt.md`. |
 | Bounded-task wording | Follow `framework/operations/operation_scope.md` before editing. |
 | "stuck" / "something is wrong" | Diagnose with `framework/recovery_patterns.md`. |

@@ -346,8 +346,9 @@ func TestFreshTargetResolutionContract(t *testing.T) {
 }
 
 // TestBootstrapContractRequiredContent guards the Bootstrap Contract's
-// identity and key-terms categories (framework/hooks.md §Bootstrap Contract
-// items 1-2): these normative statements stay in the injected bootstrap, and
+// identity and key-terms categories and the design-signal guidance entry in
+// the trigger routing table (framework/hooks.md §Bootstrap Contract items 1-2
+// and item 5): these normative statements stay in the injected bootstrap, and
 // the payload budget counts them.
 func TestBootstrapContractRequiredContent(t *testing.T) {
 	repoRoot := filepath.Join("..", "..", "..")
@@ -359,6 +360,7 @@ func TestBootstrapContractRequiredContent(t *testing.T) {
 	requireText(t, text, "consensus protocol between the user and the agent")
 	requireText(t, text, "independently governed engineering responsibility")
 	requireText(t, text, "reusable shared constraints")
+	requireText(t, text, "framework/guidance/using-specflow-guidance/GUIDE.md")
 }
 
 func bootstrapRouteForTrigger(t *testing.T, section, trigger string) string {

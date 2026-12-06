@@ -22,7 +22,7 @@ type SpecFlowScope struct {
 	FrameworkGuidelineFiles     []string
 	CommandFiles                []string
 	CandidateIntentFiles        []string
-	GuidanceSkillFiles          []string
+	GuidanceFiles               []string
 	RuleGovernanceFiles         []string
 	TemplateGovernanceFiles     []string
 	TemplateEntryFiles          []string
@@ -48,21 +48,21 @@ func CollectDefaultSpecFlowScope(repoRoot string) (SpecFlowScope, error) {
 	if err != nil {
 		return scope, err
 	}
-	guidanceSkillFiles, err := globRelative(repoRoot, scope.FrameworkPath("guidance/*/SKILL.md"))
+	guidanceFiles, err := globRelative(repoRoot, scope.FrameworkPath("guidance/*/GUIDE.md"))
 	if err != nil {
 		return scope, err
 	}
-	if len(frameworkFiles) == 0 || len(guidanceSkillFiles) == 0 {
+	if len(frameworkFiles) == 0 || len(guidanceFiles) == 0 {
 		return scope, fmt.Errorf("default governance files are incomplete")
 	}
 
-	minimumGuidanceSkillFiles := []string{
-		scope.FrameworkPath("guidance/using-specflow-guidance/SKILL.md"),
-		scope.FrameworkPath("guidance/project-framing/SKILL.md"),
-		scope.FrameworkPath("guidance/scope-cutting/SKILL.md"),
-		scope.FrameworkPath("guidance/solution-design/SKILL.md"),
-		scope.FrameworkPath("guidance/design-quality-review/SKILL.md"),
-		scope.FrameworkPath("guidance/spec-writeback-guidance/SKILL.md"),
+	minimumGuidanceFiles := []string{
+		scope.FrameworkPath("guidance/using-specflow-guidance/GUIDE.md"),
+		scope.FrameworkPath("guidance/project-framing/GUIDE.md"),
+		scope.FrameworkPath("guidance/scope-cutting/GUIDE.md"),
+		scope.FrameworkPath("guidance/solution-design/GUIDE.md"),
+		scope.FrameworkPath("guidance/design-quality-review/GUIDE.md"),
+		scope.FrameworkPath("guidance/spec-writeback-guidance/GUIDE.md"),
 	}
 	ruleFiles := []string{
 		scope.FrameworkPath("rule_validate_checklist.md"),
@@ -73,7 +73,7 @@ func CollectDefaultSpecFlowScope(repoRoot string) (SpecFlowScope, error) {
 		scope.FrameworkPath("tooling_execution_policy.md"),
 		scope.ToolingPath("README.md"),
 	}
-	agentOperabilityFiles := collectAgentOperabilityFiles(scope, guidanceSkillFiles, ruleFiles, toolingContractFiles)
+	agentOperabilityFiles := collectAgentOperabilityFiles(scope, guidanceFiles, ruleFiles, toolingContractFiles)
 
 	toolingCmdFiles, err := walkRelativeFiles(repoRoot, scope.ToolingPath("cmd"), ".go")
 	if err != nil {
@@ -103,7 +103,7 @@ func CollectDefaultSpecFlowScope(repoRoot string) (SpecFlowScope, error) {
 	toolingRuntimeFiles := []string{}
 
 	required := append([]string{}, ruleFiles...)
-	required = append(required, minimumGuidanceSkillFiles...)
+	required = append(required, minimumGuidanceFiles...)
 	required = append(required, agentOperabilityFiles...)
 	required = append(required, toolingContractFiles...)
 	required = append(required, toolingSourceFiles...)
@@ -114,7 +114,7 @@ func CollectDefaultSpecFlowScope(repoRoot string) (SpecFlowScope, error) {
 	}
 
 	scope.FrameworkGuidelineFiles = frameworkFiles
-	scope.GuidanceSkillFiles = sortAndDedupe(guidanceSkillFiles)
+	scope.GuidanceFiles = sortAndDedupe(guidanceFiles)
 	scope.RuleGovernanceFiles = ruleFiles
 	scope.AgentOperabilityFiles = agentOperabilityFiles
 	scope.ToolingContractFiles = toolingContractFiles
@@ -170,7 +170,7 @@ func (scope SpecFlowScope) ToolingPath(relPath string) string {
 	return joinPath(scope.ToolingRoot, relPath)
 }
 
-func collectAgentOperabilityFiles(scope SpecFlowScope, guidanceSkillFiles, ruleFiles, toolingContractFiles []string) []string {
+func collectAgentOperabilityFiles(scope SpecFlowScope, guidanceFiles, ruleFiles, toolingContractFiles []string) []string {
 	files := []string{
 		scope.FrameworkPath("concepts.md"),
 		scope.FrameworkPath("commands.md"),
@@ -188,7 +188,7 @@ func collectAgentOperabilityFiles(scope SpecFlowScope, guidanceSkillFiles, ruleF
 		scope.FrameworkPath("spec_flow_review.md"),
 		scope.FrameworkPath("spec_writing_guide.md"),
 	}
-	files = append(files, guidanceSkillFiles...)
+	files = append(files, guidanceFiles...)
 	files = append(files, ruleFiles...)
 	files = append(files, toolingContractFiles...)
 	return sortAndDedupe(files)

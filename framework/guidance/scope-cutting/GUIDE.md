@@ -1,13 +1,8 @@
----
-name: scope-cutting
-description: Use when a requested project or feature is too broad for one candidate round, mixes independent capabilities, or needs a first useful version before formal candidate truth can be written safely.
----
-
 # Scope Cutting
 
 ## Purpose
 
-Use this skill to reduce a broad idea into the smallest useful candidate round.
+Use this guidance document to reduce a broad idea into the smallest useful candidate round.
 
 The output is a discussion-stage scope decision. It becomes durable only after candidate Spec writeback.
 

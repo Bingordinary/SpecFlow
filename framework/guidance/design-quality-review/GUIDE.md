@@ -1,15 +1,10 @@
----
-name: design-quality-review
-description: Use when a discussion-stage design is about to be written into candidate truth and should be checked for goal alignment, scope fit, over-design, unresolved choices, and verifiable success before writeback.
----
-
 # Design Quality Review
 
 ## Purpose
 
-Use this skill before candidate Spec writeback to review the design produced in conversation.
+Use this guidance document before candidate Spec writeback to review the design produced in conversation.
 
-This skill does not review a candidate Spec file.
+This guidance document does not review a candidate Spec file.
 
 ## Review Checks
 

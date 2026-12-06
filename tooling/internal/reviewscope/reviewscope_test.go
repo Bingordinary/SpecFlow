@@ -30,6 +30,9 @@ func TestCollectDefaultSpecFlowScopeSupportsSourceRepoLayout(t *testing.T) {
 	if !containsString(scope.ToolingSourceFiles, "tooling/go.mod") {
 		t.Fatalf("expected local tooling source, got %+v", scope.ToolingSourceFiles)
 	}
+	if !containsString(scope.GuidanceFiles, "framework/guidance/using-specflow-guidance/GUIDE.md") {
+		t.Fatalf("expected the guidance selector in scope, got %+v", scope.GuidanceFiles)
+	}
 	if len(scope.ProjectEntryFiles) != 0 {
 		t.Fatalf("source scope must not require local ignored project entry files, got %+v", scope.ProjectEntryFiles)
 	}
@@ -88,12 +91,12 @@ func writeSourceScopeRepo(t *testing.T, repoRoot string) {
 		"framework/tooling_execution_policy.md",
 		"framework/severity_policy.md",
 		"framework/unit_validate_checks.yaml",
-		"framework/guidance/using-specflow-guidance/SKILL.md",
-		"framework/guidance/project-framing/SKILL.md",
-		"framework/guidance/scope-cutting/SKILL.md",
-		"framework/guidance/solution-design/SKILL.md",
-		"framework/guidance/design-quality-review/SKILL.md",
-		"framework/guidance/spec-writeback-guidance/SKILL.md",
+		"framework/guidance/using-specflow-guidance/GUIDE.md",
+		"framework/guidance/project-framing/GUIDE.md",
+		"framework/guidance/scope-cutting/GUIDE.md",
+		"framework/guidance/solution-design/GUIDE.md",
+		"framework/guidance/design-quality-review/GUIDE.md",
+		"framework/guidance/spec-writeback-guidance/GUIDE.md",
 		"framework/_atoms/README.md",
 		"framework/_atoms/manifest.txt",
 		"framework/_atoms/generate.sh",
