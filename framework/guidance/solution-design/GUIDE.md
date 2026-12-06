@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Use this guidance document to compare solution directions before writing candidate truth.
+Use this interaction guide to compare solution directions before writing candidate truth.
 
 The design is still discussion-stage material. Only the approved direction written into candidate Spec becomes durable truth.
 

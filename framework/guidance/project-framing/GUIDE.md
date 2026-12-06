@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Use this guidance document before writing candidate truth when the project idea is still vague.
+Use this interaction guide before writing candidate truth when the project idea is still vague.
 
 The goal is to clarify the original problem, not to design implementation. The output remains discussion context until written into a candidate Spec through specFlow truth writeback.
 
@@ -38,4 +38,4 @@ Report the framing result in plain language:
 
 1. Do not keep confirmed behavior only in chat once it will constrain implementation.
 2. Do not create a new unit by naming alone; governance routing still decides formal ownership.
-3. Do not write implementation plans from this guidance document.
+3. Do not write implementation plans from this interaction guide.

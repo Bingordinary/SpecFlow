@@ -67,7 +67,7 @@ Default `spec_flow_review` scoped review uses the layered framework structure:
 1. `core/`
 2. `governance/`
 3. `operations/`
-4. guidance documents
+4. interaction guides
 5. templates
 6. tooling contracts and source
 

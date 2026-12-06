@@ -355,6 +355,7 @@ For Question 7, the score basis must explicitly evaluate:
 1. whether the design uses the minimum file surface needed for each phase or requires the executor to read files that contain only meta-governance content not relevant to the current action. For LLM executors, file surface cost is primarily context-window consumption rather than reading effort. Unnecessary file inclusions dilute relevant instructions and reduce available context for code and user input, but reading a few extra paragraphs has negligible cost on its own.
 2. whether rules that could be tool-enforced are implemented in `specflowctl` or left as Agent-discipline-only
 3. whether the design has chain-reading requirements (read file A → A links to file B → B links to file C) for essential instructions. For LLM executors, the primary cost of chain-reading is not reading effort but: (1) each file hop adds a tool-calling round-trip, (2) cross-file instruction inconsistency is harder to detect, (3) interrupted chains (missing file, changed path) cause execution failures. Self-contained instruction packs avoid these costs entirely.
+4. whether the design uses a link-only selector or another avoidable link hop to reach an interaction guide, instead of listing the guide's path, purpose, and trigger in the always-on bootstrap.
 
 `entry_control_chain_check` is mandatory for every `spec_flow_design_review`.
 It judges whether human entry documents and their first-owner links act as executable entry control for an executor without project-specific context.
@@ -370,7 +371,8 @@ The `entry_control_chain_check result` must be one of:
 The check must judge these abstract capabilities:
 
 1. `startup_entry_control`
-   - the hook-injected bootstrap (`framework/concepts.md`) acts as the first control point for governed work; the opening rules (state model, HARD RULES, trigger routing table) make the next action clear
+   - the hook-injected bootstrap (`framework/concepts.md`) acts as the first control point for governed work; the opening rules (state model, HARD RULES, trigger and guide routing) make the next action clear
+   - the bootstrap's guide catalog lists every interaction guide with purpose and trigger; workflow procedures are referenced by their workflows, not the general guide catalog
 2. `first_owner_selection`
    - before any specFlow action or repository mutation, the bootstrap's routing table tells the executor which trigger it faces and which command package it requires (`validate`, `verify`, `promote`)
 3. `owner_only_continuation`

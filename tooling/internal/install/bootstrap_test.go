@@ -11,9 +11,9 @@ import (
 )
 
 // The bootstrap routing contract (framework/hooks.md §Bootstrap Contract): the
-// injected concepts.md carries a trigger routing table whose rows name the
-// command package files for each trigger. These tests assert the closure that
-// makes the bootstrap sufficient as an entry control point.
+// injected concepts.md carries a trigger routing table and a guide catalog whose
+// rows name the command package and guide files for each trigger. These tests
+// assert the closure that makes the bootstrap sufficient as an entry control point.
 
 var bootstrapRoutingSectionStart = "## Trigger Routing"
 
@@ -346,8 +346,8 @@ func TestFreshTargetResolutionContract(t *testing.T) {
 }
 
 // TestBootstrapContractRequiredContent guards the Bootstrap Contract's
-// identity and key-terms categories and the design-signal guidance entry in
-// the trigger routing table (framework/hooks.md §Bootstrap Contract items 1-2
+// identity and key-terms categories and the guide catalog in the trigger and
+// guide routing category (framework/hooks.md §Bootstrap Contract items 1-2
 // and item 5): these normative statements stay in the injected bootstrap, and
 // the payload budget counts them.
 func TestBootstrapContractRequiredContent(t *testing.T) {
@@ -360,7 +360,53 @@ func TestBootstrapContractRequiredContent(t *testing.T) {
 	requireText(t, text, "consensus protocol between the user and the agent")
 	requireText(t, text, "independently governed engineering responsibility")
 	requireText(t, text, "reusable shared constraints")
-	requireText(t, text, "framework/guidance/using-specflow-guidance/GUIDE.md")
+	requireText(t, text, "## Guides")
+	requireText(t, text, "framework/guidance/project-framing/GUIDE.md")
+}
+
+func TestBootstrapGuideCatalogClosure(t *testing.T) {
+	repoRoot := filepath.Join("..", "..", "..")
+	content, err := os.ReadFile(filepath.Join(repoRoot, "framework", "concepts.md"))
+	if err != nil {
+		t.Fatalf("read framework/concepts.md: %v", err)
+	}
+	section := bootstrapGuideSection(t, string(content))
+	seen := map[string]bool{}
+	for _, line := range strings.Split(section, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "|") || strings.Contains(trimmed, "---") {
+			continue
+		}
+		cells := strings.Split(trimmed, "|")
+		if len(cells) < 4 || strings.TrimSpace(cells[2]) == "" {
+			t.Fatalf("guide catalog row is missing a purpose or trigger: %s", trimmed)
+		}
+		for _, match := range bootstrapMarkdownTokenPattern.FindAllStringSubmatch(trimmed, -1) {
+			path := match[1]
+			if !strings.HasPrefix(path, "framework/") {
+				t.Fatalf("guide catalog uses an unqualified markdown path %q: %s", path, trimmed)
+			}
+			info, statErr := os.Stat(filepath.Join(repoRoot, filepath.FromSlash(path)))
+			if statErr != nil {
+				t.Fatalf("guide catalog file %s does not exist: %v", path, statErr)
+			}
+			if info.Size() == 0 {
+				t.Fatalf("guide catalog file %s is empty", path)
+			}
+			seen[path] = true
+		}
+	}
+	for _, required := range []string{
+		"framework/agent_suggestion_rules.md",
+		"framework/recovery_patterns.md",
+		"framework/guidance/project-framing/GUIDE.md",
+		"framework/guidance/scope-cutting/GUIDE.md",
+		"framework/guidance/solution-design/GUIDE.md",
+	} {
+		if !seen[required] {
+			t.Fatalf("guide catalog is missing %s", required)
+		}
+	}
 }
 
 func bootstrapRouteForTrigger(t *testing.T, section, trigger string) string {
@@ -414,6 +460,21 @@ func bootstrapRoutingSection(t *testing.T, content string) string {
 	afterHeading := rest[len(bootstrapRoutingSectionStart):]
 	if end := strings.Index(afterHeading, "\n## "); end >= 0 {
 		return rest[:len(bootstrapRoutingSectionStart)+end]
+	}
+	return rest
+}
+
+func bootstrapGuideSection(t *testing.T, content string) string {
+	t.Helper()
+	const heading = "## Guides"
+	start := strings.Index(content, heading)
+	if start < 0 {
+		t.Fatalf("framework/concepts.md is missing the %q section", heading)
+	}
+	rest := content[start:]
+	afterHeading := rest[len(heading):]
+	if end := strings.Index(afterHeading, "\n## "); end >= 0 {
+		return rest[:len(heading)+end]
 	}
 	return rest
 }

@@ -725,7 +725,7 @@ func specFlowReviewBaselineDefinitions() []sliceDefinition {
 			SliceType:      "local",
 			ReviewQuestion: "Does the default governance baseline scope include every required governance input family.",
 			InputFiles: func(scope reviewscope.SpecFlowScope) []string {
-				return union(scope.FrameworkGuidelineFiles, scope.CommandFiles, scope.CandidateIntentFiles, scope.GuidanceFiles, scope.RuleGovernanceFiles, scope.TemplateGovernanceFiles, scope.TemplateEntryFiles, scope.ProjectEntryFiles, scope.SourceRepoEntryExampleFiles, scope.AgentOperabilityFiles, scope.ToolingContractFiles, scope.ToolingSourceFiles, scope.ToolingScriptFiles, scope.ToolingRuntimeFiles)
+				return union(scope.FrameworkGuidelineFiles, scope.CommandFiles, scope.CandidateIntentFiles, scope.GuideFiles, scope.RuleGovernanceFiles, scope.TemplateGovernanceFiles, scope.TemplateEntryFiles, scope.ProjectEntryFiles, scope.SourceRepoEntryExampleFiles, scope.AgentOperabilityFiles, scope.ToolingContractFiles, scope.ToolingSourceFiles, scope.ToolingScriptFiles, scope.ToolingRuntimeFiles)
 			},
 		},
 		{
@@ -745,17 +745,18 @@ func specFlowReviewBaselineDefinitions() []sliceDefinition {
 		{
 			ID:             "concept_and_command_policy",
 			SliceType:      "local",
-			ReviewQuestion: "Do the session bootstrap, command reference, suggestion rules, operation-scope rules, and cache lifecycle define correct next, validate, verify, and promote behavior.",
+			ReviewQuestion: "Do the session bootstrap, command reference, suggestion rules, guide catalog, operation-scope rules, and cache lifecycle define correct next, validate, verify, and promote behavior.",
 			InputFiles: func(scope reviewscope.SpecFlowScope) []string {
 				return union([]string{
 					scope.FrameworkPath("concepts.md"),
 					scope.FrameworkPath("commands.md"),
 					scope.FrameworkPath("agent_suggestion_rules.md"),
+					scope.FrameworkPath("recovery_patterns.md"),
 					scope.FrameworkPath("operations/operation_scope.md"),
 					scope.FrameworkPath("operations/update.md"),
 					scope.FrameworkPath("operations/version.md"),
 					scope.FrameworkPath("validation_cache.md"),
-				}, scope.GuidanceFiles)
+				}, scope.GuideFiles)
 			},
 		},
 		{

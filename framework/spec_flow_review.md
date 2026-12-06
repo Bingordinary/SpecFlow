@@ -273,10 +273,20 @@ Chain reading exists only when the executor must follow a link to understand wha
 Cross-file links are acceptable only for:
 
 1. non-essential background context or design rationale
-2. optional guidance documents that the Agent may choose to load
+2. optional guides that the Agent may choose to load
 3. data references (file paths to specs, truth, evidence) that the Agent needs to read as input — these are not instructions about what to do
 
 A review must find a self-containment finding when a governance file requires the Agent to follow a chain of two or more links to obtain essential phase instructions for the current decision point that should have been stated directly.
+
+#### Guide Routing
+
+A guide is an interaction document that tells the executor how to interact with the user or specFlow in a situation. A required interaction guide is read when a named signal occurs; an optional discussion guide is read when the user or executor chooses design exploration. Workflow procedures are not guides.
+
+The always-on bootstrap must list every interaction guide's path, purpose, and when to read it. A workflow procedure must be referenced by the workflow step that uses it, not by a general guide catalog. A guide catalog entry must name the guide's path, purpose, and trigger; a separate link-only selector is not an acceptable substitute for the always-on catalog.
+
+#### Avoidable Link Hops
+
+A link hop is justified only when the linked file adds essential routing, judgment, or data. A file whose only content is a list of links is an avoidable indirect reference and a finding. Progressive disclosure for phase procedures remains allowed; a command package reached from its trigger is one hop, not chain reading.
 
 ### 2.12 Tool-Enforcement Boundary
 
@@ -496,9 +506,9 @@ Local slices review one owner area for internal closure, side effects, contract 
    - reviews `spec_flow_review.md`, `spec_flow_design_review.md`, `governance/review.md`, `governance/review_scope.md`, and `severity_policy.md`
    - verifies review entry meaning, output contracts, finding contracts, and stop behavior
 3. `concept_and_command_policy`
-   - reviews `concepts.md`, `commands.md`, `agent_suggestion_rules.md`, `operations/operation_scope.md`, `operations/update.md`, `validation_cache.md`, and `guidance/*/GUIDE.md`
+   - reviews `concepts.md`, `commands.md`, `agent_suggestion_rules.md`, `recovery_patterns.md`, `operations/operation_scope.md`, `operations/update.md`, `validation_cache.md`, and `guidance/*/GUIDE.md`
    - verifies the four commands (next, validate, verify, promote) have defined input, output, and failure behavior per Section 2.4, and verifies that their cache lifecycle is defined by `validation_cache.md`
-   - verifies project-instance format-update routing and guidance entry behavior
+   - verifies project-instance format-update routing and guide catalog behavior: every interaction guide is listed with its purpose and trigger, workflow procedures are owned by their workflows, and no link-only selector hides the catalog
 4. `truth_and_implementation_gates`
    - reviews `spec_writing_guide.md`, `core/promise_model.md`, and `concepts.md`
    - verifies truth ownership, the deployed three-section promise format, promise/acceptance-item separation, and candidate entry rules
@@ -512,10 +522,11 @@ Local slices review one owner area for internal closure, side effects, contract 
    - verifies impact handling and governance-review run-state boundaries
  7. `hook_check`
     - reviews `framework/hooks.md` for internal consistency of the hook system description
-    - verifies `framework/concepts.md` complies with the Bootstrap Contract in `framework/hooks.md`: it contains the required content categories (identity, state model, default editing mode, HARD RULES, trigger routing table, infrastructure) and no phase execution procedures
+    - verifies `framework/concepts.md` complies with the Bootstrap Contract in `framework/hooks.md`: it contains the required content categories (identity, state model, default editing mode, HARD RULES, trigger and guide routing, infrastructure) and no phase execution procedures
     - verifies routing closure: every trigger in the routing table names command package files that exist and are non-empty, and the package files carry that phase's instructions
+    - verifies guide catalog closure: every interaction guide path exists and is non-empty, and every workflow procedure is referenced by its workflow step
     - verifies the payload budget declared in the Bootstrap Contract matches the tooling closure test constants and that `framework/concepts.md` currently satisfies the enforced payload bound
-    - when the review range includes a bootstrap reduction, verifies content conservation: every removed block is present in, or was relocated in the same change to, a command package named by the routing table (no silent semantic loss)
+    - when the review range includes a bootstrap reduction, verifies content conservation: every removed block is present in, or was relocated in the same change to, a command package named by the routing table or a guide named by the guide catalog (no silent semantic loss)
     - verifies the injected-content summary in `framework/hooks.md` agrees with actual `framework/concepts.md` content (no contract drift per Section 2.6)
     - reference: `framework/hooks.md` for the full verification checklist
     - Deployable hook and plugin artifacts are outside the default scope per Section 3 (Scope Boundary for Deployable Artifacts). Consumer-aware path validation (Section 2.15) applies only when the review explicitly targets the installed-project layout.
@@ -523,9 +534,10 @@ Local slices review one owner area for internal closure, side effects, contract 
    - reviews `tooling_execution_policy.md`, `<tooling-root>/README.md`, and in-scope tooling source files
    - verifies tooling necessity, allowed mechanical action surface, forbidden semantic judgment, freshness, and document/source agreement
  9. `agent_operability_local`
-    - reviews `concepts.md`, `commands.md`, `agent_suggestion_rules.md`, `operations/operation_scope.md`, rule-governance files, review policy files, and Spec writing policy files in the current review scope
-    - verifies that `concepts.md` (the hook-injected bootstrap) contains self-contained routing-level instructions: triggers, HARD RULES, state model, and the trigger routing table
+    - reviews `concepts.md`, `commands.md`, `agent_suggestion_rules.md`, `recovery_patterns.md`, `operations/operation_scope.md`, rule-governance files, review policy files, and Spec writing policy files in the current review scope
+    - verifies that `concepts.md` (the hook-injected bootstrap) contains self-contained routing-level instructions: triggers, HARD RULES, state model, the trigger routing table, and the guide catalog
     - verifies that each command package named by the routing table is self-contained for its phase per Section 2.11 (progressive disclosure: entry routing inline, phase procedure in the package)
+    - verifies that every interaction guide is reachable from the bootstrap without a link-only hop, and every workflow procedure is referenced by its workflow step
     - verifies that local slice conclusions did not rely on prior conversation, ordinary term meanings, hidden layout assumptions, or avoidable repeated reading
 10. `sub_agent_prompt_assembly`
     - reviews the sub-agent mission standards: `verification_scope.md` (§Sub-agent Prompt Assembly — generated gate missions and the session report contract), the mission generator and report contract (`tooling/cmd/specflowctl/gate_mission.go`, `tooling/cmd/specflowctl/gate_report_contract.go`), `unit_validate_checklist.md` (10-check protocol), `rule_validate_checklist.md` (rule protocol), `unit_verify_checklist.md` (alignment + quality lens protocol), `operations/issues.md` (Step 3, both layouts), and their referenced checklists
@@ -863,7 +875,7 @@ The output must report at least:
 7. the dynamic slice table and slice statuses, or explicit `none`
 8. the stale slice result
 9. the rule-governance coverage result
-10. the guidance coverage result
+10. the guide coverage result: every interaction guide is cataloged with purpose and trigger, and every workflow procedure is owned by its workflow
 11. the impact-reconciliation coverage result
 12. the tooling coverage result
 13. the project-instance format-update result

@@ -1,6 +1,6 @@
 # Hooks Injection System
 
-SpecFlow injects governance content into agent sessions at startup through a platform-independent hook mechanism. The hook-injected content (`framework/concepts.md`) is the session bootstrap: the primary instruction source that states the operating rules, the state model, and the trigger routing table for all specFlow-governed work.
+SpecFlow injects governance content into agent sessions at startup through a platform-independent hook mechanism. The hook-injected content (`framework/concepts.md`) is the session bootstrap: the primary instruction source that states the operating rules, the state model, the trigger routing table, and the guide catalog for all specFlow-governed work.
 
 This file is the single authoritative reference for the hooks system. It owns two contracts:
 
@@ -17,7 +17,7 @@ Platform hook config (JSON) or plugin
                     └── outputs JSON → injected into agent session context
 ```
 
-The injected content arrives as platform-specific JSON or a plugin-injected session prompt block which the agent runtime loads into the session prompt. The agent does not need to read `framework/concepts.md` from disk — its content is already present in the session context. The bootstrap routes each trigger to its command package, and the agent reads the package files from disk only when a trigger fires.
+The injected content arrives as platform-specific JSON or a plugin-injected session prompt block which the agent runtime loads into the session prompt. The agent does not need to read `framework/concepts.md` from disk — its content is already present in the session context. The bootstrap routes each trigger to its command package and each interaction guide to its guide file; the agent reads those files from disk only when the trigger or guide condition applies.
 
 ## Core Files
 
@@ -25,7 +25,7 @@ The injected content arrives as platform-specific JSON or a plugin-injected sess
 |------|------|
 | `hooks/session-start` | Shell script: reads `framework/concepts.md`, JSON-escapes it, wraps it in a governance preamble, and outputs platform-specific JSON. |
 | `hooks/run-hook.cmd` | Cross-platform polyglot wrapper (valid Windows batch + Unix shell). On Windows, finds Git Bash and delegates the hook script; on Unix, executes it directly. |
-| `framework/concepts.md` | The injected session bootstrap. Contains identity, state model, key terms, default editing mode, HARD RULES, the trigger routing table, and framework identity information. Phase execution procedures are not contained here; they are command packages read on demand. |
+| `framework/concepts.md` | The injected session bootstrap. Contains identity, state model, key terms, default editing mode, HARD RULES, the trigger routing table, the guide catalog, and framework identity information. Phase execution procedures are not contained here; they are command packages and guides read on demand. |
 
 ## Bootstrap Contract
 
@@ -35,14 +35,14 @@ The injected bootstrap (`framework/concepts.md`) must contain the content catego
 2. **State model** — file existence is state; stable/candidate layers; distinct truth roles without an automatic winner; reference priority outside verify; key terms.
 3. **Default editing mode** — read-only requests stay read-only; editing does not grant write permission; fork rules and the spec-first planning requirement (declare the candidate spec and evidence record before code; state the Spec Impact Assessment when no spec change is needed).
 4. **HARD RULES** — read specs before discussing/changing a topic; gates are user-triggered; promote checks the target's applicable gates; quality gates do not edit truth; documented stable deletion/update exceptions stay explicit; never decide divergence alone; stop when unclear; fork through `specflowctl`.
-5. **Trigger routing table** — one row per trigger or behaviorally identical trigger family, with exact syntax, first action, and full command-package paths. Routing row + listed packages (+ `gate-plan` output for full/delta/repair gates) must carry every instruction the step needs.
+5. **Trigger and guide routing** — the trigger routing table (one row per trigger or behaviorally identical trigger family, with exact syntax, first action, and full command-package paths) and the guide catalog (one row per interaction guide with path, purpose, and when to read it). Routing row + listed packages (+ `gate-plan` output for full/delta/repair gates) must carry every instruction the step needs.
 6. **Infrastructure** — `specflowctl` location, framework path convention, and framework identity (installed repository commit and `tooling/fingerprint.txt`).
 
 The bootstrap must not contain phase execution procedures: checklists, coverage sequences, delta/failure-recovery semantics, full command references, disclosure lookup tables, or operation-scope rule bodies. Those are owned by the command package files the routing table names.
 
 **Size budget.** The injected payload (preamble + `framework/concepts.md`) must stay within 9,000 characters. The budget is a 10% margin under the two platform hook-output caps that bind injection: Claude Code caps hook `additionalContext` at 10,000 characters (no setting raises it; oversized output is replaced by a preview and a file path), and Codex spills `additionalContext` above 2,500 tokens by default (`ceil(bytes/4)` ≈ 10,000 bytes). The tooling closure test computes the payload and asserts both bounds; no adapter may raise or disable a platform cap to carry a larger bootstrap.
 
-**Content conservation.** The six categories above must remain present with their normative force intact. Content may leave the bootstrap only in two ways: it is already present in a command package the routing table names, or it is relocated to one in the same change. Silent removal of unique normative content is not allowed — a change that reduces the bootstrap must account for every removed block in the named packages.
+**Content conservation.** The six categories above must remain present with their normative force intact. Content may leave the bootstrap only in two ways: it is already present in a command package the routing table names or a guide the guide catalog names, or it is relocated to one in the same change. Silent removal of unique normative content is not allowed — a change that reduces the bootstrap must account for every removed block in the named packages and guides.
 
 ## Adapter Injection Contract
 
@@ -156,8 +156,9 @@ For each supported platform, the corresponding hook JSON file exists at the inst
 
 ### Bootstrap Content and Routing Closure
 
-- `framework/concepts.md` contains the six Bootstrap Contract content categories (identity, state model, default editing mode, HARD RULES, trigger routing table, infrastructure)
+- `framework/concepts.md` contains the six Bootstrap Contract content categories (identity, state model, default editing mode, HARD RULES, trigger and guide routing, infrastructure)
 - every trigger in the routing table names at least one command package file, and every named package file exists and is non-empty
+- every guide catalog entry names an existing non-empty guide file, and every workflow procedure is referenced by its workflow step
 - the routing table covers the supported trigger set (the deterministic closure test in the tooling asserts the golden trigger set)
 - the bootstrap contains no phase execution procedures (checklist bodies, coverage sequences, delta/failure-recovery semantics, full command reference, disclosure lookup tables, operation-scope rule bodies) — those live in the command package files
 - the trigger-to-package mapping agrees with `framework/commands.md` and the phase documents (no contract drift per `framework/spec_flow_review.md` Section 2.6)

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Use this guidance document to reduce a broad idea into the smallest useful candidate round.
+Use this interaction guide to reduce a broad idea into the smallest useful candidate round.
 
 The output is a discussion-stage scope decision. It becomes durable only after candidate Spec writeback.
 
