@@ -14,6 +14,8 @@ The agent only reacts to these concrete signals:
 | **completion**: "it's done", "lock it in", "finalize", "promote this", "wrap it up", "ship it" | Promote candidate truth | Inspect target type/status. For a unit, read `fresh --unit <name>` first and apply the Rule Publication Prerequisites below. Normal unit requires published bound-rule content plus fresh non-blocking validate+verify (both verify lenses) and a recorded promise state with contract closure `CLOSED`; rule requires validate. Disclose publication blockers, global draft advisories, promise closure, and missing/stale/blocking applicable gates; ask before running gates. Suggest `promote` only when all applicable prerequisites pass. |
 | **stuck**: "something is wrong", "it's broken", "I'm stuck" | Diagnose and recover | Diagnose first: is it a code bug, design flaw, or external blocker? See `framework/recovery_patterns.md`. |
 
+**Project-level design.** When the design signal is project-level — a new project, a destructive refactor, an architecture overhaul, a unit-cut re-plan, or an existing unit framework that no longer matches the product — read `framework/guidance/project-inception/GUIDE.md` before creating or editing a candidate unit. That step asks one question at a time and produces the unit cut; the normal candidate-editing default applies after the unit framework is stable. Do not design unit internals or write code in this step.
+
 Signals classify the user's request; they do not grant extra authority. A request to explain, analyze, or inspect stays read-only even if design is discussed. If the user declines a suggested gate, continue the requested work and do not repeat the suggestion until a new quality/completion signal appears.
 
 ## State Disclosure

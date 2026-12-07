@@ -11,7 +11,7 @@ Normal user-triggered paths:
 
 **File existence is state.** Neither file: create the candidate. Stable only: fork before editing. Both: edit candidate; leave stable unchanged. Candidate only: keep editing it. Deletion is an ordinary file edit: delete the candidate file, or both files to retire the unit/rule. No separate removal command or approval protocol.
 
-Units (one independently governed engineering responsibility) live under `docs/specs/units/{stable,candidate}/`; rules (reusable shared constraints) under `docs/specs/rules/{stable,candidate}/`. **Stable** is accepted truth. **Candidate** is proposed truth and the normal editable layer. Stable changes use promote — a **mirror publication**: for the promoted unit the stable file set becomes the candidate file set, so an evidence record the candidate round dropped is removed on promote once it is declared with `--drop-evidence` — except the documented `spec_flow_update` update exception. Caches: `docs/specs/meta/validation/`.
+Units (one independently governed engineering responsibility) live under `docs/specs/units/{stable,candidate}/`; rules (reusable shared constraints) under `docs/specs/rules/{stable,candidate}/`. **Stable** is accepted truth. **Candidate** is proposed truth and the normal editable layer. Stable changes use promote — a **mirror publication**: for the promoted unit the stable file set becomes the candidate file set — except the documented `spec_flow_update` update exception. Caches: `docs/specs/meta/validation/`.
 
 Code is observed behavior, candidate is proposed intent, stable is prior agreement. None wins automatically. During `verify`, present divergence and let the user decide.
 
@@ -64,6 +64,7 @@ Project entry instructions, not this router, own meta-governance commands.
 | `framework/agent_suggestion_rules.md` | design/quality/code-review/completion response rules |
 | `framework/recovery_patterns.md` | stuck diagnosis and recovery |
 | `framework/guidance/project-framing/GUIDE.md` | clarify unclear goal/user/success |
+| `framework/guidance/project-inception/GUIDE.md` | cut a project into units; new projects, destructive refactors, or a mismatched unit framework |
 | `framework/guidance/scope-cutting/GUIDE.md` | narrow a too-broad request |
 | `framework/guidance/solution-design/GUIDE.md` | choose an unlocked approach |
 
@@ -77,7 +78,7 @@ Project entry instructions, not this router, own meta-governance commands.
 
 **3a. Never resolve divergence yourself.** Follow `framework/unit_verify_checklist.md` Step 7, present the analysis, and wait for the user's decision.
 
-**4. Stop and reassess.** Ask when target, mode, package, permission, or next step is unclear. If execution reveals possible impact on recorded behavior, ownership, rules, acceptance, or implementation permission, pause affected implementation mutations; read-only diagnosis may continue. Read affected units/rules and reassess the request, authorization, and original no-impact basis. Shared files alone do not establish impact; reading or creating a candidate does not expand authorization. Resume through the existing route only when the recorded basis and authorization are clear; ask for missing decisions and apply Rule 3a to divergence. Never invent a substitute audit or reconciliation flow.
+**4. Stop and reassess.** Ask when target, mode, package, permission, or next step is unclear. If execution reveals possible impact on recorded behavior, ownership, rules, acceptance, or implementation permission, pause affected implementation mutations and follow `framework/recovery_patterns.md`; read-only diagnosis may continue. Never invent a substitute audit or reconciliation flow.
 
 **5. Fork only through specflowctl.** Use `specflowctl fork --unit <name>` / `--rule <id>`; never manual `cp`.
 

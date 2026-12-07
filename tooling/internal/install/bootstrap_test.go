@@ -301,23 +301,34 @@ func TestBootstrapGateProceduresRemainInRoutedPackages(t *testing.T) {
 
 func TestBootstrapImpactDiscoveryBoundary(t *testing.T) {
 	repoRoot := filepath.Join("..", "..", "..")
-	for _, name := range []string{"concepts.md", "recovery_patterns.md"} {
-		content, err := os.ReadFile(filepath.Join(repoRoot, "framework", name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		text := strings.ToLower(string(content))
-		for _, required := range []string{
-			"pause affected implementation mutations",
-			"read-only diagnosis may continue",
-			"affected units/rules",
-			"no-impact basis",
-			"shared files alone do not establish impact",
-			"reading or creating a candidate does not expand authorization",
-			"recorded basis and authorization are clear",
-		} {
-			requireText(t, text, required)
-		}
+
+	concepts, err := os.ReadFile(filepath.Join(repoRoot, "framework", "concepts.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conceptsText := strings.ToLower(string(concepts))
+	for _, required := range []string{
+		"pause affected implementation mutations and follow `framework/recovery_patterns.md`",
+		"read-only diagnosis may continue",
+	} {
+		requireText(t, conceptsText, required)
+	}
+
+	recovery, err := os.ReadFile(filepath.Join(repoRoot, "framework", "recovery_patterns.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recoveryText := strings.ToLower(string(recovery))
+	for _, required := range []string{
+		"pause affected implementation mutations",
+		"read-only diagnosis may continue",
+		"affected units/rules",
+		"no-impact basis",
+		"shared files alone do not establish impact",
+		"reading or creating a candidate does not expand authorization",
+		"recorded basis and authorization are clear",
+	} {
+		requireText(t, recoveryText, required)
 	}
 }
 
@@ -400,6 +411,7 @@ func TestBootstrapGuideCatalogClosure(t *testing.T) {
 		"framework/agent_suggestion_rules.md",
 		"framework/recovery_patterns.md",
 		"framework/guidance/project-framing/GUIDE.md",
+		"framework/guidance/project-inception/GUIDE.md",
 		"framework/guidance/scope-cutting/GUIDE.md",
 		"framework/guidance/solution-design/GUIDE.md",
 	} {

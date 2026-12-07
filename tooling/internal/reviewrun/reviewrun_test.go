@@ -1136,6 +1136,7 @@ func createReviewRunRepo(t *testing.T) string {
 		"framework/operations/version.md",
 		"framework/operations/operation_scope.md",
 		"framework/guidance/project-framing/GUIDE.md",
+		"framework/guidance/project-inception/GUIDE.md",
 		"framework/guidance/scope-cutting/GUIDE.md",
 		"framework/guidance/solution-design/GUIDE.md",
 		"framework/_atoms/README.md",

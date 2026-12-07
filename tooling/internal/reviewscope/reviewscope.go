@@ -65,6 +65,7 @@ func CollectDefaultSpecFlowScope(repoRoot string) (SpecFlowScope, error) {
 		scope.FrameworkPath("agent_suggestion_rules.md"),
 		scope.FrameworkPath("recovery_patterns.md"),
 		scope.FrameworkPath("guidance/project-framing/GUIDE.md"),
+		scope.FrameworkPath("guidance/project-inception/GUIDE.md"),
 		scope.FrameworkPath("guidance/scope-cutting/GUIDE.md"),
 		scope.FrameworkPath("guidance/solution-design/GUIDE.md"),
 	}

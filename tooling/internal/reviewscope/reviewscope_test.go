@@ -31,6 +31,7 @@ func TestCollectDefaultSpecFlowScopeSupportsSourceRepoLayout(t *testing.T) {
 		t.Fatalf("expected local tooling source, got %+v", scope.ToolingSourceFiles)
 	}
 	if !containsString(scope.GuideFiles, "framework/guidance/project-framing/GUIDE.md") ||
+		!containsString(scope.GuideFiles, "framework/guidance/project-inception/GUIDE.md") ||
 		!containsString(scope.GuideFiles, "framework/agent_suggestion_rules.md") ||
 		!containsString(scope.GuideFiles, "framework/recovery_patterns.md") {
 		t.Fatalf("expected the guide catalog in scope, got %+v", scope.GuideFiles)
@@ -95,6 +96,7 @@ func writeSourceScopeRepo(t *testing.T, repoRoot string) {
 		"framework/severity_policy.md",
 		"framework/unit_validate_checks.yaml",
 		"framework/guidance/project-framing/GUIDE.md",
+		"framework/guidance/project-inception/GUIDE.md",
 		"framework/guidance/scope-cutting/GUIDE.md",
 		"framework/guidance/solution-design/GUIDE.md",
 		"framework/_atoms/README.md",
