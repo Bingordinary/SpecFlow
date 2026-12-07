@@ -39,6 +39,20 @@ Output fields:
 
 If the output does not explicitly report all seven output fields, the review is not complete.
 
+### Bootstrap Edit Checks
+
+When the input refs include `framework/concepts.md`, `scoped_review` must also:
+
+1. check the Bootstrap Contract in `framework/hooks.md`: the six content categories are present (identity, state model, default editing, HARD RULES, trigger and guide routing, infrastructure), no phase execution procedures are in the bootstrap, and the payload budget is satisfied;
+2. check the clause map required by `framework/hooks.md` §Editing the Bootstrap: every clause that left the bootstrap or lost a carried element has a destination, and the destination carries that clause's normative content;
+3. check routing and guide closure for the affected routes: every affected trigger names an existing non-empty command package, every affected guide catalog entry names an existing non-empty guide, and every workflow procedure touched by the change is referenced by its workflow step;
+4. walk each affected route from the bootstrap alone: a fresh executor must reach the correct first command without reading a second governance file;
+5. for each changed bootstrap statement that claims behavior, cite the owner `file:line` that defines it; a statement with no owner is a finding.
+
+When the input refs include `framework/hooks.md` without `framework/concepts.md`, checks 1 and 2 apply to the contract and the clause map.
+
+Report these checks in `checks performed`. A failed check is a finding; the review cannot conclude `scoped_pass` while one is open.
+
 Every real finding in a scoped review must be written as a short repairable story before trace details.
 The story must let a new maintainer understand the execution path, expected rule behavior, actual gap, possible wrong next step, and smallest correct repair.
 

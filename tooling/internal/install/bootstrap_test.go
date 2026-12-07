@@ -375,6 +375,27 @@ func TestBootstrapContractRequiredContent(t *testing.T) {
 	requireText(t, text, "framework/guidance/project-framing/GUIDE.md")
 }
 
+// TestBootstrapEditingStandardPresent guards the Editing the Bootstrap rules in
+// framework/hooks.md. The standard is the authoring rule for bootstrap edits; a
+// review cannot enforce a rule that has been silently removed.
+func TestBootstrapEditingStandardPresent(t *testing.T) {
+	repoRoot := filepath.Join("..", "..", "..")
+	content, err := os.ReadFile(filepath.Join(repoRoot, "framework", "hooks.md"))
+	if err != nil {
+		t.Fatalf("read framework/hooks.md: %v", err)
+	}
+	text := string(content)
+	for _, required := range []string{
+		"### Editing the Bootstrap",
+		"Keep routing, move procedure",
+		"Compression preserves normative force",
+		"Removal keeps an owner and a pointer",
+		"Record the clause map",
+	} {
+		requireText(t, text, required)
+	}
+}
+
 func TestBootstrapGuideCatalogClosure(t *testing.T) {
 	repoRoot := filepath.Join("..", "..", "..")
 	content, err := os.ReadFile(filepath.Join(repoRoot, "framework", "concepts.md"))

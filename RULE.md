@@ -68,6 +68,16 @@ behavior. See `framework/spec_flow_review.md` Section 2.15 for the authoritative
 deployment-layout rule.
 
 
+## Bootstrap Editing
+
+`framework/concepts.md` is the hook-injected session bootstrap and has a fixed
+payload budget. Before adding, compressing, or removing content in it, read
+`framework/hooks.md` §Editing the Bootstrap. Keep routing-level instructions in
+the bootstrap, move phase procedures to the package or guide the bootstrap names,
+preserve every carried normative element when compressing, and record the clause
+map for every removed or lossy-rewritten clause.
+
+
 ## No Migration Artifacts Rule
 
 Any change to stored state — paths, formats, schemas, identifiers — ships with

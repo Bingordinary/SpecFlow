@@ -44,6 +44,17 @@ The bootstrap must not contain phase execution procedures: checklists, coverage 
 
 **Content conservation.** The six categories above must remain present with their normative force intact. Content may leave the bootstrap only in two ways: it is already present in a command package the routing table names or a guide the guide catalog names, or it is relocated to one in the same change. Silent removal of unique normative content is not allowed — a change that reduces the bootstrap must account for every removed block in the named packages and guides.
 
+### Editing the Bootstrap
+
+The content-conservation rule above says what may leave the bootstrap. This section says how to decide what leaves, how to shorten what stays, and how the change proves it.
+
+1. **Keep routing, move procedure.** Keep a block when it changes the next action, a write permission, or a route that the executor must choose from the bootstrap alone. Move a block to the phase package or guide named by its routing row or guide catalog entry when the block only matters after that route is chosen: checklists, coverage sequences, delta/failure-recovery semantics, full command references, disclosure lookup tables, and operation-scope rule bodies. A block that is neither required by the six categories above nor owned by a named package or guide does not belong in the bootstrap.
+2. **Compression preserves normative force.** A shortened sentence keeps the elements it originally carried — typically subject, condition, action, exception, and consequence. Dropping a carried element is a removal, not a compression.
+3. **Removal keeps an owner and a pointer.** A removed or moved block must already exist in, or move in the same change to, the command package named by the routing table or the guide named by the guide catalog. The destination must be the owner that the decision point reads. When the bootstrap still decides whether to enter that phase, keep a routing-level statement naming the destination.
+4. **Record the clause map.** The change description names each clause that leaves the bootstrap or loses a carried element, with its destination (`file` or `file:section`). A review verifies each destination; a clause without a destination is an unsupported removal.
+
+This applies to source-repository development. An installed project receives the bootstrap from SpecFlow and does not author it.
+
 ## Adapter Injection Contract
 
 This contract is runtime-neutral. It defines what any platform adapter must guarantee when delivering the bootstrap; it does not prescribe how a platform injects. Platform implementations remain independent.
@@ -163,7 +174,7 @@ For each supported platform, the corresponding hook JSON file exists at the inst
 - the bootstrap contains no phase execution procedures (checklist bodies, coverage sequences, delta/failure-recovery semantics, full command reference, disclosure lookup tables, operation-scope rule bodies) — those live in the command package files
 - the trigger-to-package mapping agrees with `framework/commands.md` and the phase documents (no contract drift per `framework/spec_flow_review.md` Section 2.6)
 - the bootstrap stays within the Bootstrap Contract size budget — the tooling closure test computes the injected payload (preamble + `framework/concepts.md`) and asserts the character budget and the Codex `ceil(bytes/4) ≤ 2,500` bound
-- when a change reduces the bootstrap, every removed block is present in, or was relocated in the same change to, a command package named by the routing table (content conservation — no silent semantic loss)
+- when a change edits the bootstrap, the Editing the Bootstrap rules hold: removed blocks and clauses that lost a carried element are present in, or were relocated in the same change to, the owner the decision point reads, and the change records a clause map (content conservation — no silent semantic loss)
 
 ### Adapter Injection Contract
 
