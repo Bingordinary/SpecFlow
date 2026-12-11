@@ -25,9 +25,9 @@ type SweptRun struct {
 }
 
 // SweptTarget identifies one durable per-target record group reclaimed (or
-// reclaimable) by the sweep: the validation cache directory and the
-// publication baseline of a unit or rule whose spec file no longer exists in
-// either layer.
+// reclaimable) by the sweep: the validation cache directory, the pending
+// judgments, and the publication baseline of a unit or rule whose spec file no
+// longer exists in either layer.
 type SweptTarget struct {
 	Kind string // "unit" | "rule"
 	Name string
@@ -149,9 +149,10 @@ func SweepOrphanedState(repoRoot string) (SweepResult, error) {
 }
 
 // sweepDurableTarget removes one retired target's durable per-target records:
-// its validation cache directory (validate/verify caches and promise state)
-// and its publication baseline. The path is proven inside the durable tree
-// before anything is deleted; a target name was validated at collection time.
+// its validation cache directory (validate/verify caches and promise state),
+// its pending judgments, and its publication baseline. The path is proven
+// inside the durable tree before anything is deleted; a target name was
+// validated at collection time.
 func sweepDurableTarget(repoRoot string, target SweptTarget) error {
 	cacheRel := filepath.Join("docs/specs/meta/validation", target.Kind, target.Name)
 	canonical, err := repopath.Canonical(repoRoot, cacheRel)
@@ -160,6 +161,13 @@ func sweepDurableTarget(repoRoot string, target SweptTarget) error {
 	}
 	if err := os.RemoveAll(filepath.Join(repoRoot, filepath.FromSlash(canonical))); err != nil {
 		return err
+	}
+	for _, gate := range []string{GateValidate, GateVerify} {
+		for _, layer := range []string{TargetCandidate, TargetStable} {
+			if err := DeletePendingTarget(repoRoot, gate, target.Kind, target.Name, layer); err != nil {
+				return err
+			}
+		}
 	}
 	return baseline.RemoveBaseline(repoRoot, target.Kind, target.Name)
 }
@@ -378,13 +386,16 @@ func collectSweep(repoRoot string) (SweepResult, error) {
 
 // collectOrphanTargets lists the durable per-target state whose target no
 // longer exists in either spec layer. It reads the validation cache tree
-// (docs/specs/meta/validation/{unit,rule}/{name}) and the baseline tree
-// (docs/specs/meta/baseline/{unit,rule}/{name}.yaml). An entry whose name is
-// not a valid target name is left alone: unprovable state is never deleted.
-// Shared judgment records under docs/specs/meta/validation/judgments/ are
-// never listed — they are shared across units and are reclaimed by
-// gate-finalize's history cleanup, not by target deletion. It also lists the
-// deferred findings whose owner unit is gone, which can never be disposed.
+// (docs/specs/meta/validation/{unit,rule}/{name}), the pending-judgment tree
+// (meta/pending_judgments/{gate}/{unit,rule}/{name}/{layer}), and the baseline
+// tree (docs/specs/meta/baseline/{unit,rule}/{name}.yaml). A pending-only
+// target — an open run whose accepted judgments were captured before its spec
+// was deleted — is a retired target too. An entry whose name is not a valid
+// target name is left alone: unprovable state is never deleted. Shared
+// judgment records under docs/specs/meta/validation/judgments/ are never
+// listed — they are shared across units and are reclaimed by gate-finalize's
+// history cleanup, not by target deletion. It also lists the deferred findings
+// whose owner unit is gone, which can never be disposed.
 func collectOrphanTargets(repoRoot string) ([]SweptTarget, []string, error) {
 	seen := map[string]bool{}
 	var targets []SweptTarget
@@ -417,6 +428,31 @@ func collectOrphanTargets(repoRoot string) ([]SweptTarget, []string, error) {
 				} else if !entry.IsDir() {
 					continue
 				}
+				if specpaths.ValidateTargetName(kind, name) != nil {
+					continue
+				}
+				if targetSpecExists(repoRoot, kind, name) {
+					continue
+				}
+				add(kind, name)
+			}
+		}
+	}
+	for _, gate := range []string{GateValidate, GateVerify} {
+		for _, kind := range []string{"unit", "rule"} {
+			dir, err := localstate.Path(repoRoot, PendingDirectory, gate, kind)
+			if err != nil {
+				return nil, nil, fmt.Errorf("resolve pending judgments for %s %s: %w", gate, kind, err)
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil && !os.IsNotExist(err) {
+				return nil, nil, fmt.Errorf("read pending judgments for %s %s: %w", gate, kind, err)
+			}
+			for _, entry := range entries {
+				if !entry.IsDir() {
+					continue
+				}
+				name := entry.Name()
 				if specpaths.ValidateTargetName(kind, name) != nil {
 					continue
 				}
@@ -506,11 +542,11 @@ func collectMetaStrays(repoRoot string) ([]string, error) {
 	return strays, nil
 }
 
-// knownMetaDirectory reports whether a directory name is one of the four
+// knownMetaDirectory reports whether a directory name is one of the
 // declared local-state directories.
 func knownMetaDirectory(name string) bool {
 	switch name {
-	case "gate_runs", "operations", "plan_inputs", "governance_review":
+	case "gate_runs", "operations", "plan_inputs", "governance_review", "pending_judgments":
 		return true
 	}
 	return false

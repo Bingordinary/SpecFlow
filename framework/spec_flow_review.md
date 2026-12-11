@@ -381,8 +381,8 @@ The reviewer must verify the scenario inventory is complete with a deterministic
 2. **Context and motivation** — the mission answers "why now, where am I in the flow" (owning command, execution shape, output consumer). Session missions must declare that the assigned key batch is deterministic and the result is independent of execution order (sequential or parallel); validate session missions additionally declare the required execution shape — the sub-agent does not hold the writing context and the main agent does not re-litigate its verdicts. The declaration is an instruction to the executor, not a claim that independence was verified (see `framework/verification_scope.md` §Guarantee Boundary).
 3. **Terminology entry** — every framework term that appears in the mission has a definition or a source reference in the mission (fine-grained: one-line definition plus source). An undefined term is a finding.
 4. **Protocol location** — the generated mission points to the gate checklist and, for the final synthesis, the fixed synthesis items and severity policy; it does not replace semantic rules with a summary.
-5. **Permission boundary** — the mission states the read-only permission and the prohibitions (no file modification, no state-changing commands, no further sub-agent launch).
-6. **Output contract** — the mission states its output format and failure path, and the stated output format agrees with the unified report skeleton (drift against `report_skeleton` is handled under Section 2.6).
+5. **Permission boundary** — the mission states the repository-content read-only permission, the single write exception (its own report at the mission's Report path and the mission's one `gate-submit` command), and the prohibitions (no repository-content modification, no other state-changing commands, no further sub-agent launch).
+6. **Output contract** — the mission states its output format, its failure path, and the failure path's return channel: the reviewer returns the incomplete-completion line to the coordinator and never writes or submits it as a report. The stated output format agrees with the unified report skeleton (drift against `report_skeleton` is handled under Section 2.6).
 7. **Zero-guessing** — the mission text contains no point whose correct execution requires executor inference. Any "the executor must guess" point is a finding.
 
 **Review method:**
@@ -397,7 +397,7 @@ The reviewer must verify the scenario inventory is complete with a deterministic
    - Each exercise uses a distinct fixture so a static example cannot confirm itself.
 3. **Escalation (optional)** — when a checkpoint is in doubt on a produced mission or prompt, hand the product to an independent executor for a trial run (analogous to `entry_robustness_probe`); record the probe method and whether the executor could start work without guessing.
 
-**Boundary:** the exercise proves the tool can generate a usable mission; it does not prove the main agent actually launches an independent read-only session. Common defects found in the exercises must be fixed in the generator or the non-gate prompt rules.
+**Boundary:** the exercise proves the tool can generate a usable mission; it does not prove the main agent actually launches an independent repository-content read-only session. Common defects found in the exercises must be fixed in the generator or the non-gate prompt rules.
 
 ### 2.17 Protocol Fingerprint Integrity
 

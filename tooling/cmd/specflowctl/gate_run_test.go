@@ -4578,6 +4578,43 @@ func TestGateRunRuleValidateCandidateFailWritesFailureRecord(t *testing.T) {
 	}
 }
 
+// TestFreshBlockingNeedsDecisionStopsRepair pins the blocking-decision half of
+// the fresh advice: a failure record carrying a P1 needs_decision finding must
+// tell the user to decide, not advise the ordinary P0/P1 repair path.
+func TestFreshBlockingNeedsDecisionStopsRepair(t *testing.T) {
+	repoRoot := createCLITestRepo(t)
+	rulePath := "docs/specs/rules/candidate/b_rule_http.md"
+	grWriteFile(t, repoRoot, rulePath, "---\nid: b_rule_http\nscope: unit\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n")
+
+	runID := grPlan(t, repoRoot, "--gate", "validate", "--rule", "b_rule_http", "--target", "candidate")
+	var b strings.Builder
+	for c := 1; c <= 6; c++ {
+		if c == 6 {
+			fmt.Fprintf(&b, "6. %s: FAIL — rule body contradicts the declared constraint\n", grCheckNames["6"])
+			continue
+		}
+		fmt.Fprintf(&b, "%d. %s: PASS — checked\n", c, grCheckNames[fmt.Sprint(c)])
+	}
+	for c := 1; c <= 6; c++ {
+		fmt.Fprintf(&b, "check-%d: %s: Constraint\n", c, rulePath)
+	}
+	fmt.Fprintf(&b, "[P1] %s:5 — rule body contradicts the declared constraint (needs_decision)\n", rulePath)
+	fmt.Fprintf(&b, "Finding affects: %s = 6\n", grRunFindingID(runID, gaterun.SessionID(grSessionKeys(mustLoadRun(t, repoRoot, runID), "checks")), 1))
+	grSubmitOK(t, repoRoot, runID, "checks", b.String())
+	grFinalizeOK(t, repoRoot, runID, "--result", "fail", "--p0-count", "0", "--p1-count", "1")
+
+	freshOut, err := freshRun(t, repoRoot, "--rule", "b_rule_http")
+	if err != nil {
+		t.Fatalf("fresh failed: %v", err)
+	}
+	if !strings.Contains(freshOut, "awaiting user decision") {
+		t.Fatalf("expected a blocking decision to stop the repair advice, got:\n%s", freshOut)
+	}
+	if strings.Contains(freshOut, "resolve P0/P1") {
+		t.Fatalf("a needs_decision finding must not be advised as an ordinary P0/P1 repair, got:\n%s", freshOut)
+	}
+}
+
 // TestPromoteRuleBlockedAdvisesFullConfirmation pins the rule recovery path on
 // the promote surface: a BLOCKED rule cache recovers with the full
 // confirmation run, never with a partial run the planner rejects.
@@ -4598,7 +4635,7 @@ func TestPromoteRuleBlockedAdvisesFullConfirmation(t *testing.T) {
 	for c := 1; c <= 6; c++ {
 		fmt.Fprintf(&b, "check-%d: %s: Constraint\n", c, rulePath)
 	}
-	fmt.Fprintf(&b, "[P0] %s:5 — rule body contradicts the declared constraint (needs_decision)\n", rulePath)
+	fmt.Fprintf(&b, "[P0] %s:5 — rule body contradicts the declared constraint (actionable)\n", rulePath)
 	fmt.Fprintf(&b, "Finding affects: %s = 6\n", grRunFindingID(runID, gaterun.SessionID(grSessionKeys(mustLoadRun(t, repoRoot, runID), "checks")), 1))
 	grSubmitOK(t, repoRoot, runID, "checks", b.String())
 	grFinalizeOK(t, repoRoot, runID, "--result", "fail", "--p0-count", "0", "--p1-count", "1")
@@ -4991,7 +5028,7 @@ func TestValidateCrossFailedItemHasBlockingFinding(t *testing.T) {
 		"Cross item: coverage_scope = PASS — checked\n" +
 		"Cross item: cross_unit_cohesion = PASS — checked\n" +
 		"Cross-check: 2/3 FAIL — blocking cross finding\n" +
-		"[P1] cross — combined design violates a constraint\n" +
+		"[P1] cross — combined design violates a constraint (actionable)\n" +
 		"Finding affects: " + id + " = 2\n" +
 		"cross: " + main + ": Description\n"
 	for _, check := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"} {

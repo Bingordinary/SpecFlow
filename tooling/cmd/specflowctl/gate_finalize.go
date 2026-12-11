@@ -214,9 +214,26 @@ func finalizeGateRun(absRoot, runID, now string, stdout io.Writer) error {
 		}
 	}
 
+	// One accepted report is one evidence artifact. A pending import projects
+	// that report onto one single-key session per coverage key, so rendering
+	// the accepted sessions verbatim would repeat the same report once per
+	// projected key. Render each report digest once; the checks and finding
+	// sets still come from every accepted session.
 	var body strings.Builder
-	for i, rep := range reports {
-		if i > 0 {
+	seenReports := map[string]bool{}
+	for _, rep := range reports {
+		digest := ""
+		if rep.result != nil {
+			digest = rep.result.ReportDigest
+		}
+		if digest == "" {
+			digest = reportDigest(rep.text)
+		}
+		if seenReports[digest] {
+			continue
+		}
+		seenReports[digest] = true
+		if body.Len() > 0 {
 			body.WriteString("\n\n")
 		}
 		body.WriteString(strings.TrimRight(rep.text, "\n"))
@@ -480,6 +497,12 @@ func finalizeGateRun(absRoot, runID, now string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "Self-check: FRESH (result: %s, whole-file content of %d file(s) unchanged)\n", result, len(entries))
 	}
 
+	// The published cache/failure record is now the durable baseline for this
+	// target. Pending judgments are superseded. Clear them before the run is
+	// consumed, so a cleanup failure leaves the run loadable for a retry.
+	if err := gaterun.DeletePendingForRun(absRoot, run); err != nil {
+		return fmt.Errorf("%v — the cache at %s was written and is valid, but pending judgments could not be cleared; re-run gate-finalize --run %s", err, relToRepo(absRoot, writtenPath), run.RunID)
+	}
 	if err := gaterun.Consume(absRoot, run); err != nil {
 		return fmt.Errorf("%v — the cache at %s was written and is valid, but the run state could not be concluded and removed", err, relToRepo(absRoot, writtenPath))
 	}
@@ -861,6 +884,7 @@ func updateDeferredLedger(absRoot string, run *gaterun.Run, outcome *gateOutcome
 			SourceUnit:   run.TargetName,
 			SourceRun:    run.RunID,
 			Severity:     finding.Severity,
+			Resolution:   finding.Resolution,
 			Text:         finding.Text,
 			Detail:       finding.Detail,
 			SourceKey:    finding.SourceKey,
@@ -1031,12 +1055,19 @@ func deriveGateOutcome(run *gaterun.Run, reports []reportRef) (*gateOutcome, err
 			for i := range run.CarriedResults {
 				findings = append(findings, resultFindings(&run.CarriedResults[i])...)
 			}
-			out.Findings = findings
+			merged, err := mergeFindingsByID(findings)
+			if err != nil {
+				return nil, err
+			}
+			out.Findings = merged
+		}
+		if out.Findings == nil {
+			out.Findings = []gaterun.Finding{}
 		}
 		digestState, err := json.Marshal(struct {
 			LogicalStatus map[string]string `json:"logical_status"`
 			Findings      []gaterun.Finding `json:"findings"`
-		}{LogicalStatus: out.EffectiveStatus, Findings: findings})
+		}{LogicalStatus: out.EffectiveStatus, Findings: out.Findings})
 		if err != nil {
 			return nil, fmt.Errorf("encode clean synthesis state: %w", err)
 		}
@@ -1148,19 +1179,7 @@ func deriveRuleOutcome(run *gaterun.Run, reports []reportRef, out *gateOutcome) 
 		}
 		carriedKeys[key] = true
 	}
-	findingIndex := map[string]int{}
-	addCarriedFinding := func(finding gaterun.Finding) {
-		if index, ok := findingIndex[finding.ID]; ok {
-			keys := findingKeySet(out.Findings[index])
-			for key := range findingKeySet(finding) {
-				keys[key] = true
-			}
-			out.Findings[index].AffectedKeys = sortedFindingKeys(keys, out.Findings[index].SourceKey)
-			return
-		}
-		findingIndex[finding.ID] = len(out.Findings)
-		out.Findings = append(out.Findings, finding)
-	}
+	var findings []gaterun.Finding
 	for i := range run.CarriedResults {
 		result := &run.CarriedResults[i]
 		for key, status := range result.EffectiveStatus {
@@ -1175,9 +1194,7 @@ func deriveRuleOutcome(run *gaterun.Run, reports []reportRef, out *gateOutcome) 
 			}
 			out.EffectiveStatus[key] = status
 		}
-		for _, finding := range resultFindings(result) {
-			addCarriedFinding(finding)
-		}
+		findings = append(findings, resultFindings(result)...)
 	}
 	for key := range carriedKeys {
 		if _, ok := out.EffectiveStatus[key]; !ok {
@@ -1194,15 +1211,13 @@ func deriveRuleOutcome(run *gaterun.Run, reports []reportRef, out *gateOutcome) 
 			}
 			out.EffectiveStatus[key] = statusForVerdict(verdict)
 		}
-		for _, finding := range resultFindings(report.result) {
-			if index, ok := findingIndex[finding.ID]; ok {
-				out.Findings[index] = finding
-			} else {
-				findingIndex[finding.ID] = len(out.Findings)
-				out.Findings = append(out.Findings, finding)
-			}
-		}
+		findings = append(findings, resultFindings(report.result)...)
 	}
+	merged, err := mergeFindingsByID(findings)
+	if err != nil {
+		return err
+	}
+	out.Findings = merged
 	for _, key := range gaterun.RuleValidateChecks() {
 		if _, ok := out.EffectiveStatus[key]; !ok {
 			return fmt.Errorf("rule validate outcome has no logical status for check %q", key)

@@ -441,6 +441,12 @@ func TestCleanReclaimsRunWithDeadEvidence(t *testing.T) {
 	if err := os.Remove(p); err != nil {
 		t.Fatal(err)
 	}
+	// The imported session state covers the code key without the record. Remove
+	// it as well so the run is back to the dead-evidence shape this test
+	// describes: an uncovered code key bound to a missing record.
+	if err := os.RemoveAll(filepath.Join(root, "meta", "gate_runs", second, "sessions")); err != nil {
+		t.Fatal(err)
+	}
 	stdout.Reset()
 	if err := runClean([]string{"--repo-root", root, "--dry-run"}, &stdout, &stderr); err != nil {
 		t.Fatal(err)
@@ -454,5 +460,42 @@ func TestCleanReclaimsRunWithDeadEvidence(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "meta", "gate_runs", second)); !os.IsNotExist(err) {
 		t.Fatal("clean did not delete the dead-evidence run")
+	}
+}
+
+// TestCleanReclaimsPendingOnlyTarget pins the pending-store half of the
+// retired-target sweep: a target can be gone from both spec layers while its
+// only remaining local state is the accepted judgments under
+// meta/pending_judgments/. Those records belong to the retired target and must
+// be reclaimed with its other durable records, even when no cache or baseline
+// ever existed.
+func TestCleanReclaimsPendingOnlyTarget(t *testing.T) {
+	root := createCLITestRepo(t)
+	grEnableMissionLayout(t, root)
+	main := grWriteSpec(t, root, "auth")
+
+	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
+	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+		"1":                  {main + ": Description"},
+		gaterun.ClarityCheck: {main + ": all"},
+	}))
+
+	pendingDir := filepath.Join(root, "meta", "pending_judgments", "validate", "unit", "auth", "candidate")
+	if _, err := os.Stat(pendingDir); err != nil {
+		t.Fatalf("the accepted session did not write a pending judgment: %v", err)
+	}
+
+	// Retire the target. The run, the pending judgment, and the spec are now
+	// the only evidence that the target existed, and no cache or baseline was
+	// ever written.
+	if err := os.Remove(main); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if err := runClean([]string{"--repo-root", root}, &stdout, &stderr); err != nil {
+		t.Fatalf("clean: %v\n%s", err, stderr.String())
+	}
+	if _, err := os.Stat(pendingDir); !os.IsNotExist(err) {
+		t.Fatalf("clean left the retired target's pending judgments behind: %v\n%s", err, stdout.String())
 	}
 }

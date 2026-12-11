@@ -128,10 +128,10 @@ func parseSessionReport(absRoot string, run *gaterun.Run, spec *gaterun.SessionS
 		// Session report contract).
 		for i, extracted := range extractFindings(report) {
 			// The unified finding format carries a resolution label on the
-			// entry line (framework/_atoms/misc/report_skeleton.md); cross
-			// reports author new findings in the cross synthesis format,
-			// which has no label.
-			if spec.Kind != gaterun.SessionKindCross && !resolutionLabelRe.MatchString(extracted.text) {
+			// entry line (framework/_atoms/misc/report_skeleton.md); the final
+			// synthesis's new findings use the same label so a blocking
+			// needs_decision finding reaches the failure record and fresh.
+			if !resolutionLabelRe.MatchString(extracted.text) {
 				return nil, fmt.Errorf("finding [%s] %s carries no resolution label (`(actionable)` or `(needs_decision)`)", extracted.severity, extracted.text)
 			}
 			sourceKey := ""
@@ -142,11 +142,12 @@ func parseSessionReport(absRoot string, run *gaterun.Run, spec *gaterun.SessionS
 				sourceKey = spec.CheckKeys[0]
 			}
 			out.Findings = append(out.Findings, gaterun.Finding{
-				ID:        fmt.Sprintf("%s/%s/F%d", run.RunID, spec.SessionID, i+1),
-				Severity:  extracted.severity,
-				Text:      extracted.text,
-				Detail:    extracted.detail,
-				SourceKey: sourceKey,
+				ID:         fmt.Sprintf("%s/%s/F%d", run.RunID, spec.SessionID, i+1),
+				Severity:   extracted.severity,
+				Resolution: extracted.resolution,
+				Text:       extracted.text,
+				Detail:     extracted.detail,
+				SourceKey:  sourceKey,
 			})
 		}
 	}
@@ -379,9 +380,10 @@ func stringInList(values []string, want string) bool {
 }
 
 type extractedFinding struct {
-	severity string
-	text     string
-	detail   string
+	severity   string
+	resolution string
+	text       string
+	detail     string
 }
 
 // findingStatement returns the finding's entry line without its trailing
@@ -390,6 +392,21 @@ type extractedFinding struct {
 // the finding, not which problem it is.
 func findingStatement(text string) string {
 	return strings.TrimSpace(resolutionLabelRe.ReplaceAllString(strings.TrimSpace(text), ""))
+}
+
+// findingResolution reads the mechanical resolution label from a finding entry
+// line. An absent label is empty; the session parser rejects it for every new
+// finding, including the final synthesis.
+func findingResolution(text string) string {
+	trimmed := strings.TrimSpace(text)
+	switch {
+	case strings.HasSuffix(trimmed, "(needs_decision)"):
+		return "needs_decision"
+	case strings.HasSuffix(trimmed, "(actionable)"):
+		return "actionable"
+	default:
+		return ""
+	}
 }
 
 // extractFindings captures the canonical finding line and its contiguous
@@ -421,9 +438,10 @@ func extractFindings(report string) []extractedFinding {
 			i = j
 		}
 		out = append(out, extractedFinding{
-			severity: match[1],
-			text:     strings.TrimSpace(match[2]),
-			detail:   strings.Join(block, "\n"),
+			severity:   match[1],
+			resolution: findingResolution(match[2]),
+			text:       strings.TrimSpace(match[2]),
+			detail:     strings.Join(block, "\n"),
 		})
 	}
 	return out
@@ -795,11 +813,12 @@ func parseItemMismatch(run *gaterun.Run, spec *gaterun.SessionSpec, item string,
 	detail := fmt.Sprintf("[%s] %s — verify mismatch analysis (%s)\n  problem: %s\n  evidence:%s\n  impact: %s\n%s\n  root_cause: %s\n  direction: %s (confidence: %s)",
 		severity, item, resolution, analysis["Problem"], evidenceRendered.String(), analysis["Impact"], fixBlock, analysis["Root cause"], direction, strings.ToLower(analysis["Confidence"]))
 	return &gaterun.Finding{
-		ID:        fmt.Sprintf("%s/%s/F%d", run.RunID, spec.SessionID, index),
-		Severity:  severity,
-		Text:      "verify mismatch analysis for " + item,
-		Detail:    detail,
-		SourceKey: item,
+		ID:         fmt.Sprintf("%s/%s/F%d", run.RunID, spec.SessionID, index),
+		Severity:   severity,
+		Resolution: resolution,
+		Text:       "verify mismatch analysis for " + item,
+		Detail:     detail,
+		SourceKey:  item,
 	}, nil
 }
 

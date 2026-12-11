@@ -82,6 +82,8 @@ A fresh cache always means a complete-coverage run passed relative to the declar
 
 While the user works through findings one by one, every decision point must restate the dynamic progress: "this is finding {n} of {N} remaining", where {N} is recomputed at each decision point from the current known state — the initial findings list minus findings already confirmed resolved, including any the user fixed and a re-check has confirmed. Never reuse the original list index, because a single fix can resolve several findings at once. Findings the user touched but has not re-checked stay pending confirmation and still count as unresolved until a re-check confirms them.
 
+A **blocking P0/P1 `needs_decision` finding** is a hard stop for user input. Present the decision and its options, and do not edit the candidate, plan a repair, or run `revalidate`/`reverify` until the user answers. A **P2/P3 `needs_decision` finding** is a non-blocking advisory: list it with the findings, but do not stop the gate or turn it into a repair loop.
+
 ## Example Conversations
 
 > User: "I want to design user authentication" (design signal)

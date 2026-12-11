@@ -89,7 +89,7 @@ func submitGateSession(absRoot, runID, sessionID string, keys []string, reportPa
 		}
 		for _, key := range keys {
 			if owner, ok := covered[key]; ok {
-				return fmt.Errorf("coverage key %q is already covered by accepted session %q — an accepted judgment cannot be replaced; plan a new run if it must change", key, owner)
+				return fmt.Errorf("coverage key %q is already covered by accepted session %q — an accepted judgment cannot be replaced in this run; finalize this run, or plan a full/delta run with `--rerun` naming this key (for unit validate, any check in its group) to force a fresh execution", key, owner)
 			}
 		}
 	}
@@ -218,6 +218,9 @@ func submitGateSession(absRoot, runID, sessionID string, keys []string, reportPa
 	})
 	if err := gaterun.PublishPublic(absRoot, run, spec, state); err != nil {
 		return reject(err.Error())
+	}
+	if err := gaterun.SavePendingForSession(absRoot, run, spec, state); err != nil {
+		return fmt.Errorf("record pending judgment: %w", err)
 	}
 	if err := gaterun.SaveSessionState(absRoot, run, state); err != nil {
 		return err

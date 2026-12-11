@@ -581,14 +581,21 @@ func ValidateSpecBasis(root string, run *Run, anchors []string) error {
 	return nil
 }
 
-// SaveJudgment persists one conclusion's record. carriedRows is non-nil only
-// when a carried unit-scan record is rewritten without re-running its scan:
-// the record's merged row pins are then the authoritative row set, while
-// result.Rows holds the original session's assigned rows (a row-scoped run
-// reports only its subset). Rebuilding the pins from that subset would
-// misread carried rows as missing (framework/validation_cache.md §Unit-scan
-// row bookkeeping → Delta scope).
+// SaveJudgment persists one conclusion's record.
 func SaveJudgment(root string, run *Run, ck CoverageKey, result *SessionResult, report string, refs []judgments.Binding, carriedRows []judgments.RowPin) (judgments.Reference, error) {
+	return emitJudgmentRecord(root, run, ck, result, report, refs, carriedRows, func(record judgments.Record) (judgments.Reference, error) {
+		return judgments.Save(root, record)
+	})
+}
+
+// emitJudgmentRecord builds one conclusion's judgment record and hands it to
+// save. The canonical judgment store and the durable pending store share this
+// derivation, so a pending result and a finalized record can never disagree
+// about the evidence a key depends on. carriedRows is non-nil only when a
+// carried unit-scan record is rewritten without re-running its scan: the
+// record's merged row pins are then the authoritative row set, while
+// result.Rows holds the original session's assigned rows.
+func emitJudgmentRecord(root string, run *Run, ck CoverageKey, result *SessionResult, report string, refs []judgments.Binding, carriedRows []judgments.RowPin, save func(judgments.Record) (judgments.Reference, error)) (judgments.Reference, error) {
 	layer := run.Target
 	unit := ck.Unit
 	kind := ck.Kind
@@ -604,6 +611,10 @@ func SaveJudgment(root string, run *Run, ck CoverageKey, result *SessionResult, 
 		kind = judgments.Unit
 		subject = ck.Unit
 	}
+	if kind == SessionKindChecks {
+		kind = PendingKindChecks
+		subject = ck.Key
+	}
 	inputs := coverageReadRefs(root, run, ck)
 	var owned []string
 	if unit != "" {
@@ -615,21 +626,52 @@ func SaveJudgment(root string, run *Run, ck CoverageKey, result *SessionResult, 
 			owned = append(owned, record.Path)
 		}
 	}
+	checksMode := ck.Kind == SessionKindChecks
+	checkKeys := map[string]bool{}
+	if checksMode {
+		for _, key := range run.ReportKeys(ck) {
+			checkKeys[key] = true
+		}
+	}
 	copyResult := *result
-	copyResult.Verdicts = map[string]string{ck.Key: result.Verdicts[ck.Key]}
 	copyResult.Findings = nil
 	copyResult.Observations = nil
 	copyResult.ObservationDispositions = nil
-	copyResult.EffectiveStatus = nil
-	if status, ok := result.EffectiveStatus[ck.Key]; ok {
-		copyResult.EffectiveStatus = map[string]string{ck.Key: status}
+	if checksMode {
+		// A unit validate group's verdict is its per-check verdict map. The
+		// group key is only the coverage/record key; the report's check keys
+		// stay the machine-readable verdict keys the finalizer consumes.
+		copyResult.Verdicts = map[string]string{}
+		for key, verdict := range result.Verdicts {
+			if checkKeys[key] {
+				copyResult.Verdicts[key] = verdict
+			}
+		}
+		copyResult.EffectiveStatus = map[string]string{}
+		for key, status := range result.EffectiveStatus {
+			if checkKeys[key] {
+				copyResult.EffectiveStatus[key] = status
+			}
+		}
+		copyResult.Analysis = map[string]string{}
+		for key, analysis := range result.Analysis {
+			if checkKeys[key] {
+				copyResult.Analysis[key] = analysis
+			}
+		}
+	} else {
+		copyResult.Verdicts = map[string]string{ck.Key: result.Verdicts[ck.Key]}
+		copyResult.EffectiveStatus = nil
+		if status, ok := result.EffectiveStatus[ck.Key]; ok {
+			copyResult.EffectiveStatus = map[string]string{ck.Key: status}
+		}
+		copyResult.Analysis = nil
+		if analysis, ok := result.Analysis[ck.Key]; ok {
+			copyResult.Analysis = map[string]string{ck.Key: analysis}
+		}
 	}
 	copyResult.Dispositions = nil
 	copyResult.Ownerships = nil
-	copyResult.Analysis = nil
-	if analysis, ok := result.Analysis[ck.Key]; ok {
-		copyResult.Analysis = map[string]string{ck.Key: analysis}
-	}
 	copyResult.SpecBasis = nil
 	if ck.Kind == SessionKindDesign || ck.Kind == SessionKindArchitecture {
 		if basis, ok := result.SpecBasis[ck.Key]; ok {
@@ -662,6 +704,15 @@ func SaveJudgment(root string, run *Run, ck CoverageKey, result *SessionResult, 
 		}
 	}
 	for _, f := range result.Findings {
+		if checksMode {
+			for key := range checkKeys {
+				if findingCoversKey(f, key) {
+					copyResult.Findings = append(copyResult.Findings, f)
+					break
+				}
+			}
+			continue
+		}
 		if f.SourceKey == ck.Key {
 			copyResult.Findings = append(copyResult.Findings, f)
 		}
@@ -747,6 +798,15 @@ func SaveJudgment(root string, run *Run, ck CoverageKey, result *SessionResult, 
 	}
 	var recordRows []judgments.RowPin
 	recordVerdict := result.Verdicts[ck.Key]
+	if checksMode {
+		recordVerdict = "PASS"
+		for key := range checkKeys {
+			if strings.EqualFold(result.Verdicts[key], "FAIL") {
+				recordVerdict = "FAIL"
+				break
+			}
+		}
+	}
 	switch ck.Kind {
 	case SessionKindCode:
 		// A public record's invalidation surface is the conclusion's own
@@ -915,6 +975,18 @@ func SaveJudgment(root string, run *Run, ck CoverageKey, result *SessionResult, 
 		if err := checkUnitScanFindingCoverage(recordRows, len(copyResult.Findings), ck.Key); err != nil {
 			return judgments.Reference{}, err
 		}
+	case SessionKindChecks:
+		// A unit validate check-group verdict is holistic over the group's
+		// objects. Its durable pin is the group's read surface: while every
+		// file it read is byte-identical, the group judgment can be carried
+		// across a replanned run. The object-level delta planner can narrow a
+		// re-run further; this pin is deliberately conservative and never
+		// carries a verdict over changed content.
+		for _, p := range coverageReadRefs(root, run, ck) {
+			if err := addWholeFile(p); err != nil {
+				return judgments.Reference{}, err
+			}
+		}
 	default:
 		return judgments.Reference{}, fmt.Errorf("no record inputs are defined for session kind %q", ck.Kind)
 	}
@@ -926,14 +998,14 @@ func SaveJudgment(root string, run *Run, ck CoverageKey, result *SessionResult, 
 	if err != nil {
 		return judgments.Reference{}, err
 	}
-	record := judgments.Record{Version: judgments.RecordVersion, Kind: kind, Unit: unit, Subject: subject, Coverage: []string{ck.Key}, Inputs: normalized, Dependencies: deps, Rows: recordRows, References: refs, Protocol: run.ProtocolForSessionKind(ck.Kind), Verdict: recordVerdict, Result: data, Report: report, ReportDigest: judgments.Digest([]byte(report)), SourceRun: run.RunID}
+	record := judgments.Record{Version: judgments.RecordVersion, Kind: kind, Unit: unit, Subject: subject, Coverage: []string{ck.Key}, Inputs: normalized, Dependencies: deps, Rows: recordRows, References: refs, Protocol: recordStandard(run, ck), Verdict: recordVerdict, Result: data, Report: report, ReportDigest: judgments.Digest([]byte(report)), SourceRun: run.RunID}
 	if kind == judgments.Item {
 		record.SpecContext, err = judgments.SpecContext(root, unit, layer)
 		if err != nil {
 			return judgments.Reference{}, err
 		}
 	}
-	return judgments.Save(root, record)
+	return save(record)
 }
 
 // itemSurfaceFiles resolves one acceptance item's declared code surface to the
@@ -976,6 +1048,85 @@ func itemSurfaceFiles(root string, run *Run, item string) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// KeyResult projects a multi-key session result onto one coverage key. It is
+// the same projection the finalized judgment path uses: the key's verdict,
+// effective status, findings whose source or affected set includes the key, and
+// the key-specific analysis/spec basis. Public observations are retained only
+// for a code key; every other kind carries dispositions rather than facts.
+func KeyResult(ck CoverageKey, original *SessionResult) SessionResult {
+	result := *original
+	verdict := original.Verdicts[ck.Key]
+	status, ok := original.EffectiveStatus[ck.Key]
+	if !ok {
+		status = statusForVerdict(verdict)
+	}
+	if ck.Kind != SessionKindCode {
+		result.Observations = nil
+	}
+	result.Verdicts = map[string]string{ck.Key: verdict}
+	result.EffectiveStatus = map[string]string{ck.Key: status}
+	result.Findings = nil
+	for _, finding := range original.Findings {
+		if findingCoversKey(finding, ck.Key) {
+			finding.SourceKey = ck.Key
+			finding.AffectedKeys = nil
+			result.Findings = append(result.Findings, finding)
+		}
+	}
+	if analysis, ok := original.Analysis[ck.Key]; ok {
+		result.Analysis = map[string]string{ck.Key: analysis}
+	} else {
+		result.Analysis = nil
+	}
+	if basis, ok := original.SpecBasis[ck.Key]; ok {
+		result.SpecBasis = map[string][]string{ck.Key: basis}
+	} else {
+		result.SpecBasis = nil
+	}
+	result.Dispositions = nil
+	result.Ownerships = nil
+	return result
+}
+
+func findingCoversKey(finding Finding, key string) bool {
+	if finding.SourceKey == key {
+		return true
+	}
+	for _, affected := range finding.AffectedKeys {
+		if affected == key {
+			return true
+		}
+	}
+	return false
+}
+
+func statusForVerdict(verdict string) string {
+	switch verdict {
+	case "FAIL", "MISMATCH", "unacceptable":
+		return "fail"
+	default:
+		return "pass"
+	}
+}
+
+// PendingKindChecks names the pending record kind for a unit validate check
+// group. It is not a canonical judgment kind: validate groups publish a cache,
+// not judgment records.
+const PendingKindChecks = "checks"
+
+// recordStandard returns the judging standard bound to one coverage key's
+// report kind. Unit validate binds one fingerprint per coverage group; verify
+// binds one per session class; rule validate uses the single run protocol.
+func recordStandard(run *Run, ck CoverageKey) string {
+	if run.Gate == GateValidate && run.TargetKind == TargetKindUnit && ck.Kind == SessionKindChecks {
+		if standard := run.Standards[ck.Key]; standard != "" {
+			return standard
+		}
+		return run.Protocol
+	}
+	return run.ProtocolForSessionKind(ck.Kind)
 }
 
 func RecordForKey(run *Run, key string) (judgments.Binding, bool) {

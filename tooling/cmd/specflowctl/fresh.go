@@ -895,6 +895,16 @@ func gatePassed(status gateStatus) bool {
 func gateAdvice(command, targetKind, repoRoot, targetName string, status gateStatus, repairOnly, failureRecord bool) string {
 	switch status {
 	case gateStale, gateBlocked:
+		baseline, err := validationcache.ReadGateBaseline(repoRoot, targetKind, targetName, command)
+		if err == nil && baseline.Exists {
+			if decisions, derr := gaterun.BlockingDecisionFindings(baseline); derr == nil && len(decisions) > 0 {
+				ids := make([]string, 0, len(decisions))
+				for _, finding := range decisions {
+					ids = append(ids, finding.ID)
+				}
+				return fmt.Sprintf("-> awaiting user decision: %s (blocking; no repair until the user answers)", strings.Join(ids, ", "))
+			}
+		}
 		if targetKind == "rule" {
 			recovery := validationcache.RecoveryCommand(command, targetKind, targetName)
 			if status == gateBlocked || failureRecord {
@@ -902,7 +912,6 @@ func gateAdvice(command, targetKind, repoRoot, targetName string, status gateSta
 			}
 			return fmt.Sprintf("-> required: %s (the full confirmation run — rules have no partial run)", recovery)
 		}
-		baseline, err := validationcache.ReadGateBaseline(repoRoot, targetKind, targetName, command)
 		if err != nil {
 			return fmt.Sprintf("-> required: %s@%s (full run — the baseline cannot be read: %v; a partial run cannot carry its judgments)", command, targetName, err)
 		}

@@ -462,7 +462,7 @@ func reportContractFor(run *gaterun.Run, session *gaterun.SessionSpec) gateRepor
 	if !gaterun.IsAlignmentKind(session.Kind) {
 		finding := "[P1] <location> — <finding> (actionable|needs_decision)\n  problem: <problem>\n  evidence: <evidence>\n  impact: <impact>\n  fix: <repair>"
 		if session.Kind == gaterun.SessionKindCross {
-			finding = "[P1] <location> — <new cross finding>\n  problem: <problem>\n  evidence: <evidence>\n  impact: <impact>\n  fix: <repair>\nFinding affects: <new_finding_id> = <check_key>"
+			finding = "[P1] <location> — <new cross finding> (actionable|needs_decision)\n  problem: <problem>\n  evidence: <evidence>\n  impact: <impact>\n  fix: <repair>   # or decision: <choice> with options: for needs_decision\nFinding affects: <new_finding_id> = <check_key>"
 		}
 		if gaterun.IsQualityKind(session.Kind) {
 			finding = ""

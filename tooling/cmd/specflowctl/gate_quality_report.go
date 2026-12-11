@@ -206,8 +206,12 @@ func parseQualitySessionReport(absRoot string, run *gaterun.Run, spec *gaterun.S
 			}
 			findingNo++
 			finding := gaterun.Finding{
-				ID:       fmt.Sprintf("%s/%s/F%d", run.RunID, spec.SessionID, findingNo),
-				Severity: extracted.severity, Text: extracted.text, Detail: extracted.detail, SourceKey: block.Key,
+				ID:         fmt.Sprintf("%s/%s/F%d", run.RunID, spec.SessionID, findingNo),
+				Severity:   extracted.severity,
+				Resolution: extracted.resolution,
+				Text:       extracted.text,
+				Detail:     extracted.detail,
+				SourceKey:  block.Key,
 			}
 			// Code-block observations become the file's public record;
 			// design and architecture findings drive the unit's gate.

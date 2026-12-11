@@ -284,7 +284,7 @@ func TestBootstrapGateProceduresRemainInRoutedPackages(t *testing.T) {
 		"specflowctl next --unit <name>",
 		"including items that a delta/repair run might carry",
 		"including files already in the declared code surface",
-		"The coordinator does not submit that text as a session report",
+		"does not write or submit a report",
 		"extends the open run in place",
 		"only the uncovered key re-missions with the extended refs",
 		"only when `gate-status` reports next action `finalize`",

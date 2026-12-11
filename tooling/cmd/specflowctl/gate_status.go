@@ -169,6 +169,12 @@ func writeRunStatus(stdout io.Writer, absRoot string, run *gaterun.Run) error {
 	fmt.Fprintf(stdout, "Sessions (%d accepted, %d pending, %d rejected, %d over capacity):\n", accepted, pending, rejected, overCapacity)
 	for _, state := range states {
 		line := fmt.Sprintf("  %s | %s — keys: %s", state.Status, state.SessionID, strings.Join(state.Keys, ", "))
+		if state.ImportedFrom != "" {
+			line += " — imported from " + state.ImportedFrom
+		}
+		if state.MissionedAt != "" && state.Status != gaterun.SessionAccepted && state.Status != gaterun.SessionOverCapacity && state.Status != gaterun.SessionNotRequired {
+			line += " — missioned at " + state.MissionedAt
+		}
 		if n := len(state.Attempts); n > 0 {
 			last := state.Attempts[n-1]
 			line += fmt.Sprintf(" — attempt %d %s", last.Attempt, last.Status)
@@ -211,7 +217,7 @@ func gateNextStep(run *gaterun.Run, states []*gaterun.SessionState, uncovered []
 			for _, batch := range batches {
 				commands = append(commands, fmt.Sprintf("`specflowctl gate-mission --run %s --keys %s --format prompt`", run.RunID, strings.Join(batch, ",")))
 			}
-			hint = fmt.Sprintf("batch these uncovered keys into sessions: %s (the commands of one lens and kind may be joined into a single session — joining never widens the read surface), then submit each report: `specflowctl gate-submit --run %s --session <id> --keys <keys> --report PATH`", strings.Join(commands, "; "), run.RunID)
+			hint = fmt.Sprintf("batch these uncovered keys into sessions: %s (the commands of one lens and kind may be joined into a single session — joining never widens the read surface); each reviewer writes its report and submits it with the mission's `gate-submit` command, and the coordinator verifies the accepted state with `specflowctl gate-status --run %s`", strings.Join(commands, "; "), run.RunID)
 		}
 		if len(splitKeys) > 0 {
 			split := fmt.Sprintf("split these keys into smaller sessions of the same lens and mission each — a session declared its assigned batch over capacity: %s", strings.Join(splitKeys, ", "))
@@ -222,7 +228,7 @@ func gateNextStep(run *gaterun.Run, states []*gaterun.SessionState, uncovered []
 		}
 		return hint
 	case "synthesize":
-		return fmt.Sprintf("relationships to check or findings to dispose — generate the final synthesis: `specflowctl gate-mission --run %s --final --format prompt`, then submit it: `specflowctl gate-submit --run %s --session cross --keys cross --report PATH`", run.RunID, run.RunID)
+		return fmt.Sprintf("relationships to check or findings to dispose — generate the final synthesis: `specflowctl gate-mission --run %s --final --format prompt`; the reviewer writes the report and submits it", run.RunID)
 	case "none":
 		return "none — this run is audit-only"
 	}

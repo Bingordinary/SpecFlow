@@ -160,7 +160,7 @@ func resolveCrossFindings(input, cross []gaterun.Finding, dispositions []gaterun
 	var inputOrder []string
 	for _, finding := range input {
 		if prior, ok := inputByID[finding.ID]; ok {
-			if prior.Severity != finding.Severity || prior.Text != finding.Text || prior.Detail != finding.Detail || prior.SourceKey != finding.SourceKey {
+			if prior.Severity != finding.Severity || prior.Resolution != finding.Resolution || prior.Text != finding.Text || prior.Detail != finding.Detail {
 				return nil, fmt.Errorf("input finding %q has conflicting canonical content", finding.ID)
 			}
 			keys := findingKeySet(prior)
@@ -387,4 +387,34 @@ func sortedFindingKeys(keys map[string]bool, sourceKey string) []string {
 	}
 	sort.Strings(values)
 	return values
+}
+
+// mergeFindingsByID treats accepted-session findings as one set keyed by the
+// run-scoped finding id. A pending import decomposes one multi-check validate
+// session into single-key sessions, so a finding that affects several checks
+// arrives once per imported key. The durable outcome must retain it once and
+// keep the union of its affected keys; otherwise counts and advisory carry
+// double. Conflicting content under one id is a mechanical inconsistency and
+// fails closed.
+func mergeFindingsByID(findings []gaterun.Finding) ([]gaterun.Finding, error) {
+	index := map[string]int{}
+	merged := make([]gaterun.Finding, 0, len(findings))
+	for _, finding := range findings {
+		if i, ok := index[finding.ID]; ok {
+			prior := merged[i]
+			if prior.Severity != finding.Severity || prior.Resolution != finding.Resolution ||
+				prior.Text != finding.Text || prior.Detail != finding.Detail {
+				return nil, fmt.Errorf("finding %q has conflicting content across accepted sessions", finding.ID)
+			}
+			keys := findingKeySet(prior)
+			for key := range findingKeySet(finding) {
+				keys[key] = true
+			}
+			merged[i].AffectedKeys = sortedFindingKeys(keys, prior.SourceKey)
+			continue
+		}
+		index[finding.ID] = len(merged)
+		merged = append(merged, finding)
+	}
+	return merged, nil
 }

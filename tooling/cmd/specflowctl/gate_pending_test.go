@@ -1,0 +1,315 @@
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/gaterun"
+)
+
+// TestValidateReplanImportsOnlyCompleteCheckGroups pins the whole-group import
+// rule for unit validate: a delta group session may judge only the objects
+// that re-ran, so its pending record can be a proper subset of the group's
+// check keys. It is safe to import when the new plan carries the missing
+// checks; it must re-run the group when the new plan requires them. Before the
+// fix, a full replan imported the partial external record as the whole group,
+// and the pass cache either lacked checks 6/9 or the cross closure defaulted
+// them to pass.
+func TestValidateReplanImportsOnlyCompleteCheckGroups(t *testing.T) {
+	root := createCLITestRepo(t)
+	grEnableMissionLayout(t, root)
+	rulePath := "docs/specs/rules/candidate/b_rule_auth.md"
+	grWriteFile(t, root, rulePath, e2eRuleContent("Must use TLS."))
+	grWriteSpecItems(t, root, "auth", "none", "b_rule_auth", []string{"auth.core"})
+	main := "docs/specs/units/candidate/unit_auth.md"
+	desc := main + ": Description"
+	accept := main + ": Acceptance Items"
+
+	fullID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
+	grSubmitValidateSessions(t, root, fullID, main)
+	grFinalizeOK(t, root, fullID)
+
+	// External-only change: only checks 7/8 read the rule, so a delta session
+	// judges exactly those checks and 6/9 carry from the baseline.
+	grWriteFile(t, root, rulePath, e2eRuleContent("Must use mutual TLS."))
+	deltaID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--mode", "delta")
+	deltaRun := mustLoadRun(t, root, deltaID)
+	if got := strings.Join(coverageKeysOf(deltaRun), ","); got != "external" {
+		t.Fatalf("external-only coverage = %s, want external", got)
+	}
+	grSubmitOK(t, root, deltaID, "external", grDependenciesReport(map[string][]string{
+		"6": {accept},
+		"7": {desc},
+		"8": {desc},
+	}))
+	partial, err := grLoadSessionState(root, deltaRun, "external")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(partial.Result.Verdicts) != 2 || partial.Result.Verdicts["7"] == "" || partial.Result.Verdicts["8"] == "" {
+		t.Fatalf("fixture did not produce the expected partial external judgment: %+v", partial.Result.Verdicts)
+	}
+
+	// A delta replan still carries 6/9, so the same partial record covers the
+	// checks this plan requires and must remain importable.
+	deltaReplan := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--mode", "delta", "--replace-open")
+	imported, err := grLoadSessionState(root, mustLoadRun(t, root, deltaReplan), "external")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if imported.Status != gaterun.SessionAccepted {
+		t.Fatalf("the partial record must import when the new plan carries the missing checks: %+v", imported)
+	}
+
+	// A full replan requires all ten checks. The partial record cannot close
+	// the external group, so the group must re-run.
+	fullReplan := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--replace-open")
+	fullRun := mustLoadRun(t, root, fullReplan)
+	if len(fullRun.CarriedKeys) != 0 {
+		t.Fatalf("a full plan must carry no checks, got %v", fullRun.CarriedKeys)
+	}
+	replanned, err := grLoadSessionState(root, fullRun, "external")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replanned.Status == gaterun.SessionAccepted {
+		t.Fatalf("the partial record closed the external group in a full plan: %+v", replanned)
+	}
+
+	grSubmitValidateSessions(t, root, fullReplan, main)
+	grFinalizeOK(t, root, fullReplan)
+	cache := grReadCache(t, root, "docs/specs/meta/validation/unit/auth/validate_result.md")
+	for _, check := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"} {
+		if !strings.Contains(cache, `"`+check+`":"`) {
+			t.Fatalf("logical status map is missing check %q:\n%s", check, cache)
+		}
+	}
+}
+
+// TestFullPlanRerunForcesExecutionInsteadOfImportingPending pins the explicit
+// force-execution override on a full plan: replacing an open run normally
+// imports an accepted pending judgment, but --rerun must keep the named key (a
+// unit validate check forces its whole group) out of the import so the plan
+// actually executes it.
+func TestFullPlanRerunForcesExecutionInsteadOfImportingPending(t *testing.T) {
+	root := createCLITestRepo(t)
+	grEnableMissionLayout(t, root)
+	main := grWriteSpec(t, root, "auth")
+
+	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
+	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+		"1":                  {main + ": Description"},
+		gaterun.ClarityCheck: {main + ": all"},
+	}))
+
+	importedID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
+	imported, err := grLoadSessionState(root, mustLoadRun(t, root, importedID), "document")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if imported.Status != gaterun.SessionAccepted {
+		t.Fatalf("a plain full replacement did not import the accepted document judgment: %+v", imported)
+	}
+
+	forcedID, err := grPlanRaw(root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--rerun", "1")
+	if err != nil {
+		t.Fatalf("a full plan with --rerun was rejected: %v", err)
+	}
+	forced, err := grLoadSessionState(root, mustLoadRun(t, root, forcedID), "document")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if forced.Status == gaterun.SessionAccepted {
+		t.Fatalf("--rerun did not force the document group to execute: %+v", forced)
+	}
+}
+
+// TestFullPlanRejectsUnknownRerunKey pins the fail-closed side of the full-plan
+// override: a typo must reject the plan instead of being silently ignored while
+// a matching pending judgment is imported.
+func TestFullPlanRejectsUnknownRerunKey(t *testing.T) {
+	root := createCLITestRepo(t)
+	grWriteSpec(t, root, "auth")
+	if _, err := grPlanRaw(root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--rerun", "99"); err == nil || !strings.Contains(err.Error(), "not a unit validate check") {
+		t.Fatalf("an unknown full-plan --rerun key must fail closed, got %v", err)
+	}
+}
+
+// TestReplacingAcceptedSynthesisDisclosesDerivedConclusion pins the cross
+// session's replacement contract: it has no pending record, so it does not
+// protect the run, but a replacement plan must say that its accepted synthesis
+// is a derived conclusion and will be re-derived.
+func TestReplacingAcceptedSynthesisDisclosesDerivedConclusion(t *testing.T) {
+	root := createCLITestRepo(t)
+	grEnableMissionLayout(t, root)
+	main := grWriteSpec(t, root, "auth")
+
+	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--relationships", "cross_unit_cohesion")
+	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+		"1":                  {main + ": Description"},
+		gaterun.ClarityCheck: {main + ": all"},
+	}))
+	grSubmitOK(t, root, runID, "design", grValidateReport([]string{"2", "3", "4"}, map[string][]string{
+		"2": {main + ": Description"},
+		"3": {main + ": Acceptance Items"},
+		"4": {main + ": Description"},
+	}))
+	grSubmitOK(t, root, runID, "acceptance", grValidateReport([]string{"5"}, map[string][]string{
+		"5": {main + ": Acceptance Items"},
+	}))
+	grSubmitOK(t, root, runID, "external", grDependenciesReport(map[string][]string{
+		"6": {main + ": Acceptance Items"},
+		"7": {main + ": Description"},
+		"8": {main + ": Description"},
+	}))
+	grSubmitOK(t, root, runID, "cross", grCrossReport(main, "Description"))
+
+	var out, errOut bytes.Buffer
+	if err := runGatePlan([]string{
+		"--repo-root", root,
+		"--gate", "validate",
+		"--unit", "auth",
+		"--target", "candidate",
+		"--relationships", "none",
+	}, &out, &errOut); err != nil {
+		t.Fatalf("replacement plan: %v (%s)", err, errOut.String())
+	}
+	if !strings.Contains(out.String(), "accepted final synthesis is a derived conclusion") {
+		t.Fatalf("replacement did not disclose the derived synthesis: %s", out.String())
+	}
+}
+
+// TestValidateReplanRejectsPendingRecordForDifferentObject pins the object half
+// of the check-group import rule: a delta session judges only the objects its
+// plan re-ran, so a pending check-6 judgment over file A cannot stand in for a
+// new plan that re-runs check 6 for file B.
+func TestValidateReplanRejectsPendingRecordForDifferentObject(t *testing.T) {
+	root := createCLITestRepo(t)
+	grEnableMissionLayout(t, root)
+	main := grWriteSpecItems(t, root, "auth", "none", "none", []string{"auth.core"})
+	data, err := os.ReadFile(main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = []byte(strings.Replace(string(data), "    runnable: yes\n", "    runnable: yes\n    affects:\n      files:\n        - docs/notes/auth_a.md\n        - docs/notes/auth_b.md\n", 1))
+	if err := os.WriteFile(main, data, 0644); err != nil {
+		t.Fatal(err)
+	}
+	grWriteFile(t, root, "docs/notes/auth_a.md", "# A\n")
+	grWriteFile(t, root, "docs/notes/auth_b.md", "# B\n")
+
+	fullID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
+	grSubmitValidateSessions(t, root, fullID, main)
+	grFinalizeOK(t, root, fullID)
+
+	if err := os.Remove(filepath.Join(root, "docs/notes/auth_a.md")); err != nil {
+		t.Fatal(err)
+	}
+	deltaID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--mode", "delta")
+	deltaRun := mustLoadRun(t, root, deltaID)
+	if got := strings.Join(coverageKeysOf(deltaRun), ","); got != "external" {
+		t.Fatalf("coverage = %s, want external", got)
+	}
+	spec, err := gaterun.BuildSessionSpec(root, deltaRun, []string{"external"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report strings.Builder
+	for _, check := range spec.CheckKeys {
+		verdict := "PASS"
+		if check == "6" {
+			verdict = "FAIL"
+		}
+		fmt.Fprintf(&report, "%s. %s: %s — fixture\n", check, grCheckNames[check], verdict)
+	}
+	report.WriteString("\n")
+	for _, check := range spec.CheckKeys {
+		fmt.Fprintf(&report, "check-%s: %s: Description\n", check, main)
+	}
+	fmt.Fprintf(&report, "[P1] docs/notes/auth_a.md — missing (actionable)\nFinding affects: %s = 6\n", grRunFindingID(deltaID, "external", 1))
+	grSubmitOK(t, root, deltaID, "external", report.String())
+
+	// Restore A and remove B: the new plan requires check 6's B object, which
+	// the pending session never judged.
+	grWriteFile(t, root, "docs/notes/auth_a.md", "# A\n")
+	if err := os.Remove(filepath.Join(root, "docs/notes/auth_b.md")); err != nil {
+		t.Fatal(err)
+	}
+	replanID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--mode", "delta", "--replace-open")
+	replan := mustLoadRun(t, root, replanID)
+	imported, err := grLoadSessionState(root, replan, "external")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if imported.Status == gaterun.SessionAccepted {
+		t.Fatalf("pending check-6 judgment over file A was imported for file B: %+v", imported)
+	}
+}
+
+// TestValidateReplanProjectsPendingRecordToRequiredChecks pins the carried-check
+// half: a pending external group judged check 6 FAIL and checks 7/8/9 PASS; the
+// new delta plan carries 6 from the baseline and re-runs 7/8/9. Importing the
+// whole pending result would overwrite the carried check 6 pass and force the
+// final synthesis to dispose a stale finding.
+func TestValidateReplanProjectsPendingRecordToRequiredChecks(t *testing.T) {
+	root := createCLITestRepo(t)
+	grEnableMissionLayout(t, root)
+	rulePath := "docs/specs/rules/candidate/b_rule_auth.md"
+	grWriteFile(t, root, rulePath, e2eRuleContent("Must use TLS."))
+	main := grWriteSpecItems(t, root, "auth", "none", "b_rule_auth", []string{"auth.core"})
+	data, err := os.ReadFile(main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = []byte(strings.Replace(string(data), "    runnable: yes\n", "    runnable: yes\n    affects:\n      files:\n        - docs/notes/auth_contract.md\n", 1))
+	if err := os.WriteFile(main, data, 0644); err != nil {
+		t.Fatal(err)
+	}
+	grWriteFile(t, root, "docs/notes/auth_contract.md", "# Auth contract\n")
+
+	fullID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
+	grSubmitValidateSessions(t, root, fullID, main)
+	grFinalizeOK(t, root, fullID)
+
+	// Remove the affects file and change the rule: the external group re-runs
+	// check 6 (file presence) and checks 7/8/9 (rule).
+	if err := os.Remove(filepath.Join(root, "docs/notes/auth_contract.md")); err != nil {
+		t.Fatal(err)
+	}
+	grWriteFile(t, root, rulePath, e2eRuleContent("Must use mutual TLS."))
+	deltaID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--mode", "delta")
+	deltaRun := mustLoadRun(t, root, deltaID)
+	if got := strings.Join(coverageKeysOf(deltaRun), ","); got != "external" {
+		t.Fatalf("coverage = %s, want external", got)
+	}
+	report := fmt.Sprintf("6. %s: FAIL — the declared affects file is missing\n7. %s: PASS — checked\n8. %s: PASS — checked\n9. %s: PASS — checked\n\n", grCheckNames["6"], grCheckNames["7"], grCheckNames["8"], grCheckNames["9"])
+	report += fmt.Sprintf("check-6: %s: Acceptance Items\ncheck-7: %s: Description\ncheck-8: %s: Description\ncheck-9: %s: Description\n", main, main, main, main)
+	report += fmt.Sprintf("[P1] docs/notes/auth_contract.md — the declared affects file is missing (actionable)\nFinding affects: %s = 6\n", grRunFindingID(deltaID, "external", 1))
+	grSubmitOK(t, root, deltaID, "external", report)
+
+	// Restore the file (check 6 carries) and keep the rule changed (7/8/9 re-run).
+	grWriteFile(t, root, "docs/notes/auth_contract.md", "# Auth contract\n")
+	replanID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--mode", "delta", "--replace-open")
+	replan := mustLoadRun(t, root, replanID)
+	if !strings.Contains(strings.Join(replan.CarriedKeys, ","), "6") {
+		t.Fatalf("expected check 6 to carry, got carried=%v coverage=%v", replan.CarriedKeys, coverageKeysOf(replan))
+	}
+	imported, err := grLoadSessionState(root, replan, "external")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if imported.Status == gaterun.SessionAccepted {
+		if _, ok := imported.Result.Verdicts["6"]; ok {
+			t.Fatalf("imported state still carries check 6 verdict %q; it would override the carried baseline status: %+v", imported.Result.Verdicts["6"], imported.Result.Verdicts)
+		}
+	}
+	grFinalizeOK(t, root, replanID)
+	cache := grReadCache(t, root, "docs/specs/meta/validation/unit/auth/validate_result.md")
+	if !strings.Contains(cache, `"6":"pass"`) {
+		t.Fatalf("carried check 6 did not stay pass after importing the wider pending group:\n%s", cache)
+	}
+}

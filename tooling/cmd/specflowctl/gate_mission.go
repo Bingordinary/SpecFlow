@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -11,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/gaterun"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/judgments"
@@ -18,9 +21,12 @@ import (
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validatekeys"
 )
 
-// runGateMission materializes the read-only reviewer mission for an
-// computed coverage key batch. Public missions claim their fixed batch under the repository lock;
-// mission generation never persists an accepted session. With --final it builds the optional final cross synthesis instead.
+// runGateMission materializes the reviewer mission for a computed coverage key
+// batch. The reviewer is read-only on repository content; its only writes are
+// its own report at the mission's Report path and the mission's single
+// gate-submit command. Public missions claim their fixed batch under the
+// repository lock; mission generation never persists an accepted session. With
+// --final it builds the optional final cross synthesis instead.
 func runGateMission(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("gate-mission", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -58,6 +64,18 @@ func runGateMission(args []string, stdout, stderr io.Writer) error {
 			return errors.New("--keys is required (or use --final)")
 		}
 	}
+	// Validate the scratch path before any state change: a rejected path must
+	// not leave a mission marker behind.
+	out := strings.TrimSpace(*outPtr)
+	var absOut string
+	if out != "" {
+		absOut = mustAbs(out)
+		if err := validateMissionOutPath(absRoot, run.RunID, absOut); err != nil {
+			return err
+		}
+	}
+	var buf bytes.Buffer
+	var sessionID string
 	if err := gaterun.WithMutation(absRoot, func() error {
 		current, err := gaterun.Load(absRoot, runID)
 		if err != nil {
@@ -66,72 +84,86 @@ func runGateMission(args []string, stdout, stderr io.Writer) error {
 		if current.Status != gaterun.StatusOpen {
 			return fmt.Errorf("gate run %s is %s", runID, current.Status)
 		}
-		if _, err := gaterun.BuildSessionSpec(absRoot, current, keys); err != nil {
+		spec, err := gaterun.BuildSessionSpec(absRoot, current, keys)
+		if err != nil {
 			return err
 		}
-		run = current
-		return gaterun.ClaimShared(absRoot, run, keys)
+		// The mission and the submit side enforce the same coverage facts from
+		// the same CoverageProgress source, so a mission can never claim a
+		// readiness its run does not have: a coverage batch refuses already
+		// accepted keys, and the final synthesis refuses an uncovered run.
+		states, err := gaterun.LoadSessionStates(absRoot, current)
+		if err != nil {
+			return err
+		}
+		covered, uncovered, err := gaterun.CoverageProgress(current, states)
+		if err != nil {
+			return err
+		}
+		if spec.Kind == gaterun.SessionKindCross {
+			if len(uncovered) > 0 {
+				return fmt.Errorf("final synthesis is not ready — %d coverage key(s) are still uncovered; complete and accept the dependency sessions first", len(uncovered))
+			}
+		} else {
+			for _, key := range keys {
+				if owner, ok := covered[key]; ok {
+					return fmt.Errorf("coverage key %q is already covered by accepted session %q — its judgment is terminal", key, owner)
+				}
+			}
+		}
+		state, err := gaterun.LoadSessionState(absRoot, current, gaterun.SessionID(keys))
+		if err != nil {
+			return err
+		}
+		switch state.Status {
+		case gaterun.SessionAccepted, gaterun.SessionOverCapacity, gaterun.SessionNotRequired:
+			return fmt.Errorf("session %q is %s — only a pending or rejected session can receive a mission", spec.SessionID, state.Status)
+		}
+		// Assemble and render the complete mission before the marker exists.
+		// The marker is the commit point: every fallible preparation step and
+		// the scratch-file write must succeed first, so a rejected mission
+		// command leaves the run unmissioned.
+		mission, err := buildGateMission(absRoot, current, spec, state)
+		if err != nil {
+			return err
+		}
+		if *formatPtr == "json" {
+			if err := writeGateJSON(&buf, mission); err != nil {
+				return err
+			}
+		} else {
+			writeGatePrompt(&buf, mission)
+		}
+		// Claim public tasks only once the mission is buildable; a claim is not
+		// a mission, and a later plan can reclaim it if the marker is not
+		// written.
+		if err := gaterun.ClaimShared(absRoot, current, keys); err != nil {
+			return err
+		}
+		// A mission file keeps the mission text out of the coordinator's context:
+		// the coordinator passes the reviewer the path, and the reviewer reads
+		// the file in full (framework/verification_scope.md §Coverage Model).
+		if out != "" {
+			if err := os.WriteFile(absOut, buf.Bytes(), 0o644); err != nil {
+				return fmt.Errorf("write mission file: %w", err)
+			}
+		}
+		state.SessionID = gaterun.SessionID(keys)
+		state.Keys = append([]string(nil), keys...)
+		if state.Status == "" {
+			state.Status = gaterun.SessionPending
+		}
+		state.MissionedAt = time.Now().UTC().Format("2006-01-02T15:04:05Z")
+		if err := gaterun.SaveSessionState(absRoot, current, state); err != nil {
+			return err
+		}
+		sessionID = spec.SessionID
+		return nil
 	}); err != nil {
 		return err
 	}
-	spec, err := gaterun.BuildSessionSpec(absRoot, run, keys)
-	if err != nil {
-		return err
-	}
-	// The mission and the submit side enforce the same coverage facts from
-	// the same CoverageProgress source, so a mission can never claim a
-	// readiness its run does not have: a coverage batch refuses already
-	// accepted keys, and the final synthesis refuses an uncovered run.
-	states, cerr := gaterun.LoadSessionStates(absRoot, run)
-	if cerr != nil {
-		return cerr
-	}
-	covered, uncovered, cerr := gaterun.CoverageProgress(run, states)
-	if cerr != nil {
-		return cerr
-	}
-	if spec.Kind == gaterun.SessionKindCross {
-		if len(uncovered) > 0 {
-			return fmt.Errorf("final synthesis is not ready — %d coverage key(s) are still uncovered; complete and accept the dependency sessions first", len(uncovered))
-		}
-	} else {
-		for _, key := range keys {
-			if owner, ok := covered[key]; ok {
-				return fmt.Errorf("coverage key %q is already covered by accepted session %q — its judgment is terminal", key, owner)
-			}
-		}
-	}
-	state, err := gaterun.LoadSessionState(absRoot, run, spec.SessionID)
-	if err != nil {
-		return err
-	}
-	if state.Status != gaterun.SessionPending && state.Status != gaterun.SessionRejected {
-		return fmt.Errorf("session %q is %s — only a pending or rejected session can receive a mission", spec.SessionID, state.Status)
-	}
-	mission, err := buildGateMission(absRoot, run, spec, state)
-	if err != nil {
-		return err
-	}
-	var buf bytes.Buffer
-	if *formatPtr == "json" {
-		if err := writeGateJSON(&buf, mission); err != nil {
-			return err
-		}
-	} else {
-		writeGatePrompt(&buf, mission)
-	}
-	// A mission file keeps the mission text out of the coordinator's context:
-	// the coordinator passes the reviewer the path, and the reviewer reads the
-	// file in full (framework/verification_scope.md §Coverage Model).
-	if out := strings.TrimSpace(*outPtr); out != "" {
-		absOut := mustAbs(out)
-		if err := validateMissionOutPath(absRoot, run.RunID, absOut); err != nil {
-			return err
-		}
-		if err := os.WriteFile(absOut, buf.Bytes(), 0o644); err != nil {
-			return fmt.Errorf("write mission file: %w", err)
-		}
-		fmt.Fprintf(stdout, "mission written: %s (%d bytes, session %s)\n", absOut, buf.Len(), spec.SessionID)
+	if out != "" {
+		fmt.Fprintf(stdout, "mission written: %s (%d bytes, session %s)\n", absOut, buf.Len(), sessionID)
 		return nil
 	}
 	_, err = stdout.Write(buf.Bytes())
@@ -252,6 +284,7 @@ type missionSession struct {
 	Kind          string             `json:"kind"`
 	Mission       string             `json:"mission"`
 	LastRejection string             `json:"last_rejection,omitempty"`
+	ReportPath    string             `json:"report_path"`
 	CheckKeys     []string           `json:"check_keys"`
 	Relationships []string           `json:"relationships"`
 	ReadRefs      []string           `json:"read_refs"`
@@ -300,6 +333,11 @@ type gateMission struct {
 	Submission    string           `json:"submission_command"`
 }
 
+func missionReportPath(runID, sessionID string) string {
+	sum := sha256.Sum256([]byte(sessionID))
+	return filepath.ToSlash(filepath.Join("meta", "gate_runs", runID, "reports", hex.EncodeToString(sum[:])+".md"))
+}
+
 func buildGateMission(root string, run *gaterun.Run, spec *gaterun.SessionSpec, state *gaterun.SessionState) (gateMission, error) {
 	if len(run.RequiredFiles) == 0 {
 		return gateMission{}, fmt.Errorf("gate run %s has no spec source", run.RunID)
@@ -330,6 +368,7 @@ func buildGateMission(root string, run *gaterun.Run, spec *gaterun.SessionSpec, 
 	}
 	session := missionSession{
 		SessionID: spec.SessionID, Kind: spec.Kind, Mission: missionTextFor(spec.Kind),
+		ReportPath:       missionReportPath(run.RunID, spec.SessionID),
 		CheckKeys:        append([]string{}, spec.CheckKeys...),
 		Relationships:    append([]string{}, spec.Relationships...),
 		ReadRefs:         append([]string{}, spec.ReadRefs...),
@@ -346,6 +385,9 @@ func buildGateMission(root string, run *gaterun.Run, spec *gaterun.SessionSpec, 
 		ProtocolRef:      specflowlayout.Relative(layout.FrameworkRoot, protocol),
 		ProtocolScope:    protocolScopeFor(spec.Kind, spec.CheckKeys),
 		ReportContract:   reportContractFor(run, spec),
+	}
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(root, filepath.FromSlash(session.ReportPath))), 0755); err != nil {
+		return gateMission{}, fmt.Errorf("create mission report directory: %w", err)
 	}
 	// The mission inlines the session-specific protocol sections from the
 	// deployed framework documents. Extraction is fail-closed — a section the
@@ -477,7 +519,7 @@ func buildGateMission(root string, run *gaterun.Run, spec *gaterun.SessionSpec, 
 			session.CarriedResults = append(session.CarriedResults, missionJudgmentFor(run.CarriedResults[i].SessionID, "", &run.CarriedResults[i]))
 		}
 	}
-	constraints := []string{"independent read-only reviewer session without the author's context", "the read surface is derived deterministically from the assigned keys; judge the same evidence regardless of execution order", "read files, search by pattern, and run read-only commands only (git queries and the framework inspection subcommands the checks instruct: specflowctl deps, specflowctl surfaces, specflowctl validate candidate)", "do not modify files, run state-changing commands, or launch sub-agents", "report evidence only from session read_refs; protocol text (inlined or read from the shared standard) is instruction, not evidence", "the main agent collects verdicts verbatim and does not re-litigate them"}
+	constraints := []string{"independent reviewer session that is read-only on repository content, without the author's context", "the read surface is derived deterministically from the assigned keys; judge the same evidence regardless of execution order", "read files, search by pattern, and run read-only commands only (git queries and the framework inspection subcommands the checks instruct: specflowctl deps, specflowctl surfaces, specflowctl validate candidate)", "write only your report file at the mission's Report path and run the single submission command shown below; do not modify repository files, run other state-changing commands, or launch sub-agents", "submit your own report: if the submission is rejected, correct the report and resubmit; return the submission result (accepted or rejected) instead of leaving the report for the coordinator to submit", "if you cannot complete, return the incomplete-completion line to the coordinator without writing or submitting a report; only a complete report is submitted", "report evidence only from session read_refs; protocol text (inlined or read from the shared standard) is instruction, not evidence", "the main agent verifies the accepted state and does not re-litigate the verdicts"}
 	// The over-capacity declaration is the recovery signal for a batch that can
 	// be split. A single-key batch is atomic, so the mission does not offer the
 	// escape and the session must carry its report (see
@@ -486,7 +528,7 @@ func buildGateMission(root string, run *gaterun.Run, spec *gaterun.SessionSpec, 
 		constraints = append(constraints, "if this assigned batch exceeds what one session can carry, submit the single line `Session over capacity: <what exceeded>` instead of a partial report — the batch is then split into smaller batches, so never judge only part of it and never guess")
 	}
 	if run.Gate == gaterun.GateVerify && (spec.Kind == gaterun.SessionKindItem || spec.Kind == gaterun.SessionKindUnit || spec.Kind == gaterun.SessionKindCode) {
-		constraints = append(constraints, "if a required test, caller, callee, or dependency file is missing from read_refs, return `Verification could not complete — missing read ref: <repo-relative path>`; do not judge from incomplete context or submit a verdict")
+		constraints = append(constraints, "if a required test, caller, callee, or dependency file is missing from read_refs, return `Verification could not complete — missing read ref: <repo-relative path>` to the coordinator without writing or submitting a report; do not judge from incomplete context")
 	}
 	if len(session.BaselineFindings) > 0 {
 		disposition := "dispose every baseline finding listed below with a `Baseline finding:` line — `not fixed` means the defect is present in the current content, so the owning check reports FAIL and the finding stays blocking with its baseline grade"
@@ -509,20 +551,20 @@ func buildGateMission(root string, run *gaterun.Run, spec *gaterun.SessionSpec, 
 		Constraints: constraints,
 		Glossary:    glossary,
 		FailurePath: failureLineFor(run.Gate),
-		Submission:  fmt.Sprintf("specflowctl gate-submit --run %s --session %s --keys %s --report REPORT_PATH", run.RunID, spec.SessionID, strings.Join(spec.Keys, ",")),
+		Submission:  fmt.Sprintf("%s gate-submit --run %s --session %s --keys %s --report %s", specflowlayout.Relative(layout.ToolingRoot, "bin/specflowctl"), run.RunID, spec.SessionID, strings.Join(spec.Keys, ","), session.ReportPath),
 	}, nil
 }
 
 func writeGatePrompt(w io.Writer, mission gateMission) {
 	p := mission.Sessions[0]
-	fmt.Fprintf(w, "You are the independent read-only reviewer for %s@%s (%s), session %s of run %s.\n", mission.Gate, mission.TargetName, mission.Target, p.SessionID, mission.RunID)
-	fmt.Fprintf(w, "Mission: %s The main agent will submit your report verbatim; follow the report contract below.\n", p.Mission)
+	fmt.Fprintf(w, "You are the independent reviewer for %s@%s (%s), session %s of run %s. You are read-only on repository content; the only writes allowed are your report at the Report path and the single submission command below.\n", mission.Gate, mission.TargetName, mission.Target, p.SessionID, mission.RunID)
+	fmt.Fprintf(w, "Mission: %s Write the report to the Report path, then submit it yourself with the submission command; if it is rejected, correct the report and resubmit. Follow the report contract below.\n", p.Mission)
 	fmt.Fprintf(w, "Why now: this session is ready in the %s run; every dependency is accepted or not required.\n", mission.Mode)
 	if p.LastRejection != "" {
-		fmt.Fprintf(w, "Previous submission was rejected: %s. Re-evaluate the session and return a complete corrected report.\n", p.LastRejection)
+		fmt.Fprintf(w, "Previous submission was rejected: %s. Re-evaluate the session, correct the report, and resubmit it.\n", p.LastRejection)
 	}
 
-	fmt.Fprintf(w, "Run: %s\nGate: %s\nTarget kind: %s\nTarget name: %s\nTarget layer: %s\nSession: %s\nKind: %s\nChecks: %s\nMode: %s\n", mission.RunID, mission.Gate, mission.TargetKind, mission.TargetName, mission.Target, p.SessionID, p.Kind, strings.Join(p.CheckKeys, ", "), mission.Mode)
+	fmt.Fprintf(w, "Run: %s\nGate: %s\nTarget kind: %s\nTarget name: %s\nTarget layer: %s\nSession: %s\nKind: %s\nChecks: %s\nMode: %s\nReport path: %s\n", mission.RunID, mission.Gate, mission.TargetKind, mission.TargetName, mission.Target, p.SessionID, p.Kind, strings.Join(p.CheckKeys, ", "), mission.Mode, p.ReportPath)
 	fmt.Fprintf(w, "Spec source: %s\n", mission.SpecSource)
 	if p.Kind == gaterun.SessionKindCross {
 		fmt.Fprintf(w, "Assigned relationships: %s\n", strings.Join(p.Relationships, ", "))
@@ -611,9 +653,10 @@ func writeGatePrompt(w io.Writer, mission gateMission) {
 	}
 	fmt.Fprintln(w, "Report template (replace placeholders; include conditional lines only when applicable):")
 	fmt.Fprintln(w, p.ReportContract.Template)
-	fmt.Fprintf(w, "If you cannot complete: %s\n", mission.FailurePath)
-	fmt.Fprintln(w, "Return the report text only. The main agent will submit it with:")
+	fmt.Fprintf(w, "If you cannot complete: %s — return this line to the coordinator and do not write or submit a report; the coordinator resolves the blocker (for a missing read ref, with `specflowctl gate-extend`) and re-missions the session.\n", mission.FailurePath)
+	fmt.Fprintln(w, "For a complete report, write it to the Report path, then submit it yourself with:")
 	fmt.Fprintln(w, mission.Submission)
+	fmt.Fprintln(w, "Return the submission result (accepted or rejected) and, on rejection, the correction you resubmitted. When you cannot complete, return the incomplete line above in place of a submission result. Do not return the report text for the coordinator to submit.")
 }
 
 // missionJudgmentFor projects an accepted session result into the compact

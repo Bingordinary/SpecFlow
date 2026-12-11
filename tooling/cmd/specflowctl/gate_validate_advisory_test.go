@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -50,6 +51,77 @@ func TestValidateNonBlockingAdvisory(t *testing.T) {
 	}
 	if !strings.Contains(cache, "result: pass") {
 		t.Fatalf("a P2 advisory must not block the gate, got:\n%s", cache)
+	}
+}
+
+// TestValidateReplanDeduplicatesCrossGroupFinding pins the import invariant:
+// a pending import decomposes one multi-group validate session into single-key
+// sessions, and a finding that affects checks in two groups must still reach
+// the cache once. Counting it twice inflates p2_count and the advisory carry.
+func TestValidateReplanDeduplicatesCrossGroupFinding(t *testing.T) {
+	root := createCLITestRepo(t)
+	main := grWriteSpec(t, root, "auth")
+	first := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--relationships", "none")
+
+	keys := []string{"document", "design", "acceptance", "external"}
+	sessionID := gaterun.SessionID(keys)
+	const reportMarker = "unique-imported-report-copy"
+	var b strings.Builder
+	for _, c := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"} {
+		reason := "checked"
+		if c == "1" {
+			reason += " " + reportMarker
+		}
+		fmt.Fprintf(&b, "%s. %s: PASS — %s\n", c, grCheckNames[c], reason)
+		if c == "5" {
+			for _, sub := range []string{"5a", "5b", "5e", "5h"} {
+				fmt.Fprintf(&b, "  %s. Required acceptance sub-check: PASS — checked\n", sub)
+			}
+		}
+	}
+	b.WriteString("\n[P2] " + main + ": Description — repeated statement (actionable)\n")
+	b.WriteString("  problem: the same statement appears twice\n")
+	b.WriteString("  evidence: \"invariants: [core]\"\n")
+	b.WriteString("  impact: a later edit must change both places\n")
+	b.WriteString("  fix: keep it once\n")
+	fmt.Fprintf(&b, "Finding affects: %s/%s/F1 = 2,5\n", first, sessionID)
+	for _, c := range []string{"1", "2", "3", "4", "10"} {
+		fmt.Fprintf(&b, "check-%s: %s: Description\n", c, main)
+	}
+	fmt.Fprintf(&b, "check-5: %s: Acceptance Items\n", main)
+	fmt.Fprintf(&b, "check-6: %s: Acceptance Items\n", main)
+	for _, c := range []string{"7", "8", "9"} {
+		fmt.Fprintf(&b, "check-%s: %s: Description\n", c, main)
+	}
+	grSubmitKeys(t, root, first, keys, b.String())
+
+	second := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--relationships", "none")
+	run := mustLoadRun(t, root, second)
+	states, err := gaterun.LoadSessionStates(root, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copies := 0
+	for _, state := range states {
+		if state.Status != gaterun.SessionAccepted || state.Result == nil {
+			continue
+		}
+		for _, finding := range state.Result.Findings {
+			if finding.ID == first+"/"+sessionID+"/F1" {
+				copies++
+			}
+		}
+	}
+	if copies < 2 {
+		t.Fatalf("fixture did not split the cross-group finding across pending records: %d copies", copies)
+	}
+	grFinalizeOK(t, root, second)
+	cache := grReadCache(t, root, "docs/specs/meta/validation/unit/auth/validate_result.md")
+	if !strings.Contains(cache, "p2_count: 1") || strings.Contains(cache, "p2_count: 2") {
+		t.Fatalf("cross-group advisory was not deduplicated in the cache:\n%s", cache)
+	}
+	if got := strings.Count(cache, reportMarker); got != 1 {
+		t.Fatalf("one accepted report must render once in the cache body; marker appears %d times:\n%s", got, cache)
 	}
 }
 

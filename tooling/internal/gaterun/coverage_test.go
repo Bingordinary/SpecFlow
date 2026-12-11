@@ -1564,7 +1564,7 @@ func TestLoadDeferredFindingsRebindsQualityKeysAndPreservesSource(t *testing.T) 
 	root := newRepo(t)
 	entry := validationcache.DeferredEntry{
 		FindingID: "source-run/architecture:source/F1", OwnerUnit: "owner",
-		SourceUnit: "source", SourceRun: "source-run", Severity: "P1",
+		SourceUnit: "source", SourceRun: "source-run", Severity: "P1", Resolution: "needs_decision",
 		Text: "shared boundary violation", Detail: "full finding detail",
 		SourceKey:    "architecture:source",
 		AffectedKeys: []string{"architecture:source", "design:source:shared.go", "code:shared.go", "relationship:shared", "design:source-extra:shared.go", "code:design:source:shared.go"},
@@ -1580,6 +1580,9 @@ func TestLoadDeferredFindingsRebindsQualityKeysAndPreservesSource(t *testing.T) 
 	got := findings[0]
 	if got.SourceUnit != entry.SourceUnit || got.SourceRun != entry.SourceRun || got.Finding.ID != entry.FindingID || got.Finding.SourceKey != "architecture:owner" {
 		t.Fatalf("owner key or provenance lost: %+v", got)
+	}
+	if got.Finding.Resolution != "needs_decision" {
+		t.Fatalf("finding resolution lost across deferral routing: %+v", got.Finding)
 	}
 	want := "architecture:owner,design:owner:shared.go,code:shared.go,relationship:shared,design:source-extra:shared.go,code:design:source:shared.go"
 	if strings.Join(got.Finding.AffectedKeys, ",") != want {

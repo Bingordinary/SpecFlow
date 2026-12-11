@@ -40,6 +40,7 @@ func loadDeferredFindings(repoRoot, unitName string) ([]DeferredFinding, error) 
 			Finding: Finding{
 				ID:           entry.FindingID,
 				Severity:     entry.Severity,
+				Resolution:   entry.Resolution,
 				Text:         entry.Text,
 				Detail:       entry.Detail,
 				SourceKey:    deferredOwnerKey(entry.SourceKey, entry.SourceUnit, unitName),
@@ -904,12 +905,28 @@ func CoverageReadRefs(repoRoot string, run *Run, ck CoverageKey) []string {
 // repository-wide name-token closure participates (framework/shared_judgments.md
 // §Required tasks).
 func coverageReadRefs(repoRoot string, run *Run, ck CoverageKey) []string {
+	return coverageReadRefsFor(repoRoot, run, ck, true)
+}
+
+// coverageReadRefsFor derives the session read surface, optionally without the
+// agent-declared extra inputs. Verify reuse compares a key's currently required
+// evidence against what its judgment read; manifest entries are background
+// evidence there, so a newly supplied file must not force a re-run
+// (framework/validation_cache.md §Write Rules → gate-plan). Validate keeps them:
+// a new declared input is a coverage change.
+func coverageReadRefsFor(repoRoot string, run *Run, ck CoverageKey, includeExtraInputs bool) []string {
+	extras := func(read []string) []string {
+		if !includeExtraInputs {
+			return read
+		}
+		return appendUnique(read, extraInputPaths(repoRoot, run)...)
+	}
 	switch ck.Kind {
 	case SessionKindChecks:
 		if classifyRun(run) == classRuleValidate {
-			return appendUnique(allRefNames(run), extraInputPaths(repoRoot, run)...)
+			return extras(append([]string(nil), allRefNames(run)...))
 		}
-		return unitValidateGroupReadRefs(repoRoot, run, ck.Key)
+		return unitValidateGroupReadRefsFor(repoRoot, run, ck.Key, includeExtraInputs)
 	case SessionKindItem, SessionKindUnit:
 		// An acceptance-item session and the unit-level scan read the own spec
 		// plus the whole declared code surface; the item session judges its
@@ -924,19 +941,19 @@ func coverageReadRefs(repoRoot string, run *Run, ck CoverageKey) []string {
 		read = appendUnique(read, affectsEvidencePaths(run)...)
 		read = appendUnique(read, ruleRefNames(run)...)
 		read = appendUnique(read, providerContractRefs(repoRoot, run)...)
-		return appendUnique(read, extraInputPaths(repoRoot, run)...)
+		return extras(read)
 	case SessionKindCode:
-		return appendUnique(append([]string(nil), ck.ReadRefs...), extraInputPaths(repoRoot, run)...)
+		return extras(append([]string(nil), ck.ReadRefs...))
 	case SessionKindArchitecture:
 		read := append([]string(nil), ownSpecPaths(repoRoot, run)...)
 		read = append(read, surfacePaths(run)...)
 		read = appendUnique(read, ruleRefNames(run)...)
-		return appendUnique(read, extraInputPaths(repoRoot, run)...)
+		return extras(read)
 	case SessionKindDesign:
 		read := append([]string(nil), ownSpecPaths(repoRoot, run)...)
 		read = append(read, ck.File)
 		read = appendUnique(read, ruleRefNames(run)...)
-		return appendUnique(read, extraInputPaths(repoRoot, run)...)
+		return extras(read)
 	}
 	return nil
 }
@@ -1121,8 +1138,14 @@ func sortedKeySet(keys map[string]bool) []string {
 // declared logical refs. No group receives code evidence — affects.files and
 // affects.evidence_files are verify inputs, never validate read refs.
 func unitValidateGroupReadRefs(repoRoot string, run *Run, groupID string) []string {
+	return unitValidateGroupReadRefsFor(repoRoot, run, groupID, true)
+}
+
+func unitValidateGroupReadRefsFor(repoRoot string, run *Run, groupID string, includeExtraInputs bool) []string {
 	read := ownSpecPaths(repoRoot, run)
-	read = appendUnique(read, extraInputPaths(repoRoot, run)...)
+	if includeExtraInputs {
+		read = appendUnique(read, extraInputPaths(repoRoot, run)...)
+	}
 	if groupID == "external" {
 		read = appendUnique(read, dependencySpecRefs(run)...)
 	}

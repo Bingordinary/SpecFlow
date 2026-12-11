@@ -35,6 +35,7 @@ func runGatePlan(args []string, stdout, stderr io.Writer) error {
 	targetPtr := fs.String("target", "", "layer checked: candidate | stable")
 	modePtr := fs.String("mode", "full", "run mode: full | delta")
 	formatPtr := fs.String("format", "text", "output format: text | json")
+	replaceOpenPtr := fs.Bool("replace-open", false, "replace an open run with missioned but unaccepted sessions, or accepted reviewer sessions without pending records")
 	relationshipsPtr := fs.String("relationships", "", "relationships touched by this change: comma-separated names, or none (required for full unit runs)")
 	var inputsFile string
 	inputsFileSet := false
@@ -47,7 +48,7 @@ func runGatePlan(args []string, stdout, stderr io.Writer) error {
 		return nil
 	})
 	rerunPtr := repeatedString{}
-	fs.Var(&rerunPtr, "rerun", "delta runs only: force a check key into the re-run set (repeatable; an explicit unit-scan key re-judges the whole row catalog)")
+	fs.Var(&rerunPtr, "rerun", "force the named check/key to execute instead of importing a pending judgment (repeatable; applies to full and delta; an explicit unit-scan key re-judges the whole row catalog)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -105,7 +106,7 @@ func runGatePlan(args []string, stdout, stderr io.Writer) error {
 		}
 		extraInputs = loaded
 	}
-	run, err := gaterun.Plan(absRoot, gate, targetKind, targetName, target, mode, extraInputs, rerunPtr, relationships, time.Now().UTC())
+	run, err := gaterun.PlanWithOptions(absRoot, gate, targetKind, targetName, target, mode, extraInputs, rerunPtr, relationships, time.Now().UTC(), gaterun.PlanOptions{ReplaceOpen: *replaceOpenPtr})
 	if err != nil {
 		return err
 	}
@@ -156,7 +157,7 @@ func runGatePlan(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintf(stdout, "Notice: %s\n", notice)
 	}
 	fmt.Fprintf(stdout, "Run state: %s\n", gaterun.StateRelPath(run.RunID))
-	fmt.Fprintf(stdout, "Next: take the tooling's computed key units from `specflowctl gate-status --run %s` (join the units of one lens and kind into a session — joining never widens the read surface), generate each session mission with `specflowctl gate-mission --run %s --keys <k1,k2,...> --format prompt`, send it to an independent reviewer, submit its report with `specflowctl gate-submit --run %s --session <id> --keys <k1,k2,...> --report PATH`. Follow gate-status: assigned relationships or blocking P0/P1 findings require `gate-mission --run %s --final` before finalization (verify: any finding).\n", run.RunID, run.RunID, run.RunID, run.RunID)
+	fmt.Fprintf(stdout, "Next: run `specflowctl gate-status --run %s`; it reports the remaining reviewer units and the next action. For each unit, generate the mission with `specflowctl gate-mission --run %s --keys <k1,k2,...> --format prompt`; the reviewer writes the report to the mission's Report path and submits it with the mission's `gate-submit` command, and the coordinator verifies the accepted state. Assigned relationships or blocking P0/P1 findings require `gate-mission --run %s --final` before finalization (verify: any finding).\n", run.RunID, run.RunID, run.RunID)
 	return nil
 }
 
@@ -190,7 +191,7 @@ func requireGateTarget(gate, unitName, ruleID, target string, stderr io.Writer) 
 
 func writeGatePlanUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage:")
-	fmt.Fprintln(w, "  specflowctl gate-plan --gate validate|verify (--unit NAME | --rule ID) --target candidate|stable [--relationships NAMES|none] [--mode full|delta] [--inputs-file PATH] [--rerun CHECK_KEY]... [--format text|json] [--repo-root PATH]")
+	fmt.Fprintln(w, "  specflowctl gate-plan --gate validate|verify (--unit NAME | --rule ID) --target candidate|stable [--relationships NAMES|none] [--mode full|delta] [--inputs-file PATH] [--rerun CHECK_KEY]... [--replace-open] [--format text|json] [--repo-root PATH]")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Fixes the immutable input snapshot and computes the coverage set for a")
 	fmt.Fprintln(w, "quality-gate run before any executor reads input. The tooling resolves the")
@@ -200,7 +201,11 @@ func writeGatePlanUsage(w io.Writer) {
 	fmt.Fprintln(w, "the coverage set for the run mode, prints it, and writes the run state to")
 	fmt.Fprintln(w, "meta/gate_runs/{run_id}/ with no sessions (local process state, not committed).")
 	fmt.Fprintln(w, "One open run exists per (gate, target, layer); a new plan replaces the previous")
-	fmt.Fprintln(w, "run.")
+	fmt.Fprintln(w, "run. A plan that would replace a run with missioned but unaccepted sessions,")
+	fmt.Fprintln(w, "or accepted reviewer sessions without pending records, is refused unless --replace-open")
+	fmt.Fprintln(w, "is passed explicitly; an accepted session's judgments are preserved in the pending")
+	fmt.Fprintln(w, "store and imported by the replacement run, while a reused canonical judgment stays")
+	fmt.Fprintln(w, "durable in the judgment store and never blocks replacement.")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Every file a run records as evidence — and every path a report cites")
 	fmt.Fprintln(w, "(ownership evidence) — must be inside the snapshot. The derived surface")
@@ -233,8 +238,9 @@ func writeGatePlanUsage(w io.Writer) {
 	fmt.Fprintln(w, "mode is printed with the plan and recorded as the cache's basis.")
 	fmt.Fprintln(w, "In every partial run the current keys the baseline never declared are")
 	fmt.Fprintln(w, "forced. --rerun explicitly forces a check key (validate: 1-10; verify:")
-	fmt.Fprintln(w, "acceptance item id, code file path, or the unit:<unit> scan key) into the")
-	fmt.Fprintln(w, "partial-run set. Targeted P0/P1 findings are persisted by gate-invalidate")
+	fmt.Fprintln(w, "acceptance item id, code file path, or the unit:<unit> scan key) to")
+	fmt.Fprintln(w, "execute instead of importing a matching pending judgment; a delta plan also")
+	fmt.Fprintln(w, "adds it to the partial-run set. Targeted P0/P1 findings are persisted by gate-invalidate")
 	fmt.Fprintln(w, "and included in a derived unit validate or verify repair automatically;")
 	fmt.Fprintln(w, "they do not rely on --rerun.")
 	fmt.Fprintln(w, "")
@@ -265,7 +271,7 @@ func writeGatePlanUsage(w io.Writer) {
 	fmt.Fprintln(w, "                   directory, or a logical reference (unit:{name} /")
 	fmt.Fprintln(w, "                   unit:{name}:evidence / rule:{id}); the file must not be")
 	fmt.Fprintln(w, "                   a repository-content file")
-	fmt.Fprintln(w, "  --rerun KEY      delta runs only: explicit additional re-run override; repeatable")
+	fmt.Fprintln(w, "  --rerun KEY      force the named check/key to execute instead of importing a pending judgment (full or delta); repeatable")
 	fmt.Fprintln(w, "  --relationships NAMES|none  required for full unit runs: relationships touched by the current change;")
 	fmt.Fprintln(w, "                   optional for delta runs")
 	fmt.Fprintln(w, "                   validate: design_constraints, coverage_scope, cross_unit_cohesion")

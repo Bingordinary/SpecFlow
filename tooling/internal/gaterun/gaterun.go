@@ -223,8 +223,13 @@ func (s *SessionSpec) Splittable() bool {
 // Finding is one mechanically identified finding. Local finding ids are
 // assigned at submit time from the immutable session id and report order.
 type Finding struct {
-	ID           string   `json:"id"`
-	Severity     string   `json:"severity"`
+	ID       string `json:"id"`
+	Severity string `json:"severity"`
+	// Resolution is the report's mechanical disposition label: actionable
+	// means the finding can be repaired directly, needs_decision means the
+	// user must choose before any repair. Every new finding, including a final
+	// synthesis finding, carries the label; empty is legacy data.
+	Resolution   string   `json:"resolution,omitempty"`
 	Text         string   `json:"text"`
 	Detail       string   `json:"detail"`
 	SourceKey    string   `json:"source_key,omitempty"`
@@ -235,6 +240,13 @@ type Finding struct {
 	// recorded and routed to the owner's verify run, not blocking this run (see
 	// framework/verification_scope.md §Coverage Model → Deferred findings).
 	OwnedBy string `json:"owned_by,omitempty"`
+}
+
+// NeedsDecision reports whether the finding is mechanically marked as
+// requiring a user decision. It is independent of severity: only a P0/P1
+// finding stops the workflow; a P2/P3 decision is a non-blocking advisory.
+func (finding Finding) NeedsDecision() bool {
+	return finding.Resolution == "needs_decision"
 }
 
 // WithSeverity sets a validated P0-P3 grade in either direction, rewriting the
@@ -406,6 +418,8 @@ type SessionState struct {
 	SessionID             string            `json:"session_id"`
 	Keys                  []string          `json:"keys"`
 	Status                string            `json:"status"` // pending | accepted | rejected | over_capacity | not_required
+	MissionedAt           string            `json:"missioned_at,omitempty"`
+	ImportedFrom          string            `json:"imported_from,omitempty"`
 	Attempts              []Attempt         `json:"attempts,omitempty"`
 	Report                string            `json:"report,omitempty"`
 	SemanticDigest        string            `json:"semantic_digest,omitempty"` // the accepted report, verbatim
@@ -445,8 +459,11 @@ type Run struct {
 	OwnSpecFiles  []string                     `json:"own_spec_files,omitempty"`
 	CarriedKeys   []string                     `json:"carried_keys,omitempty"`
 	CarriedLenses map[string]string            `json:"carried_lenses,omitempty"`
-	RerunKeys     []string                     `json:"rerun_keys,omitempty"`
-	Coverage      []CoverageKey                `json:"coverage"`
+	// RerunKeys are the caller's explicit force-execution overrides. A full or
+	// delta plan never imports a matching pending judgment for these keys; a
+	// delta plan additionally places the named object/key in the re-run set.
+	RerunKeys []string      `json:"rerun_keys,omitempty"`
+	Coverage  []CoverageKey `json:"coverage"`
 	// ValidateObjects is the per-object judgment catalog derived from the
 	// unit spec's fields. It is the audit/delta decomposition of the validate
 	// check groups: each key carries the exact read set its judgment depends
@@ -631,12 +648,31 @@ func validateTargetLayer(repoRoot, targetKind, targetName, target string) error 
 	return nil
 }
 
+// PlanOptions controls one gate-plan mutation. The zero value keeps the normal
+// replacement policy: a new plan replaces the previous open run for the same
+// (gate, target, layer) unless that run has missioned but unaccepted sessions,
+// or accepted reviewer sessions without pending records.
+type PlanOptions struct {
+	// ReplaceOpen explicitly permits replacing an open run with missioned but
+	// unaccepted sessions, or accepted reviewer sessions without pending
+	// records. Without it, the planner refuses: replacing such a run would
+	// discard session work that has no durable accepted result yet. A reused
+	// canonical judgment is already durable in the judgment store and never
+	// blocks replacement.
+	ReplaceOpen bool
+}
+
 // Plan resolves the run's input surface, applies the agent-declared extra
 // inputs, computes the coverage set, and persists the run with no sessions.
 // Any previous run for the same (gate, target kind, target name, layer) is
-// replaced. The coverage set and the input snapshot are fixed here, before any
-// executor reads input.
+// replaced under the replacement policy in PlanOptions. The coverage set and
+// the input snapshot are fixed here, before any executor reads input.
 func Plan(repoRoot, gate, targetKind, targetName, target, mode string, extraInputs, rerunKeys, relationships []string, now time.Time) (*Run, error) {
+	return PlanWithOptions(repoRoot, gate, targetKind, targetName, target, mode, extraInputs, rerunKeys, relationships, now, PlanOptions{})
+}
+
+// PlanWithOptions is Plan with explicit replacement policy.
+func PlanWithOptions(repoRoot, gate, targetKind, targetName, target, mode string, extraInputs, rerunKeys, relationships []string, now time.Time, opts PlanOptions) (*Run, error) {
 	// Validate the target name before the mutation lock touches the working
 	// tree: an invalid name must fail without creating meta/ or a lock file
 	// (tooling/README.md §Target names).
@@ -646,7 +682,7 @@ func Plan(repoRoot, gate, targetKind, targetName, target, mode string, extraInpu
 	var planned *Run
 	err := WithMutation(repoRoot, func() error {
 		var err error
-		planned, err = planUnlocked(repoRoot, gate, targetKind, targetName, target, mode, extraInputs, rerunKeys, relationships, now)
+		planned, err = planUnlocked(repoRoot, gate, targetKind, targetName, target, mode, extraInputs, rerunKeys, relationships, now, opts)
 		return err
 	})
 	return planned, err
@@ -871,6 +907,13 @@ func InvalidateTargeted(repoRoot, gate, targetKind, targetName, target string, c
 			return err
 		}
 		result.Cache = cacheResult
+		// A targeted P0/P1 contradicts at least one accepted judgment. Pending
+		// results for this target are no longer trustworthy as a carry source;
+		// the next plan must re-run them rather than import a pre-contradiction
+		// verdict.
+		if err := DeletePendingTarget(repoRoot, gate, targetKind, targetName, target); err != nil {
+			return err
+		}
 		return nil
 	})
 	return result, err
@@ -923,7 +966,7 @@ func checkPromisePlanInputs(repoRoot, gate, targetKind, targetName, target strin
 	return nil
 }
 
-func planUnlocked(repoRoot, gate, targetKind, targetName, target, mode string, extraInputs, rerunKeys, relationships []string, now time.Time) (*Run, error) {
+func planUnlocked(repoRoot, gate, targetKind, targetName, target, mode string, extraInputs, rerunKeys, relationships []string, now time.Time, opts PlanOptions) (*Run, error) {
 	if err := checkPromisePlanInputs(repoRoot, gate, targetKind, targetName, target); err != nil {
 		return nil, err
 	}
@@ -950,6 +993,9 @@ func planUnlocked(repoRoot, gate, targetKind, targetName, target, mode string, e
 	}
 	run.Coverage = coverage
 	run.CarriedKeys = carried
+	if err := validateFullRerunKeys(run); err != nil {
+		return nil, err
+	}
 	if len(carried) > 0 {
 		carriedResults, cerr := loadCarriedResults(repoRoot, run, carried)
 		if cerr != nil {
@@ -981,6 +1027,15 @@ func planUnlocked(repoRoot, gate, targetKind, targetName, target, mode string, e
 	}
 	run.RequiredFiles = required
 	run.Notices = notices
+	if baseline, berr := validationcache.ReadGateBaseline(repoRoot, targetKind, targetName, gate); berr == nil && baseline.Exists {
+		if decisions, derr := BlockingDecisionFindings(baseline); derr == nil && len(decisions) > 0 {
+			ids := make([]string, 0, len(decisions))
+			for _, finding := range decisions {
+				ids = append(ids, finding.ID)
+			}
+			run.Notices = append(run.Notices, "blocking needs_decision finding(s) from the failure record: "+strings.Join(ids, ", ")+" — present the decision and its options to the user and do not execute this repair until the user answers")
+		}
+	}
 
 	// A verify run consumes the unit's pending deferrals: findings another
 	// unit's verify synthesis routed here by recorded ownership. Loading
@@ -994,10 +1049,12 @@ func planUnlocked(repoRoot, gate, targetKind, targetName, target, mode string, e
 		}
 		run.DeferredFindings = deferred
 	}
-
-	if err := removeRunsFor(repoRoot, gate, targetKind, targetName, target); err != nil {
+	replaceNotices, err := removeRunsFor(repoRoot, gate, targetKind, targetName, target, opts.ReplaceOpen)
+	if err != nil {
 		return nil, err
 	}
+	run.Notices = append(run.Notices, replaceNotices...)
+
 	runID, err := newRunID(now)
 	if err != nil {
 		return nil, err
@@ -1039,6 +1096,32 @@ func planUnlocked(repoRoot, gate, targetKind, targetName, target, mode string, e
 			return nil, err
 		}
 	}
+	// Accepted judgments from a replaced run are durable independently of that
+	// run. Import every key whose evidence pins still hold as an accepted
+	// single-key session before the plan is published, so a replan resumes
+	// from the judgments it already paid for instead of re-running them. A
+	// repair run is the one exception: its coverage is the failed/invalidated
+	// set the failure record requires this run to re-judge and dispose, so an
+	// older pending result must never stand in for that execution.
+	importPending := run.Mode != ModeRepair
+	if before, berr := validationcache.ReadGateBaseline(repoRoot, targetKind, targetName, gate); berr == nil && before.Exists && (before.Blocking || before.Result == "fail") {
+		// A failure record is the recalibration baseline: a full run over it
+		// must re-execute its failed judgments, not import an older pending
+		// pass result that predates the failure.
+		importPending = false
+	}
+	if importPending {
+		importedStates, importNotices, ierr := ImportPending(repoRoot, run)
+		if ierr != nil {
+			return nil, ierr
+		}
+		for _, state := range importedStates {
+			if err := SaveSessionState(repoRoot, run, state); err != nil {
+				return nil, err
+			}
+		}
+		run.Notices = append(run.Notices, importNotices...)
+	}
 	if err := writeRun(repoRoot, run); err != nil {
 		return nil, err
 	}
@@ -1059,6 +1142,49 @@ func planUnlocked(repoRoot, gate, targetKind, targetName, target, mode string, e
 // gate's derived refs and surfaces plus the agent-declared extra inputs. It
 // performs no session planning and writes no state, so Plan and the delta
 // scope preview share exactly the same input resolution.
+// validateFullRerunKeys fails closed on an explicit force-execution key that
+// is not part of the full plan's coverage. A delta plan already validates its
+// rerun keys against the derived re-run surface; a full plan must reject a typo
+// too, otherwise the requested fresh execution would be silently ignored and a
+// matching pending judgment could still be imported.
+func validateFullRerunKeys(run *Run) error {
+	if run.Mode != ModeFull || len(run.RerunKeys) == 0 {
+		return nil
+	}
+	switch classifyRun(run) {
+	case classUnitValidate:
+		for _, raw := range run.RerunKeys {
+			found := false
+			for _, group := range unitValidateGroups() {
+				if stringInSlice(group.Checks, raw) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return fmt.Errorf("--rerun check key %q is not a unit validate check", raw)
+			}
+		}
+	case classRuleValidate:
+		for _, raw := range run.RerunKeys {
+			if !stringInSlice(RuleValidateChecks(), raw) {
+				return fmt.Errorf("--rerun check key %q is not a rule validate check", raw)
+			}
+		}
+	case classUnitVerify:
+		currentSet := map[string]bool{}
+		for _, ck := range run.Coverage {
+			currentSet[ck.Key] = true
+		}
+		for _, raw := range run.RerunKeys {
+			if _, ok := normalizeGateKey(run, raw, currentSet); !ok {
+				return fmt.Errorf("--rerun key %q is not in the current coverage surface", raw)
+			}
+		}
+	}
+	return nil
+}
+
 func (d *Derivation) resolveRun(gate, targetKind, targetName, target, mode string, extraInputs, rerunKeys []string) (*Run, error) {
 	repoRoot := d.root
 	if err := validateGateTarget(gate, targetKind, target); err != nil {
@@ -1074,9 +1200,6 @@ func (d *Derivation) resolveRun(gate, targetKind, targetName, target, mode strin
 	case ModeFull, ModeDelta:
 	default:
 		return nil, fmt.Errorf("invalid mode %q: must be full or delta", mode)
-	}
-	if mode == ModeFull && len(rerunKeys) > 0 {
-		return nil, fmt.Errorf("--rerun applies to delta runs only (a full run already covers every check)")
 	}
 	refs, surfaces, err := d.derive(gate, targetKind, targetName, target)
 	if err != nil {
@@ -1346,18 +1469,32 @@ func readSessionStateFile(repoRoot string, run *Run, sessionID string) (*Session
 	return state, nil
 }
 
-// LoadSessionStates reads every session state under the run directory. A
+// LoadSessionStates reads every session state under the run directory and
+// projects reused canonical judgments into synthetic accepted states. A
 // missing directory means no session has been created. Entries that cannot be
 // loaded are an error — a corrupt session state must not silently drop a
 // judgment.
 func LoadSessionStates(repoRoot string, run *Run) ([]*SessionState, error) {
+	states, err := LoadSessionStateFiles(repoRoot, run)
+	if err != nil {
+		return nil, err
+	}
+	return sharedStates(repoRoot, run, states)
+}
+
+// LoadSessionStateFiles reads only the session lifecycle states persisted
+// under the run's sessions directory. It omits the synthetic accepted states
+// LoadSessionStates projects from reused canonical judgments: those records are
+// already durable in the judgment store, so a caller deciding whether replacing
+// the run would discard unrecoverable work must see recorded sessions only.
+func LoadSessionStateFiles(repoRoot string, run *Run) ([]*SessionState, error) {
 	dir, err := sessionsDirPath(repoRoot, run.RunID)
 	if err != nil {
 		return nil, err
 	}
 	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
-		return sharedStates(repoRoot, run, nil)
+		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read sessions directory: %w", err)
@@ -1381,7 +1518,7 @@ func LoadSessionStates(repoRoot string, run *Run) ([]*SessionState, error) {
 		states = append(states, state)
 	}
 	sort.Slice(states, func(i, j int) bool { return states[i].SessionID < states[j].SessionID })
-	return sharedStates(repoRoot, run, states)
+	return states, nil
 }
 
 // sessionStatesIntact reports whether every session state file LoadSessionStates
@@ -2433,16 +2570,20 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 
 // removeRunsFor deletes every existing run state for the same
 // (gate, target kind, target name, layer) — at most one run exists per
-// tuple.
-func removeRunsFor(repoRoot, gate, targetKind, targetName, target string) error {
+// tuple. A run with missioned, non-terminal sessions, or accepted reviewer
+// sessions without pending records, is protected unless the caller explicitly
+// allows replacement: those sessions may still be running, and their reports
+// have not reached the durable pending store yet.
+func removeRunsFor(repoRoot, gate, targetKind, targetName, target string, replaceOpen bool) ([]string, error) {
 	dir := filepath.Join(repoRoot, filepath.FromSlash(runStateDir))
 	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return fmt.Errorf("read gate run directory: %w", err)
+		return nil, fmt.Errorf("read gate run directory: %w", err)
 	}
+	var notices []string
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -2451,11 +2592,76 @@ func removeRunsFor(repoRoot, gate, targetKind, targetName, target string) error 
 		if loadErr != nil {
 			continue
 		}
-		if existing.Gate == gate && existing.TargetKind == targetKind && existing.TargetName == targetName && existing.Target == target {
-			if err := Delete(repoRoot, existing); err != nil {
-				return fmt.Errorf("replace previous gate run %s: %w", existing.RunID, err)
+		if existing.Gate != gate || existing.TargetKind != targetKind || existing.TargetName != targetName || existing.Target != target {
+			continue
+		}
+		states, stateErr := LoadSessionStateFiles(repoRoot, existing)
+		if stateErr != nil {
+			// A run whose recorded session states cannot be read cannot resume;
+			// replacing it is the recovery path, not a loss of runnable work.
+			notices = append(notices, fmt.Sprintf("replaced unresumable open run %s: %v", existing.RunID, stateErr))
+		} else {
+			var missioned []string
+			acceptedKeys := map[string]bool{}
+			acceptedCross := false
+			for _, state := range states {
+				if state.Status == SessionAccepted {
+					for _, key := range state.Keys {
+						// The final synthesis is a derived conclusion over the
+						// local judgments, not a coverage key: it has no pending
+						// record and a replacement plan re-derives it when one
+						// is required. It therefore never protects the run.
+						if key == CrossKey {
+							acceptedCross = true
+						} else {
+							acceptedKeys[key] = true
+						}
+					}
+				}
+				if state.MissionedAt == "" {
+					continue
+				}
+				switch state.Status {
+				case SessionAccepted, SessionOverCapacity, SessionNotRequired:
+					continue
+				}
+				missioned = append(missioned, state.SessionID)
+			}
+			if len(missioned) > 0 && !replaceOpen {
+				sort.Strings(missioned)
+				return nil, fmt.Errorf("gate-plan refused to replace open run %s: session(s) %s were missioned but are not accepted — finish their submissions, or pass --replace-open to discard them explicitly", existing.RunID, strings.Join(missioned, ", "))
+			}
+			if len(missioned) > 0 {
+				sort.Strings(missioned)
+				notices = append(notices, fmt.Sprintf("replaced open run %s; discarded missioned but unaccepted session(s): %s", existing.RunID, strings.Join(missioned, ", ")))
+			}
+			if len(acceptedKeys) > 0 && !replaceOpen {
+				pending, perr := ListPending(repoRoot, existing)
+				if perr != nil {
+					return nil, fmt.Errorf("gate-plan refused to replace open run %s: read its pending judgments: %w", existing.RunID, perr)
+				}
+				pendingKeys := map[string]bool{}
+				for _, record := range pending {
+					pendingKeys[record.Key] = true
+				}
+				var missing []string
+				for key := range acceptedKeys {
+					if !pendingKeys[key] {
+						missing = append(missing, key)
+					}
+				}
+				if len(missing) > 0 {
+					sort.Strings(missing)
+					return nil, fmt.Errorf("gate-plan refused to replace open run %s: accepted session key(s) %s have no pending record — finalize the run first, or pass --replace-open to discard them explicitly", existing.RunID, strings.Join(missing, ", "))
+				}
+			}
+			if acceptedCross {
+				notices = append(notices, fmt.Sprintf("replaced open run %s; its accepted final synthesis is a derived conclusion and this plan re-derives it when required", existing.RunID))
 			}
 		}
+		if err := Delete(repoRoot, existing); err != nil {
+			return nil, fmt.Errorf("replace previous gate run %s: %w", existing.RunID, err)
+		}
 	}
-	return nil
+	return notices, nil
 }

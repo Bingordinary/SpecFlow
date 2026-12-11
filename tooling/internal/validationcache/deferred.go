@@ -34,6 +34,7 @@ type DeferredEntry struct {
 	SourceUnit   string   `json:"source_unit"`
 	SourceRun    string   `json:"source_run"`
 	Severity     string   `json:"severity"`
+	Resolution   string   `json:"resolution,omitempty"`
 	Text         string   `json:"text"`
 	Detail       string   `json:"detail"`
 	SourceKey    string   `json:"source_key,omitempty"`
@@ -163,6 +164,11 @@ func (e DeferredEntry) validate() error {
 	case "P0", "P1", "P2", "P3":
 	default:
 		return fmt.Errorf("entry %q: invalid severity %q", e.FindingID, e.Severity)
+	}
+	switch e.Resolution {
+	case "", "actionable", "needs_decision":
+	default:
+		return fmt.Errorf("entry %q: invalid resolution %q", e.FindingID, e.Resolution)
 	}
 	if strings.TrimSpace(e.Text) == "" || strings.TrimSpace(e.Detail) == "" {
 		return fmt.Errorf("entry %q: finding text and detail are required", e.FindingID)

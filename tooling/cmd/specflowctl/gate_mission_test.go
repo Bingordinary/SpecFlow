@@ -236,6 +236,31 @@ func TestGateMissionPlanStatusAndPrompt(t *testing.T) {
 	}
 }
 
+// TestGateMissionFailureLeavesNoMissionMarker pins the write ordering: a
+// mission command that cannot produce a usable mission must not leave a
+// missioned marker that protects the run from replacement.
+func TestGateMissionFailureLeavesNoMissionMarker(t *testing.T) {
+	root := createCLITestRepo(t)
+	grWriteSpecItems(t, root, "auth", "none", "none", []string{"auth.login"})
+	grWriteFile(t, root, "src/auth.go", "package auth\n")
+
+	runID := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate")
+	var out, errOut bytes.Buffer
+	if err := runGateMission([]string{"--repo-root", root, "--run", runID, "--final"}, &out, &errOut); err == nil || !strings.Contains(err.Error(), "not ready") {
+		t.Fatalf("expected the premature final mission to fail, got %v", err)
+	}
+	state, err := grLoadSessionState(root, mustLoadRun(t, root, runID), "cross")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Status != gaterun.SessionPending || state.MissionedAt != "" {
+		t.Fatalf("a failed mission left a durable marker: %+v", state)
+	}
+	if _, err := grPlanRaw(root, "--gate", "verify", "--unit", "auth", "--target", "candidate"); err != nil {
+		t.Fatalf("a failed mission blocked the next plan: %v", err)
+	}
+}
+
 // TestGateMissionPromptInlinesProtocol pins the two-part mission standard: the
 // session-specific protocol sections are inlined, and the shared judging
 // documents that make up the rest of the standard are named so the reviewer
@@ -472,7 +497,7 @@ func TestGateMissionGrantsReadOnlyFrameworkInspection(t *testing.T) {
 	grWriteFile(t, root, "src/auth.go", "package auth\n")
 
 	grant := "specflowctl deps, specflowctl surfaces, specflowctl validate candidate"
-	prohibition := "do not modify files, run state-changing commands, or launch sub-agents"
+	prohibition := "do not modify repository files, run other state-changing commands, or launch sub-agents"
 
 	validateRun := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
 	validateMission := missionJSON(t, root, validateRun, "external")
@@ -488,6 +513,57 @@ func TestGateMissionGrantsReadOnlyFrameworkInspection(t *testing.T) {
 	codeMission := missionJSON(t, root, verifyRun, "code:src/auth.go")
 	if !strings.Contains(strings.Join(codeMission.Constraints, "\n"), grant) {
 		t.Fatalf("verify code mission does not grant the read-only framework inspection subcommands: %v", codeMission.Constraints)
+	}
+}
+
+// TestGateMissionSelfSubmissionContract pins the reviewer's own-report flow:
+// the mission must not retain the old "the main agent collects verdicts"
+// constraint while its output contract requires the reviewer to submit.
+func TestGateMissionSelfSubmissionContract(t *testing.T) {
+	root := createCLITestRepo(t)
+	grEnableMissionLayout(t, root)
+	grWriteSpec(t, root, "auth")
+	grWriteFile(t, root, "src/auth.go", "package auth\n")
+
+	runID := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate")
+	mission := missionJSON(t, root, runID, "auth.core")
+	constraints := strings.Join(mission.Constraints, "\n")
+	if strings.Contains(constraints, "main agent collects verdicts") {
+		t.Fatalf("mission retains the superseded collection constraint: %v", mission.Constraints)
+	}
+	if !strings.Contains(constraints, "submit your own report") {
+		t.Fatalf("mission does not require the reviewer to submit its report: %v", mission.Constraints)
+	}
+	if !strings.Contains(constraints, "verifies the accepted state") {
+		t.Fatalf("mission does not state the coordinator verifies acceptance: %v", mission.Constraints)
+	}
+	if !strings.Contains(constraints, "read-only on repository content") {
+		t.Fatalf("mission does not state the repository-content read-only boundary: %v", mission.Constraints)
+	}
+	if !strings.Contains(constraints, "return the incomplete-completion line to the coordinator") {
+		t.Fatalf("mission does not state the incomplete-completion return channel: %v", mission.Constraints)
+	}
+
+	var out, errOut bytes.Buffer
+	keys := strings.Join(grSessionKeys(mustLoadRun(t, root, runID), "auth.core"), ",")
+	if err := runGateMission([]string{"--repo-root", root, "--run", runID, "--keys", keys, "--format", "prompt"}, &out, &errOut); err != nil {
+		t.Fatal(err)
+	}
+	prompt := out.String()
+	for _, want := range []string{
+		"Write the report to the Report path, then submit it yourself",
+		"Return the submission result (accepted or rejected)",
+		"return this line to the coordinator and do not write or submit a report",
+		"read-only on repository content",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("prompt does not state the self-submission contract %q:\n%s", want, prompt)
+		}
+	}
+	for _, stale := range []string{"The main agent will submit", "main agent collects verdicts", "independent read-only reviewer"} {
+		if strings.Contains(prompt, stale) {
+			t.Fatalf("prompt retains the superseded collection contract %q:\n%s", stale, prompt)
+		}
 	}
 }
 
@@ -561,7 +637,7 @@ func TestGateMissionCoBatchedContractFollowsEachKind(t *testing.T) {
 	if mission.Sessions[0].SessionID != wantSession {
 		t.Fatalf("session id = %q, want %q", mission.Sessions[0].SessionID, wantSession)
 	}
-	wantSubmission := "specflowctl gate-submit --run " + runID + " --session " + wantSession + " --keys code:src/auth.go,design:auth:src/auth.go --report REPORT_PATH"
+	wantSubmission := "tooling/bin/specflowctl gate-submit --run " + runID + " --session " + wantSession + " --keys code:src/auth.go,design:auth:src/auth.go --report " + mission.Sessions[0].ReportPath
 	if mission.Submission != wantSubmission {
 		t.Fatalf("submission command = %q, want %q", mission.Submission, wantSubmission)
 	}
@@ -591,8 +667,8 @@ func TestGateMissionCoBatchedPrintedSubmissionSubmits(t *testing.T) {
 	}
 	// Read the --keys value out of the printed command, exactly as the
 	// coordinator would.
-	prefix := "specflowctl gate-submit --run " + runID + " --session " + mission.Sessions[0].SessionID + " --keys "
-	printedKeys := strings.TrimSuffix(strings.TrimPrefix(mission.Submission, prefix), " --report REPORT_PATH")
+	prefix := "tooling/bin/specflowctl gate-submit --run " + runID + " --session " + mission.Sessions[0].SessionID + " --keys "
+	printedKeys := strings.TrimSuffix(strings.TrimPrefix(mission.Submission, prefix), " --report "+mission.Sessions[0].ReportPath)
 	if printedKeys != "code:src/auth.go,design:auth:src/auth.go" {
 		t.Fatalf("printed --keys = %q, want the full assigned batch", printedKeys)
 	}
