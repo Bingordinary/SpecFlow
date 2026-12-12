@@ -162,7 +162,7 @@ Next step: {concrete next command with reason, or "None"}
   - The block's detail lines are contiguous indented lines directly under the entry line — no blank lines inside the block (the block is stored and re-rendered verbatim when a finding is carried into a partial run).
   - `{gate-specific detail lines}` — gate-specific extras follow the shared fields: alignment `root_cause:`, `direction:`, and `confidence:`; quality `spec_context:` and its mechanically required `fact_anchor:` for P3 findings; unit validate its mechanically required `fact_anchor:` for P3 findings. Rule validate adds none.
   - Findings are grouped into the batch group and decision group defined in this file's batch classification section when this file defines one; flat when this file defines no batch classification or grouping is inactive. Batch-group entries carry the same fields; terse one-line values are fine.
-  - Findings whose recorded ownership routes them to another unit are presented in a `Deferred to {unit}:` section after the Findings section, with the same block fields plus an `ownership:` line. They are retained and routed but do not count toward `Key counts`, `Blocking promote`, or the gate result (see `framework/unit_verify_checklist.md` §Output Format → Deferred findings).
+  - Findings whose recorded ownership routes them to another unit are presented in a `Deferred to {unit}:` section after the Findings section, with the same block fields plus an `ownership:` line. They are retained and routed but do not count toward `Key counts`, `Blocking promote`, or the gate result (see `framework/verification_scope.md` §Deferred findings).
 - `Evidence recording:` — reports carry no dependency declarations. `gate-finalize` records the run's whole input surface: one cache entry per input-surface file with its whole-file `hash` and ordered chunk sequence, plus a per-check marker (`check` + lens, and the failure status on failure records) for every executed judgment. Spec objects resolved by name are recorded as logical references so a layer move does not stale the cache (see `framework/validation_cache.md` §Format → Entries). Partial runs record the re-run keys' markers alongside the carried keys' snapshotted markers; targeted runs write no cache.
 - `Next step:` — the concrete command to run next with its reason; `None` when nothing further is needed. A finding's fix lifecycle has three states with fixed wording: `finding_open` → "Resolve the findings, then re-run the target-appropriate re-check command (`validate@{target}:check-{n}`; unit targets also `verify@{target}:{keyword}`) to confirm"; `fixed_pending_recheck` → "Fixes applied; re-run the target-appropriate re-check command to confirm." — only after the approved fix was actually written; `verified` → "Re-check passed." — only after a re-check confirmed the fix. A gate report is always produced before any fix is applied (nothing is implemented before the user approves the findings), so an actionable finding's report-time `Next step` is always the `finding_open` wording. Other guidance: both gates green → "if the design is finalized, run `promote@{target}`"; needs_decision → "awaiting your decision on {item}"; nothing further → `None`.
 
@@ -366,11 +366,15 @@ Each finding quotes the offending passage and names the clause violated. §15 is
    - Are the boundaries respected by the behavior descriptions? (e.g., boundary is "client-side validation only" but behavior describes server-side logic)
    - Non-goal conflicts ("non-goal says not doing X but behavior describes X") are NOT judged here — that contradiction is owned by Check 2 Step 1's goal-means analysis, which reads the same declarations; judging it twice reports one defect as two findings.
 5. **Evidence-record scope check:** Verify that evidence-record content does not exceed the unit's declared scope. If the record describes behavior belonging to a different unit's responsibility → FAIL (actionable: move content to the correct unit or declare scope expansion)
-**PASS:** Scope is clear and self-consistent; no non-goal is violated; the evidence record stays within unit scope
+6. **Bundled-unit split candidate (WARNING):** judge whether the unit bundles independent responsibilities — behaviors sharing no design center: no shared state, no contract the unit and the behavior jointly define, and no shared actor journey (`framework/spec_writing_guide.md` §2). A unit that bundles independent responsibilities gates, evolves, and promotes them together with no shared reason and inflates every gate run over it. If found → report WARNING naming the bundled responsibilities and recommend a split; the split decision belongs to the user, and WARNING does not block the gate.
 
-**FAIL:** Ambiguous scope, goal/non-goal contradiction, boundary violation, or out-of-scope evidence content (actionable)
+**PASS:** Scope is clear and self-consistent; the evidence record stays within unit scope
 
-**Check method:** Multi-field cross-reference (goal × non-goal × behaviors × evidence content)
+**WARNING:** The unit bundles independent responsibilities and is a split candidate (does not block the gate; the user decides the split)
+
+**FAIL:** Ambiguous scope, boundary violation, or out-of-scope evidence content (actionable)
+
+**Check method:** Multi-field cross-reference (goal × behaviors × evidence content) plus responsibility-cohesion judgment
 
 ---
 
