@@ -221,7 +221,7 @@ func TestGateRelationshipReportRejectsUnassignedOrUnboundWork(t *testing.T) {
 	for _, tc := range []struct{ report, want string }{
 		{pass + "Cross item: design_constraints = PASS — unassigned\n", "unknown Cross item"},
 		{strings.ReplaceAll(fail, "Finding affects: "+runID+"/cross/F1 = relationship:coverage_scope", "Finding affects: "+runID+"/cross/F1 = 2"), "finding must affect"},
-		{pass + "[P2] local — repeats a local audit (actionable)\nFinding affects: " + runID + "/cross/F1 = 2\n", "must explain a failed assigned relationship"},
+		{pass + "[P2] local — repeats a local audit (actionable)\n  problem: the local audit is repeated\n  evidence: the local result already covers it\n  impact: the synthesis adds no new judgment\n  fix: rely on the accepted local result\nFinding affects: " + runID + "/cross/F1 = 2\n", "must explain a failed assigned relationship"},
 		// A cross finding that names a report-label spelling (`check-9`) instead
 		// of the bare logical key is rejected with the accepted spellings named,
 		// so the reviewer can correct it without reading tooling source.

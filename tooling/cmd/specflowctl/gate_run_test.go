@@ -323,7 +323,63 @@ func grSubmit(t *testing.T, repoRoot, runID, sessionID, report string) (string, 
 			report = grCompleteCrossReport(t, repoRoot, run, grAdaptReport(run, report))
 		}
 	}
+	report = grCompleteFindingDetails(report)
 	return grSubmitRaw(t, repoRoot, runID, sessionID, report)
+}
+
+// grCompleteFindingDetails fills the unified finding detail block into fixture
+// reports that use a bare finding entry. Tests that exercise the report
+// contract's rejections use grSubmitRaw directly; ordinary gate-behavior
+// fixtures are about the gate, not about repeating the detail block.
+func grCompleteFindingDetails(report string) string {
+	lines := strings.Split(report, "\n")
+	findingLine := regexp.MustCompile(`^([ \t]*)-?[ \t]*\[(P0|P1|P2|P3)\]`)
+	var out []string
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		out = append(out, line)
+		match := findingLine.FindStringSubmatch(line)
+		if match == nil {
+			continue
+		}
+		indent := match[1]
+		hasDetail := false
+		for j := i + 1; j < len(lines); j++ {
+			next := lines[j]
+			trimmed := strings.TrimSpace(next)
+			if trimmed == "" {
+				continue
+			}
+			nextIndent := next[:len(next)-len(strings.TrimLeft(next, " \t"))]
+			if len(nextIndent) <= len(indent) {
+				break
+			}
+			lower := strings.ToLower(trimmed)
+			if strings.HasPrefix(lower, "problem:") {
+				hasDetail = true
+			}
+			if strings.HasPrefix(lower, "problem:") || strings.HasPrefix(lower, "finding affects:") {
+				break
+			}
+		}
+		if !hasDetail {
+			out = append(out,
+				indent+"  problem: fixture finding",
+				indent+"  evidence: fixture evidence",
+				indent+"  impact: fixture impact",
+			)
+			if strings.Contains(line, "(needs_decision)") {
+				out = append(out,
+					indent+"  decision: fixture decision",
+					indent+"  options:",
+					indent+"    - fixture option",
+				)
+			} else {
+				out = append(out, indent+"  fix: fixture repair")
+			}
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 // grAutoSubmitRemaining covers the coverage keys a fixture does not judge
@@ -470,6 +526,7 @@ func grSubmitKeys(t *testing.T, repoRoot, runID string, keys []string, report st
 	}
 	grPreparePublic(t, repoRoot, run, keys)
 	report = grAdaptReport(run, report)
+	report = grCompleteFindingDetails(report)
 	if err := os.WriteFile(path, []byte(report), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -2163,6 +2220,36 @@ func TestGateFindingsRequireResolutionLabel(t *testing.T) {
 	labeled := strings.Replace(noLabel, "[P1] design — contradiction\n", "[P1] design — contradiction (actionable)\n", 1)
 	labeled += fmt.Sprintf("Finding affects: %s = 2\n", grRunFindingID(runID, "design", 1))
 	grSubmitOK(t, repoRoot, runID, "design", labeled)
+}
+
+// TestGateFindingsRequireDetailBlock pins the unified finding contract: a
+// finding authored by a validate or cross session must carry its problem,
+// evidence, impact, and exactly one fix or decision (with options). The
+// fixtures use grSubmitRaw so the contract rejection is not hidden by the
+// fixture detail completion helper.
+func TestGateFindingsRequireDetailBlock(t *testing.T) {
+	repoRoot := createCLITestRepo(t)
+	grWriteSpec(t, repoRoot, "auth")
+	main := "docs/specs/units/candidate/unit_auth.md"
+	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
+	base := "2. Design soundness: FAIL — contradiction\n3. Scope integrity: PASS — checked\n4. Evidence-driven vs design-driven consistency: PASS — ok\n\n"
+	affects := fmt.Sprintf("Finding affects: %s = 2\n", grRunFindingID(runID, "design", 1))
+
+	bare := base + "[P1] design — contradiction (actionable)\n" +
+		"check-2: " + main + ": Description\ncheck-4: " + main + ": Description\n" + affects
+	if _, err := grSubmitRaw(t, repoRoot, runID, "design", bare); err == nil || !strings.Contains(err.Error(), `missing a non-empty "problem:"`) {
+		t.Fatalf("expected the missing-detail rejection, got %v", err)
+	}
+
+	noOptions := base + "[P1] design — contradiction (needs_decision)\n" +
+		"  problem: the two design statements conflict\n" +
+		"  evidence: both statements\n" +
+		"  impact: implementation direction is unclear\n" +
+		"  decision: choose which statement is authoritative\n" +
+		"check-2: " + main + ": Description\ncheck-4: " + main + ": Description\n" + affects
+	if _, err := grSubmitRaw(t, repoRoot, runID, "design", noOptions); err == nil || !strings.Contains(err.Error(), "options:") {
+		t.Fatalf("expected the missing-options rejection, got %v", err)
+	}
 }
 
 // TestResolveCrossFindingsRaisesSeverityOnMerge pins D9's conservative
@@ -4827,6 +4914,10 @@ func grVerifyCrossReport(runID, main string, passed int, severity, verdict strin
 	fmt.Fprintf(&b, "Cross-check: %d/5 %s — synthesis complete\n", passed, verdict)
 	if severity != "" {
 		fmt.Fprintf(&b, "[%s] cross — combined claim needs repair (actionable)\n", severity)
+		b.WriteString("  problem: the combined claims need repair\n")
+		b.WriteString("  evidence: the compared claims conflict\n")
+		b.WriteString("  impact: the combined behavior is ambiguous\n")
+		b.WriteString("  fix: reconcile the compared claims\n")
 		fmt.Fprintf(&b, "Finding affects: %s/cross/F1 = auth.core\n", runID)
 	}
 	fmt.Fprintf(&b, "cross: %s: Description\n", main)
@@ -5029,6 +5120,10 @@ func TestValidateCrossFailedItemHasBlockingFinding(t *testing.T) {
 		"Cross item: cross_unit_cohesion = PASS — checked\n" +
 		"Cross-check: 2/3 FAIL — blocking cross finding\n" +
 		"[P1] cross — combined design violates a constraint (actionable)\n" +
+		"  problem: the combined design violates a constraint\n" +
+		"  evidence: the combined design and the constraint conflict\n" +
+		"  impact: the design cannot satisfy both requirements\n" +
+		"  fix: reconcile the design with the constraint\n" +
 		"Finding affects: " + id + " = 2\n" +
 		"cross: " + main + ": Description\n"
 	for _, check := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"} {

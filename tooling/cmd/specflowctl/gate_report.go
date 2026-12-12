@@ -134,6 +134,9 @@ func parseSessionReport(absRoot string, run *gaterun.Run, spec *gaterun.SessionS
 			if !resolutionLabelRe.MatchString(extracted.text) {
 				return nil, fmt.Errorf("finding [%s] %s carries no resolution label (`(actionable)` or `(needs_decision)`)", extracted.severity, extracted.text)
 			}
+			if err := validateFindingDetail(extracted.detail, extracted.resolution); err != nil {
+				return nil, fmt.Errorf("finding [%s] %s: %w", extracted.severity, extracted.text, err)
+			}
 			sourceKey := ""
 			if spec.Kind == gaterun.SessionKindCross {
 				sourceKey = gaterun.CrossKey
@@ -453,6 +456,94 @@ func extractFindings(report string) []extractedFinding {
 // entry's detail.
 func indentWidth(line string) int {
 	return len(line) - len(strings.TrimLeft(line, " \t"))
+}
+
+// findingDetailFieldRe matches one indented `name: value` line of a finding's
+// detail block. Evidence sub-lines start with `- ` and are continuations, not
+// fields.
+var findingDetailFieldRe = regexp.MustCompile(`(?i)^([a-z_]+):\s*(.*)$`)
+
+// findingDetailFieldNames lists the fields that terminate one detail field and
+// start another. An unknown field-looking line inside the block is treated as
+// continuation text, not a new field, so a quoted `note: ...` line does not
+// silently satisfy a required field.
+var findingDetailFieldNames = map[string]bool{
+	"problem":      true,
+	"evidence":     true,
+	"impact":       true,
+	"fix":          true,
+	"decision":     true,
+	"options":      true,
+	"fact_anchor":  true,
+	"spec_context": true,
+	"ref":          true,
+	"root_cause":   true,
+	"direction":    true,
+	"confidence":   true,
+	"ownership":    true,
+}
+
+// validateFindingDetail enforces the unified finding block for a finding
+// authored by a validate or final-synthesis session. The report contract
+// requires problem, evidence, impact, and exactly one of fix or decision;
+// a decision additionally requires at least one options entry. The alignment
+// lens has its own parser (parseItemMismatch) and is not checked here.
+func validateFindingDetail(detail, resolution string) error {
+	lines := strings.Split(detail, "\n")
+	fields := map[string][]string{}
+	current := ""
+	for i, raw := range lines {
+		if i == 0 {
+			continue // the entry line
+		}
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		if raw[0] != ' ' && raw[0] != '\t' {
+			continue // only indented lines belong to the finding block
+		}
+		trimmed := strings.TrimSpace(raw)
+		if match := findingDetailFieldRe.FindStringSubmatch(trimmed); match != nil {
+			name := strings.ToLower(match[1])
+			if findingDetailFieldNames[name] {
+				current = name
+				fields[name] = append(fields[name], strings.TrimSpace(match[2]))
+				continue
+			}
+		}
+		if current != "" {
+			fields[current] = append(fields[current], trimmed)
+		}
+	}
+	for _, field := range []string{"problem", "evidence", "impact"} {
+		if !findingDetailFieldNonEmpty(fields[field]) {
+			return fmt.Errorf("finding detail block is missing a non-empty %q line", field+":")
+		}
+	}
+	fix := findingDetailFieldNonEmpty(fields["fix"])
+	decision := findingDetailFieldNonEmpty(fields["decision"])
+	if resolution == "needs_decision" {
+		if decision == fix {
+			return fmt.Errorf("needs_decision finding detail block must declare exactly one non-empty decision: line and no fix: line")
+		}
+		if !findingDetailFieldNonEmpty(fields["options"]) {
+			return fmt.Errorf("needs_decision finding detail block must declare a non-empty options: entry")
+		}
+		return nil
+	}
+	if fix == decision {
+		return fmt.Errorf("actionable finding detail block must declare exactly one non-empty fix: line and no decision: line")
+	}
+	return nil
+}
+
+func findingDetailFieldNonEmpty(lines []string) bool {
+	for _, line := range lines {
+		if strings.TrimSpace(line) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // parseVerifyItemReport parses a verify session report: one alignment verdict
