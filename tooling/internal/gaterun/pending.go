@@ -493,6 +493,58 @@ func pendingObjectsImportable(repoRoot string, required []validatekeys.Key, pend
 	return nil
 }
 
+// pendingUnitScanRowsMatch proves the pending session judged exactly the row
+// set this plan assigns. The record's merged row pins are always the full
+// catalog because buildUnitScanRows merges carried rows into them, so they
+// cannot prove the session's own scope; the result's Rows is the set the
+// reviewer actually judged. A row-scoped report must not stand in for a full
+// scan, and a full report must not be narrowed into a row-scoped run: either
+// mismatch would let coverage close now and make gate-finalize reject the
+// imported result after no session can repair it.
+func pendingUnitScanRowsMatch(run *Run, catalog []UnitScanRow, judged []ScanRowResult) error {
+	want := map[string]bool{}
+	if len(run.ScanRows) > 0 {
+		for _, id := range run.ScanRows {
+			want[id] = true
+		}
+	} else {
+		for _, row := range catalog {
+			want[row.ID] = true
+		}
+	}
+	got := map[string]bool{}
+	for _, row := range judged {
+		got[row.ID] = true
+	}
+	if len(got) != len(judged) {
+		return fmt.Errorf("pending unit-scan judgment declares a row more than once")
+	}
+	var missing, foreign []string
+	for id := range want {
+		if !got[id] {
+			missing = append(missing, id)
+		}
+	}
+	for id := range got {
+		if !want[id] {
+			foreign = append(foreign, id)
+		}
+	}
+	if len(missing) == 0 && len(foreign) == 0 {
+		return nil
+	}
+	sort.Strings(missing)
+	sort.Strings(foreign)
+	var parts []string
+	if len(missing) > 0 {
+		parts = append(parts, "not judged: "+strings.Join(missing, ", "))
+	}
+	if len(foreign) > 0 {
+		parts = append(parts, "outside this plan's assigned rows: "+strings.Join(foreign, ", "))
+	}
+	return fmt.Errorf("pending unit-scan judgment row set does not match this plan's assigned rows (%s)", strings.Join(parts, "; "))
+}
+
 // projectChecksResult narrows a check-group result to the checks the pending
 // record may carry. A joined session's result or a prior run's wider group
 // judgment can contain checks the new plan carries from the baseline; keeping
@@ -687,7 +739,9 @@ func pendingImportable(repoRoot string, run *Run, ck CoverageKey, pending *Pendi
 		}
 		// A row-scoped delta report covers only its assigned subset and cannot
 		// stand in for the complete scan a new run requires; import only a
-		// full-catalog report.
+		// report whose judged row set is exactly the row set this plan assigns.
+		// The record's merged row pins are always the full catalog (carried rows
+		// included), so the session's own scope must come from Result.Rows.
 		catalog, err := UnitScanRowCatalog(repoRoot, run)
 		if err != nil {
 			return err
@@ -703,6 +757,13 @@ func pendingImportable(repoRoot string, run *Run, ck CoverageKey, pending *Pendi
 			if !seen[row.ID] {
 				return fmt.Errorf("unit-scan row set is incomplete")
 			}
+		}
+		var judged SessionResult
+		if err := json.Unmarshal(pending.Record.Result, &judged); err != nil {
+			return fmt.Errorf("decode pending unit-scan result: %w", err)
+		}
+		if err := pendingUnitScanRowsMatch(run, catalog, judged.Rows); err != nil {
+			return err
 		}
 	}
 	if ck.Kind == SessionKindDesign {

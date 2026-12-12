@@ -92,7 +92,7 @@ type Record struct {
 type Binding struct {
 	Reference
 	Layer  string `json:"layer,omitempty"`
-	Source string `json:"source"` // executed, carried, reused
+	Source string `json:"source"` // executed, imported, carried, reused
 }
 
 func Digest(data []byte) string { h := sha256.Sum256(data); return hex.EncodeToString(h[:]) }

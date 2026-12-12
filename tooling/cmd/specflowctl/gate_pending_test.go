@@ -313,3 +313,114 @@ func TestValidateReplanProjectsPendingRecordToRequiredChecks(t *testing.T) {
 		t.Fatalf("carried check 6 did not stay pass after importing the wider pending group:\n%s", cache)
 	}
 }
+
+// TestVerifyReplanRejectsFullScanIntoRowScopedPlan pins the unit-scan row-set
+// precondition in the narrowing direction: a full-catalog session judged every
+// row, but a row-scoped delta assigns only the re-run rows. Importing the full
+// result would close coverage and then make gate-finalize reject rows the run
+// never assigned.
+func TestVerifyReplanRejectsFullScanIntoRowScopedPlan(t *testing.T) {
+	root, main := deltaBaseline(t, "", nil)
+
+	// Add a promise entry plus its covering acceptance item so a later delta
+	// derives a row-scoped scan (the new declaration row, the new coverage row,
+	// and the reopened surplus row).
+	edited := strings.Replace(mustRead(t, main),
+		"## Acceptance Items",
+		"  - id: auth.api\n    summary: New API contract.\n    source: [Narrative]\n    contract: {invariants: [api]}\n\n## Acceptance Items",
+		1)
+	edited = strings.Replace(edited,
+		"    pass_condition: Passes.\n    runnable: yes\n",
+		"    pass_condition: Passes.\n    runnable: yes\n  - id: auth.api\n    promise: auth.api\n    source: [Narrative]\n    description: Given X, When Y, Then Z.\n    verification_type: testable\n    verification_surface: api\n    implementation_surface: contracts.js\n    verification_method: test\n    pass_condition: Passes.\n    runnable: yes\n",
+		1)
+	grWriteFile(t, root, "docs/specs/units/candidate/unit_auth.md", edited)
+
+	// A full run accepts the complete scan; it is not finalized.
+	fullID := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--relationships", "none")
+	fullRun := mustLoadRun(t, root, fullID)
+	if err := sharedSubmit(t, root, fullID, "unit:auth", grVerifyUnitScanReport(t, root, fullRun, "unit:auth")); err != nil {
+		t.Fatalf("submit full unit scan: %v", err)
+	}
+
+	delta := deltaPlan(t, root)
+	if len(delta.ScanRows) == 0 {
+		t.Fatalf("expected a row-scoped delta, coverage=%v", coverageKeysOf(delta))
+	}
+	state, err := grLoadSessionState(root, delta, "unit:auth")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Status == gaterun.SessionAccepted {
+		t.Fatalf("full unit-scan pending judgment was imported into a row-scoped plan: %+v", state)
+	}
+	if coveredKeys(t, root, delta)["unit:auth"] {
+		t.Fatal("unit:auth is covered although the row-set-mismatched import must be refused")
+	}
+	if !strings.Contains(strings.Join(delta.Notices, "\n"), "does not match this plan's assigned rows") {
+		t.Fatalf("plan did not report the row-set refusal: %v", delta.Notices)
+	}
+}
+
+// TestVerifyReplanRejectsScopedScanIntoFullPlan pins the widening direction: a
+// row-scoped session judged a subset, but a full plan assigns the complete
+// catalog. The merged record pins are full even for a scoped session, so only
+// the result's own row set can prove the mismatch.
+func TestVerifyReplanRejectsScopedScanIntoFullPlan(t *testing.T) {
+	root, _ := deltaBaseline(t, "", nil)
+
+	// One-line code edit derives a row-scoped delta.
+	grWriteFile(t, root, "contracts.js", "export function response(token) { return {token, edited: true}; }\n")
+	delta := deltaPlan(t, root)
+	if len(delta.ScanRows) == 0 {
+		t.Fatalf("expected a row-scoped delta, coverage=%v", coverageKeysOf(delta))
+	}
+	report := "row decl:promise:auth.core: match — files: contracts.js\nrow surplus:contracts.js: clean — no undeclared behavior\n"
+	if err := sharedSubmit(t, root, delta.RunID, "unit:auth", report); err != nil {
+		t.Fatalf("submit scoped unit scan: %v", err)
+	}
+
+	fullID := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--relationships", "none")
+	fullRun := mustLoadRun(t, root, fullID)
+	state, err := grLoadSessionState(root, fullRun, "unit:auth")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Status == gaterun.SessionAccepted {
+		t.Fatalf("row-scoped unit-scan pending judgment was imported into a full plan: %+v", state)
+	}
+	if coveredKeys(t, root, fullRun)["unit:auth"] {
+		t.Fatal("unit:auth is covered although the row-set-mismatched import must be refused")
+	}
+	if !strings.Contains(strings.Join(fullRun.Notices, "\n"), "does not match this plan's assigned rows") {
+		t.Fatalf("plan did not report the row-set refusal: %v", fullRun.Notices)
+	}
+}
+
+// TestVerifyReplanImportsFullScanIntoFullPlan pins the allowed case: a full
+// plan assigns the complete catalog and the pending session judged exactly
+// that catalog, so the judgment is imported with its source run recorded.
+func TestVerifyReplanImportsFullScanIntoFullPlan(t *testing.T) {
+	root := createCLITestRepo(t)
+	grEnableMissionLayout(t, root)
+	grWriteSpecSurface(t, root, "auth", "contracts.js", "")
+	grWriteFile(t, root, "contracts.js", "export function response(token) { return {token}; }\n")
+
+	oldID := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--relationships", "none")
+	oldRun := mustLoadRun(t, root, oldID)
+	if err := sharedSubmit(t, root, oldID, "unit:auth", grVerifyUnitScanReport(t, root, oldRun, "unit:auth")); err != nil {
+		t.Fatalf("submit full unit scan: %v", err)
+	}
+
+	newID := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--relationships", "none")
+	newRun := mustLoadRun(t, root, newID)
+	state, err := grLoadSessionState(root, newRun, "unit:auth")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Status != gaterun.SessionAccepted {
+		t.Fatalf("matching full unit-scan pending judgment was not imported: %+v", state)
+	}
+	if !strings.HasPrefix(state.ImportedFrom, oldID+"/") {
+		t.Fatalf("imported unit-scan judgment lost its provenance: %+v", state)
+	}
+}
