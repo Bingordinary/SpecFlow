@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/gaterun"
+	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validatekeys"
 )
 
 // These declarations drive both session instructions and fixed-field report
@@ -62,12 +63,12 @@ type reportVerdict struct {
 	ReasonRequiredFor []string `json:"reason_required_for"`
 }
 
-func verdictContractFor(kind, key string) reportVerdict {
+func verdictContractFor(targetKind, kind, key string) reportVerdict {
 	v := reportVerdict{Key: key, Line: key, Allowed: []string{}, ReasonRequiredFor: []string{}}
 	switch kind {
 	case gaterun.SessionKindChecks:
 		v.Line = key + ". <check name>"
-		v.Allowed = []string{"PASS", "WARNING", "FAIL"}
+		v.Allowed = validateCheckVerdicts(targetKind, key)
 		v.ReasonRequiredFor = append([]string{}, v.Allowed...)
 	case gaterun.SessionKindItem, gaterun.SessionKindUnit:
 		v.Allowed = []string{"ALIGNED", "MISMATCH", "CANNOT_DETERMINE"}
@@ -85,6 +86,22 @@ func verdictContractFor(kind, key string) reportVerdict {
 		v.ReasonRequiredFor = append([]string{}, v.Allowed...)
 	}
 	return v
+}
+
+// validateCheckVerdicts resolves the allowed verdict tokens from the single
+// machine contract that owns each target's checks: the embedded unit contract
+// YAML for unit validate and the rule validate check declaration for rule
+// validate. An unknown target layer falls back to the unit contract, matching
+// the historical unit default.
+func validateCheckVerdicts(targetKind, key string) []string {
+	if targetKind == gaterun.TargetKindRule {
+		return gaterun.RuleValidateCheckVerdicts(key)
+	}
+	contract, err := validatekeys.DefaultContract()
+	if err != nil {
+		return nil
+	}
+	return contract.CheckVerdicts(key)
 }
 
 type reportRequirement struct {
@@ -120,15 +137,15 @@ func reportContractFor(run *gaterun.Run, session *gaterun.SessionSpec) gateRepor
 		if ck := run.CoverageByKey(key); ck != nil {
 			kind = ck.Kind
 		}
-		v := verdictContractFor(kind, key)
+		v := verdictContractFor(run.TargetKind, kind, key)
 		switch kind {
 		case gaterun.SessionKindChecks:
-			lines = append(lines, fmt.Sprintf("%s. <check name>: <PASS|WARNING|FAIL> — <reason>", key))
+			lines = append(lines, fmt.Sprintf("%s: <%s> — <reason>", v.Line, strings.Join(v.Allowed, "|")))
 		case gaterun.SessionKindUnit:
 			if session.ScanRowScoped {
 				lines = append(lines,
 					"# row-scoped re-run: report exactly one `row` line per assigned row, in the listed order — no aggregate summary lines and no overall verdict line",
-					"# assigned rows: "+strings.Join(session.ScanRows, ", "),
+					"# assigned rows: "+displayGateList(session.ScanRows),
 					"row <row-id>: <match|undetermined|mismatch|clean|surplus|ok|defect> — files: <comma-separated code files>",
 					"  # declaration rows (decl:promise:<id>, decl:evidence:<item>) verify every structural declaration of that source; a match row cites the files it verified them in",
 					"  # surplus rows (surplus:<file>) judge that file's undeclared-behavior question; non-runnable rows (non_runnable:<item>) assess that `runnable: no` item; the coverage row (coverage:<item-set-id>) assesses the Step 5 Part 2 runnable-set coverage over the complete acceptance-item set",
@@ -172,7 +189,7 @@ func reportContractFor(run *gaterun.Run, session *gaterun.SessionSpec) gateRepor
 				"row non_runnable:<item-id>: <ok|defect> — <detail>",
 				"row coverage:<item-set-id>: <ok|defect> — <detail>",
 				"  # the coverage row assesses the remaining runnable set over the complete acceptance-item set; ok means meaningful runnable coverage, defect means the Step 5 Part 2 concern",
-				"# assigned catalog rows: "+strings.Join(session.ScanRows, ", "))
+				"# assigned catalog rows: "+displayGateList(session.ScanRows))
 		case gaterun.SessionKindItem:
 			lines = append(lines,
 				fmt.Sprintf("%s: <ALIGNED|MISMATCH (type)|CANNOT_DETERMINE> — <reason>", key),
@@ -344,7 +361,7 @@ func reportContractFor(run *gaterun.Run, session *gaterun.SessionSpec) gateRepor
 	}
 	if session.Kind == gaterun.SessionKindUnit {
 		if session.ScanRowScoped {
-			add("unit-scan-rows-scoped", "report exactly one `row` line per assigned row ("+strings.Join(session.ScanRows, ", ")+") and nothing else: no aggregate `declarations.`/`surplus:`/`non_runnable:` lines and no overall verdict line; a match declaration row cites at least one code file; a mismatched or surplus row carries its finding block; a coverage row states the Step 5 Part 2 runnable-set result")
+			add("unit-scan-rows-scoped", "report exactly one `row` line per assigned row ("+displayGateList(session.ScanRows)+") and nothing else: no aggregate `declarations.`/`surplus:`/`non_runnable:` lines and no overall verdict line; a match declaration row cites at least one code file; a mismatched or surplus row carries its finding block; a coverage row states the Step 5 Part 2 runnable-set result")
 		} else {
 			add("mismatch-type", "MISMATCH requires one of: "+strings.Join(unitMismatchTypes, ", ")+"; when several are retained the verdict-line type names the primary one and each finding block carries its own root cause and severity")
 			c.Requirements[len(c.Requirements)-1].When = "if_mismatch"
@@ -355,7 +372,7 @@ func reportContractFor(run *gaterun.Run, session *gaterun.SessionSpec) gateRepor
 			}
 			add("unit-scan-surplus", "exactly one `surplus: found=<n> — <result>` line; n is the number of surplus candidates that survived the design-decision filter")
 			add("unit-scan-non-runnable", "exactly one `non_runnable: count=<n> — <result>` line; n is the number of acceptance items marked `runnable: no`, and the result states whether each carries a substantive not_runnable_reason with external evidence and whether the remaining runnable set gives meaningful coverage (Step 5 Part 2)")
-			add("unit-scan-rows", "exactly one `row` line per assigned catalog row ("+strings.Join(session.ScanRows, ", ")+") — one declaration row per promise entry and per evidence-record section, one surplus row per declared code file, one non-runnable row per `runnable: no` item, and one coverage row for the Step 5 Part 2 runnable-set assessment; a match declaration row cites the code files it verified the declarations in; a mismatched or surplus row carries its finding block; a coverage row states ok or defect over the complete acceptance-item set")
+			add("unit-scan-rows", "exactly one `row` line per assigned catalog row ("+displayGateList(session.ScanRows)+") — one declaration row per promise entry and per evidence-record section, one surplus row per declared code file, one non-runnable row per `runnable: no` item, and one coverage row for the Step 5 Part 2 runnable-set assessment; a match declaration row cites the code files it verified the declarations in; a mismatched or surplus row carries its finding block; a coverage row states ok or defect over the complete acceptance-item set")
 		}
 		for _, field := range analysisFields {
 			allowed := analysisAllowed(field)
@@ -443,7 +460,7 @@ func reportContractFor(run *gaterun.Run, session *gaterun.SessionSpec) gateRepor
 		c.Requirements[len(c.Requirements)-1].MinCount = 0
 		c.Requirements[len(c.Requirements)-1].MaxCount = -1
 		c.Requirements[len(c.Requirements)-1].Allowed = crossDispositions
-		add("cross-finding-affects", "each new cross finding names the non-cross logical keys it makes fail, written as the logical keys the dependency judgments show (validate@unit check numbers; verify full coverage keys — item:<unit>:<item>, unit:<unit>, code:<file>, design:<unit>:<file>, architecture:<unit>; or a relationship:<name> key); the finding id is the run-scoped {run_id}/{session_id}/F{n}")
+		add("cross-finding-affects", "each new cross finding names the non-cross logical keys it makes fail, written as the logical keys the dependency judgments show (validate@unit check numbers; verify full coverage keys — item:<unit>:<item>, unit:<unit>, code:<file>, design:<unit>:<file>, architecture:<unit>; or a relationship:<name> key), encoded as one CSV record: quote any field containing a comma or double quote in double quotes and double each embedded double quote; the finding id is the run-scoped {run_id}/{session_id}/F{n}")
 		c.Requirements[len(c.Requirements)-1].When = "if_findings"
 		c.Requirements[len(c.Requirements)-1].MinCount = 0
 		c.Requirements[len(c.Requirements)-1].MaxCount = -1
@@ -485,7 +502,7 @@ func reportContractFor(run *gaterun.Run, session *gaterun.SessionSpec) gateRepor
 			c.Requirements[len(c.Requirements)-1].MaxCount = -1
 		}
 		if session.Kind == gaterun.SessionKindChecks && len(session.CheckKeys) > 1 {
-			addLine("finding-affects", "each finding declares exactly the assigned report check keys it affects, written as the mission prints them in its Checks: line; every FAIL key has its own P0/P1 finding", "Finding affects: <finding_id> = <check_key>[,<check_key>...]")
+			addLine("finding-affects", "each finding declares exactly the assigned report check keys it affects, written as the mission prints them in its Checks: line; every FAIL key has its own P0/P1 finding; encode the list as one CSV record, quoting any field containing a comma or double quote in double quotes and doubling each embedded double quote", "Finding affects: <finding_id> = <check_key>[,<check_key>...]")
 			c.Requirements[len(c.Requirements)-1].When = "if_findings"
 			c.Requirements[len(c.Requirements)-1].MinCount = 0
 			c.Requirements[len(c.Requirements)-1].MaxCount = -1

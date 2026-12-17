@@ -48,7 +48,7 @@ Severity does not answer:
 2. whether the issue came from truth drift, implementation drift, or evidence incompleteness
 3. whether a user should prefer one product choice over another
 
-Blocking status must still be stated explicitly.
+Blocking status must still be stated explicitly from the severity mapping in Section 5.
 Do not assume that severity alone fully determines the next action.
 
 ---
@@ -108,15 +108,35 @@ Plain meaning:
 
 ## 5. Blocking Relationship
 
-Severity and blocking are related but not identical.
+Blocking is a fixed mechanical function of severity, not an independent judgment.
 
 Rules:
 
-1. `P0` is normally blocking.
-2. `P1` is normally blocking for the affected downstream step.
-3. `P2` is normally non-blocking unless a command-specific rule says otherwise.
-4. `P3` is normally non-blocking.
-5. reports must still state blocking status explicitly instead of making the reader infer it.
+1. `P0` and `P1` findings are blocking (`blocking: yes`).
+2. `P2` and `P3` findings are non-blocking (`blocking: no`).
+3. reports must state blocking explicitly from the finding's severity instead of making the reader infer it.
+4. A finding does not declare a blocking value independent of its severity; a problem that must stop the current scope is graded `P1` or `P0` under the severity boundaries above.
+
+### 5.1 Report Finding Block
+
+This block format applies to governance review output files, not to gate cache `## Findings` bodies.
+Every governance review finding recorded in a review output file's `## Findings` section uses this fixed machine-checkable block:
+
+```text
+## F-<id> (P0|P1|P2|P3, blocking: yes|no) — {one short problem label}
+{flow-required narrative and fields}
+- blocking: yes|no
+- evidence: {file refs, block boundary, or tool/runtime result}
+- recommended fix: {concrete repair direction}
+```
+
+Rules:
+
+1. A governance review output file's `## Findings` section contains either exactly `none` when no real finding exists, or one or more finding blocks; free-form finding text is not a finding block. The section ends at the fixed following section (`## Resume` in a run-state file, `## Conclusion` in the scoped review report) or at end of file; any other level-2 heading inside the section is a malformed finding heading, never a section boundary.
+2. A finding heading uses `F-<id>` where `<id>` is non-empty and unique within the `## Findings` section, and uses the exact `(P0|P1|P2|P3, blocking: yes|no)` header with a non-empty title after the em dash.
+3. Each finding block contains exactly one `- blocking: yes|no` field, exactly one non-empty `- evidence:` field, and exactly one non-empty `- recommended fix:` field. The heading and field `blocking` values must agree; flow-required fields may be added by the owning review contract.
+4. The declared `blocking` value must equal the severity-derived value from Section 5. A mismatch, duplicate finding ID, malformed heading, missing or duplicate required field, or empty required field makes the findings section invalid; the review is not complete until it is corrected.
+5. `specflowctl review findings-check --file PATH` reads only the `## Findings` section of the named governance review output file, performs this mechanical validation, and reports each finding's severity-derived blocking value, `blocking_findings`, and `any_blocking`. On a mismatch it names the finding and the required value. It never modifies the file, judges severity, evidence sufficiency, or finding truth, or decides the flow's final conclusion.
 
 ---
 
@@ -446,7 +466,7 @@ The structural defect classes below are contract-decided per class — the grade
 |---|---|
 | A finding in a §11.1 blocking family — contradiction, undefined referenced behavior, unfalsifiable assertion, open decision, implementation transcription (§11.1 items 1, 2, 3, 4, and 6; item 5 is the traceability-pin row below) | P1 |
 | An item's or promise's `source` — or any traceability pin the judgment relies on — pointing at a block that does not carry the behavior (§11.1 item 5: the cache-invalidation and coverage chains go blind) | P1 |
-| A structural fact placed in the wrong promise block (e.g. an event stated in `invariants`) while the same information stays completely readable inside the promise — the fact escapes the comparable block vocabulary (the §11.2 erosion), but nothing is undecidable | P2 (the check reports WARNING, not FAIL) |
+| A structural fact placed in the wrong promise block (e.g. an event stated in `invariants`) while the same information stays completely readable inside the promise — the fact escapes the comparable block vocabulary (the §11.2 erosion), but nothing is undecidable | P2 (the check reports PASS with the bracketed P2 advisory, not FAIL) |
 | A type-alias inconsistency a reader can resolve from context | P2 |
 | A type-alias inconsistency that leaves a contract field undecidable (the §11.1 item-2 family) | P1 |
 | A missing dependency edge whose referenced symbol still resolves | P2 |

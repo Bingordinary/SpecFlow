@@ -88,7 +88,7 @@ The commands (next, validate, verify, promote) form a coherent process. The revi
 2. `next` outputs enough information for the agent to start work
 3. `validate` produces a structured output (per-checklist PASS/FAIL) that the agent can act on
 4. `verify` (normal-unit implementation-alignment and code-quality gate) produces structured per-acceptance-item alignment results with divergence analysis that leaves reconciliation direction to the user, plus P0-P3 graded code-quality findings; its merged cache must cover both lenses, be full mode, and be non-blocking to satisfy a normal-unit promote
-5. `promote` applies the target's path: a normal unit runs validate and verify before the archive step; a rule runs validate before the candidate→stable copy and consumer impact assessment
+5. `promote` applies the target's path: a normal unit runs validate and verify before the archive step, then checks consumer impact after publication; a rule runs validate before the candidate→stable copy and consumer impact assessment
 6. promote's archive step deterministically copies candidate files to stable directories
 7. the applicable gate runs (a normal unit's validate and verify; a rule's validate) are required to run as independent sessions (subagent), not self-approval; independence is an execution policy — the runtime-neutral tooling verifies artifacts, not session boundaries (see `framework/verification_scope.md` §Guarantee Boundary)
 8. if promote fails (an applicable gate finds issues, or a required cache is missing, stale, or blocking), the outcome is clearly communicated and stable truth is unchanged
@@ -106,7 +106,7 @@ Each command must have clearly defined boundaries. The review must verify:
 3. **verify** (normal-unit implementation-alignment and code-quality gate): given a unit name, checks implementation against the applicable candidate or stable spec using `framework/unit_verify_checklist.md`. Runs one gate with two lenses — `alignment` (spec-vs-code) and `quality` (spec-aware code quality). The alignment lens runs in item sessions (Steps 2, 3, 4, and 6 per acceptance item, with Step 7 for their mismatches) and one unit-level scan session per run (`unit:<unit>`, Steps 1 and 5, with Step 7 for its own mismatches). Outputs structured per-acceptance-item alignment results and, for mismatches, divergence analysis whose reconciliation direction is decided by the user, plus P0-P3 code-quality findings with code references. P0/P1 from either lens block normal-unit promote; P2/P3 are advisory. Rules use validate; deletion is an ordinary file edit with no gate.
 
 4. **promote**: given a unit name or rule id, resolves target type, requires user confirmation, and applies only that target's path:
-   a. Normal unit: validate and verify are independent prerequisites, not phases inside promote. The agent performs the unit body-path pre-check, then the CLI independently checks all applicable caches before candidate→stable archive.
+   a. Normal unit: validate and verify are independent prerequisites, not phases inside promote. The agent performs the unit body-path pre-check; the CLI repeats the complete candidate unit mechanical pre-pass and independently checks all applicable caches before candidate→stable archive; after publication the workflow checks consumer impact and completes the Freshness Review through `framework/governance/impact_sync.md`.
    b. Rule: validate is the sole prerequisite. Rule verify must not be requested. The rule workflow owns the candidate→stable copy and consumer impact assessment.
    c. Any missing, stale, or blocking applicable gate causes promote to fail without changing stable truth. Non-applicable gates must not block the target.
 
@@ -413,7 +413,7 @@ Protocol fingerprint integrity requires all of the following:
 
 4. **No judging text inside an excluded section** — the reviewer must read every excluded section and confirm that its content only describes how a run is planned, recorded, parsed or terminated. Judging text decides what must be checked, what counts as a finding, ownership, scope, deferral, suppression, severity, or a quality conclusion. A section that mixes both must have its judging text moved out before the section is named. **When in doubt, the section must not be excluded.**
 
-5. **Authoritative mechanical check** — running `go test ./internal/judgments/ -run Protocol` from `tooling/` is the authoritative check for items 2 and 3 (section resolution and uniqueness, subtree purity, and the retained judging markers). The command selects the `TestProtocol*` test family, so every test that verifies this standard must be named `TestProtocol...`; a fingerprint-integrity test under any other name is invisible to the command. Other deterministic scripts used during the review are not a substitute for it.
+5. **Authoritative mechanical check** — running `go test ./internal/judgments/ -run Protocol` from `tooling/` is the authoritative check for items 2 and 3 (section resolution and uniqueness, subtree purity, and the retained judging markers). Go matches the unanchored expression `Protocol` anywhere in the test name. Use the `TestProtocol...` prefix for every test of this standard so the family is easy to identify and the command includes it. Other deterministic scripts used during the review are not a substitute for it.
 
 6. **Binding coverage** — each gate binds the standard where its own reuse happens: a verify conclusion binds its class's standard per judgment record, and the final synthesis — the one verify conclusion with no record — binds its class in the cache's `standards.cross` entry; a unit validate conclusion binds it per session group in the cache's `standards` block, with a separate `cross` binding when the cache carries a final synthesis conclusion; a rule validate conclusion binds it in the cache's `standard` field (`framework/validation_cache.md` §Format → Standard binding). A unit validate group's standard is the shared judging baseline plus that group's own check sections, so the fingerprint covers every judging section the group applies, not only the sections its mission happens to inline. The review must verify both directions fail closed: `fresh` and `promote` must reject a conclusion that records no standard, or one the deployed documents no longer reproduce, and a partial run must carry nothing for a group whose standard moved. The binding granularity must match the unit of reuse: a group that did not read the changed text keeps its conclusion, and a group that did read it must re-run. A gate whose conclusions record no standard is such a case and must be reported.
 
@@ -655,12 +655,13 @@ The deterministic tooling entry is `specflowctl review run-* --flow spec_flow_re
 Rules:
 
 1. `review run-init --flow spec_flow_review` creates, reuses, deletes, or recreates the fixed full-scope run-state file
-2. `review run-validate --flow spec_flow_review` checks the run-state file shape and all fixed status values, including closed statuses; it is not a reuse decision
+2. `review run-validate --flow spec_flow_review` checks the run-state file shape, all fixed status values including closed statuses, and the fixed finding block metadata; it is not a reuse decision
 3. `review run-refresh --flow spec_flow_review` recomputes slice fingerprints and marks affected `passed` slices as `stale` only for an open run-state file
 4. `review run-touch --flow spec_flow_review` updates only `last_updated_at` on a structurally valid run-state file
 5. tooling must not decide whether a slice has passed review
 6. tooling must not write finding content
 7. tooling must not decide final `pass` or `blocked`
+8. `review findings-check --file meta/governance_review/spec_flow_review.md` validates only the fixed finding block metadata and reports severity-derived blocking, `blocking_findings`, and `any_blocking`; it must not judge severity or finding truth or decide the final conclusion
 
 ### 6.2 Startup Procedure
 
@@ -838,10 +839,10 @@ For full-scope review:
       context but dissolves under broader cross-file verification must be
       demoted to a note
     - severity P3 findings are exempt from this
-      validation step and are reported as graded; a P3 finding that
-      claims a blocking status must first be re-graded under
-      `framework/severity_policy.md` §9. A demoted candidate is a note
-      per Section 8.3 and carries no severity.
+      validation step and are reported as graded; a P3 finding always
+      carries `blocking: no`, and a problem that must stop the current
+      scope is graded P0 or P1 under `framework/severity_policy.md` §5.
+      A demoted candidate is a note per Section 8.3 and carries no severity.
     - for every retained finding (P0-P2), validate the severity per
       `framework/severity_policy.md` §9 before final conclusion:
       the reviewer must read at least one impact-surface file beyond the
@@ -854,8 +855,12 @@ For full-scope review:
       for a slice's `blocked` status, that slice must be re-reviewed and
       updated to `passed` or remain `blocked` with an updated blocked_reason
     - validated findings that survive cross-file verification proceed to
-      step 11 for final conclusion
-11. issue the final result only after all required baseline and dynamic slices are closed
+      step 12 for final conclusion
+11. write every retained real finding into the run-state file's `## Findings` section using the fixed report finding block format from `framework/severity_policy.md` §5.1, then run `specflowctl review findings-check --file meta/governance_review/spec_flow_review.md` before the final result
+    - the run-state `## Findings` section contains `none` or the fixed finding blocks; free-form finding text is not accepted
+    - a rejected check must be corrected before the final result; the command reports each finding's severity-derived blocking value, `blocking_findings`, and `any_blocking`
+    - the tool does not choose finding severity, judge evidence or finding truth, or decide the final conclusion; `pass` requires `any_blocking: no`, and the remaining pass conditions stay owned by this procedure
+12. issue the final result only after all required baseline and dynamic slices are closed
 
 For ordinary scoped review, use `framework/governance/review_scope.md` instead of this full-scope slice procedure.
 Ordinary scoped review must not use the full-scope run-state file, baseline slice table, dynamic slice table, or this final `pass | blocked` conclusion contract.
@@ -894,6 +899,8 @@ The output must report at least:
 18. the findings result:
    - explicit `none` when no real finding exists
    - otherwise every finding must satisfy Section 8.2
+   - the run-state file's `## Findings` section must record `none` or every retained real finding in the fixed report finding block format from `framework/severity_policy.md` §5.1
+   - run `specflowctl review findings-check --file meta/governance_review/spec_flow_review.md` before the final conclusion and report its `blocking_findings` and `any_blocking` values; a rejected check leaves the review incomplete
    - when real findings exist, the final or stop report shown to the user must include every required information item from Section 8.2 for each finding
    - a run-state file may store the same finding information, but pointing to that file does not satisfy the user-facing report requirement
    - do not summarize a real finding only as a problem statement, impact statement, or blocked reason
@@ -923,6 +930,10 @@ The run-state file must contain these run fields:
 13. `resume_next_step`
 14. `notes`
     - optional; present only when a candidate finding was demoted
+
+The run-state file must contain a `## Findings` section.
+Its content is `none` when no real finding exists, or the retained real findings in the fixed report finding block format from `framework/severity_policy.md` §5.1.
+Free-form finding text is not valid in this section; demoted candidates remain in the `notes` field per Section 8.3.
 
 Each slice entry must contain:
 
@@ -991,9 +1002,10 @@ Every real finding must still contain these information items:
    - the file refs, block boundary, or tool/runtime result that directly supports the finding
 
 Recommended user-facing shape: one self-contained narrative paragraph (4-6 sentences, answering the six questions above in plain language) followed by the information items below as labeled fields.
+The fixed machine-checkable block and its required `blocking`, `evidence`, and `recommended fix` fields are owned by `framework/severity_policy.md` §5.1.
 
 ```text
-## F-XXX (P?, blocking: yes|no) — {one short problem label}
+## F-<id> (P0|P1|P2|P3, blocking: yes|no) — {one short problem label}
 {narrative paragraph: who executes, what they try to complete, what the rule should make
 clear, where the path loses direction, how the executor goes wrong, smallest repair point}
 - background: {minimum repository or rule context}
@@ -1008,8 +1020,8 @@ clear, where the path loses direction, how the executor goes wrong, smallest rep
 Additional rules:
 
 1. `severity` must satisfy the shared explanation baseline from `<framework-root>/severity_policy.md`
-2. severity describes harm level; it does not replace explicit `blocking`
-3. `P0` and `P1` are normally blocking; `P2` and `P3` are normally non-blocking unless the finding explains why the current review must stop
+2. severity describes harm level; blocking is derived mechanically from severity instead of being judged independently
+3. `P0` and `P1` findings have `blocking: yes`; `P2` and `P3` findings have `blocking: no`; the finding heading and `- blocking:` field must agree and `specflowctl review findings-check --file meta/governance_review/spec_flow_review.md` must accept the report before the final conclusion
 4. `recommended fix` must be specific enough that a later user instruction such as "go fix it" can clearly refer back to that proposed repair without requiring a second clarification round
 5. do not replace `recommended fix` with a vague statement such as "should be aligned" or "needs cleanup"
 6. if more than one plausible repair exists and the review cannot justify one minimal correct fix, the finding must say that the repair path is still unresolved and the review must not present a guessed fix as settled

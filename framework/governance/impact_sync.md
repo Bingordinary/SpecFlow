@@ -77,7 +77,7 @@ When `impact_sync` is triggered by a non-rule change, consumer discovery follows
 
 | Condition | Description | Next Action |
 |-----------|-------------|-------------|
-| **Normal completion** | Fallback routing applied to all affected units. Consumer discovery and fallback reason classification are complete. | Return control to the caller (`spec_flow_update` for non-rule format-update scenarios). If the output declares `freshness_review_required: true`, the caller must execute the Freshness Review procedure below before fallback cleanup. |
+| **Normal completion** | Fallback routing applied to all affected units. Consumer discovery and fallback reason classification are complete. | Return control to the unit promotion workflow after a contract change or to `spec_flow_update` for non-rule format updates. If the output declares `freshness_review_required: true`, the caller must execute the Freshness Review procedure below before fallback cleanup. |
 | **No affected units** | Consumer discovery found zero affected units. | Close with no further action. Report `affected_candidate_units: none` / `affected_stable_units: none`. |
 
 ## Output Contract
@@ -98,22 +98,18 @@ Arming rule: `freshness_review_required` is set to `true` whenever `affected_can
 
 **Procedure (deterministic, read-only):**
 
-1. For every unit in `affected_candidate_units` and `affected_stable_units`, run the mechanical freshness report:
-   ```bash
-   specflowctl fresh --unit <name>
-   ```
-   (rule targets: `specflowctl fresh --rule <id>`; a whole-scope report `specflowctl fresh --scope all` may replace per-target runs when the affected set is large.)
-2. Classify each affected unit by the reported gate statuses (FRESH / STALE / INVALID / MISSING / BLOCKED, per `framework/validation_cache.md` §Freshness Check):
+1. Run `specflowctl fresh --scope all` once. Match each entry of `affected_candidate_units` to the candidate section and each entry of `affected_stable_units` to the stable section by exact unit name. If both contain the same name, classify both rows independently. The single-target detail command prefers a candidate and cannot confirm a coexisting stable layer.
+2. Classify each affected unit and layer by the reported gate statuses (FRESH / STALE / INVALID / MISSING / BLOCKED, per `framework/validation_cache.md` §Freshness Check):
    - **FRESH** — all applicable gates have current, non-blocking caches. The unit's truth is mechanically current; fallback cleanup may proceed for this unit.
    - **STALE / INVALID / MISSING / BLOCKED** — at least one applicable gate lacks current evidence (a declared dependency changed, the cache is unusable as a baseline, the cache never ran, or a gate cache declares P0/P1 findings — a failure record). The unit's truth cannot be confirmed current; fallback cleanup must not proceed for this unit until the affected gate is re-run and the cache is fresh.
-3. Report the classification per unit: `{unit}: {gate status} — cleanup allowed | cleanup blocked ({reason})`.
+3. Report the classification per layer: `{unit}@{layer}: {gate status} — cleanup allowed | cleanup blocked ({reason})`.
 
 **Boundaries:**
 
 1. `specflowctl fresh` is strictly read-only — it never writes or deletes caches or baselines (see `framework/validation_cache.md` §Freshness Check). The freshness review itself performs no writes.
 2. The freshness review only decides whether fallback cleanup may proceed. It does not change the fallback reason codes assigned by `impact_sync`, and it does not reclassify affected units semantically.
 3. A unit whose cleanup is blocked by freshness is reported to the user with the blocking gate; re-running the affected gate (validate / verify / review) is user-triggered per HARD RULE 2 in `framework/concepts.md`.
-4. If the affected unit's target has no candidate file and no stable file (the target disappeared during the review), report it as `cleanup blocked (target missing)` and stop for user input — do not guess what the unit's cleanup should mean.
+4. If the affected layer is absent from the report, record `{unit}@{layer}: cleanup blocked (target missing)` and stop for user input. A row in the other layer cannot substitute for the missing one.
 
 ## Fallback Cleanup
 
@@ -121,7 +117,7 @@ Arming rule: `freshness_review_required` is set to `true` whenever `affected_can
 
 1. A unit classified `cleanup allowed` (FRESH) requires no repair action — its durable truth is mechanically current, and any further change happens through the normal candidate workflow.
 2. A unit classified `cleanup blocked` (STALE / INVALID / MISSING / BLOCKED) has exactly one legal next action: the caller reports the blocking gate to the user, and the affected gate is re-run by the user (HARD RULE 2 in `framework/concepts.md`). The caller must not repair, rewrite, or delete the unit's truth itself.
-3. A target with no candidate and no stable file is reported as `cleanup blocked (target missing)` and stops for user input.
+3. A missing affected layer, even when its sibling exists, is reported as `cleanup blocked (target missing)` and stops for user input.
 
 No other cleanup action is defined or permitted.
 

@@ -32,7 +32,7 @@ func runGateMission(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	repoRootPtr := fs.String("repo-root", ".", "repository root")
 	runIDPtr := fs.String("run", "", "gate run id printed by gate-plan")
-	keysPtr := fs.String("keys", "", "comma-separated coverage keys assigned to this session")
+	keysPtr := fs.String("keys", "", "CSV record of coverage keys assigned to this session")
 	finalPtr := fs.Bool("final", false, "build the final cross synthesis mission instead of a coverage batch")
 	formatPtr := fs.String("format", "prompt", "output format: prompt | json")
 	outPtr := fs.String("out", "", "write the mission to this file instead of stdout (a path outside the repository, or under meta/gate_runs/<run>/)")
@@ -59,7 +59,10 @@ func runGateMission(args []string, stdout, stderr io.Writer) error {
 	}
 	keys := []string{gaterun.CrossKey}
 	if !*finalPtr {
-		keys = splitKeys(*keysPtr)
+		keys, err = parseGateList(*keysPtr)
+		if err != nil {
+			return fmt.Errorf("--keys: %w", err)
+		}
 		if len(keys) == 0 {
 			return errors.New("--keys is required (or use --final)")
 		}
@@ -187,17 +190,6 @@ func validateMissionOutPath(repoRoot, runID, absOut string) error {
 		return nil
 	}
 	return fmt.Errorf("--out inside the repository must stay under the run's own state directory %s/ — a mission file must not be repository content: %s", want, relSlash)
-}
-
-// splitKeys parses a comma-separated key list, trimming blanks.
-func splitKeys(raw string) []string {
-	var keys []string
-	for _, tok := range strings.Split(raw, ",") {
-		if key := strings.TrimSpace(tok); key != "" {
-			keys = append(keys, key)
-		}
-	}
-	return keys
 }
 
 // deferredFindingsForSession selects the pending deferrals a session executor
@@ -527,6 +519,7 @@ func buildGateMission(root string, run *gaterun.Run, spec *gaterun.SessionSpec, 
 	if spec.Splittable() {
 		constraints = append(constraints, "if this assigned batch exceeds what one session can carry, submit the single line `Session over capacity: <what exceeded>` instead of a partial report — the batch is then split into smaller batches, so never judge only part of it and never guess")
 	}
+	constraints = append(constraints, "In files: and Finding affects: lists, enclose any field containing a comma or double quote in double quotes and double each embedded double quote (CSV). Keep File: headers and row IDs literal.")
 	if run.Gate == gaterun.GateVerify && (spec.Kind == gaterun.SessionKindItem || spec.Kind == gaterun.SessionKindUnit || spec.Kind == gaterun.SessionKindCode) {
 		constraints = append(constraints, "if a required test, caller, callee, or dependency file is missing from read_refs, return `Verification could not complete — missing read ref: <repo-relative path>` to the coordinator without writing or submitting a report; do not judge from incomplete context")
 	}
@@ -551,7 +544,7 @@ func buildGateMission(root string, run *gaterun.Run, spec *gaterun.SessionSpec, 
 		Constraints: constraints,
 		Glossary:    glossary,
 		FailurePath: failureLineFor(run.Gate),
-		Submission:  fmt.Sprintf("%s gate-submit --run %s --session %s --keys %s --report %s", specflowlayout.Relative(layout.ToolingRoot, "bin/specflowctl"), run.RunID, spec.SessionID, strings.Join(spec.Keys, ","), session.ReportPath),
+		Submission:  fmt.Sprintf("%s gate-submit --run %s --session %s --keys %s --report %s", specflowlayout.Relative(layout.ToolingRoot, "bin/specflowctl"), run.RunID, gateShellArg(spec.SessionID), gateShellArg(gateList(spec.Keys)), session.ReportPath),
 	}, nil
 }
 
@@ -564,7 +557,7 @@ func writeGatePrompt(w io.Writer, mission gateMission) {
 		fmt.Fprintf(w, "Previous submission was rejected: %s. Re-evaluate the session, correct the report, and resubmit it.\n", p.LastRejection)
 	}
 
-	fmt.Fprintf(w, "Run: %s\nGate: %s\nTarget kind: %s\nTarget name: %s\nTarget layer: %s\nSession: %s\nKind: %s\nChecks: %s\nMode: %s\nReport path: %s\n", mission.RunID, mission.Gate, mission.TargetKind, mission.TargetName, mission.Target, p.SessionID, p.Kind, strings.Join(p.CheckKeys, ", "), mission.Mode, p.ReportPath)
+	fmt.Fprintf(w, "Run: %s\nGate: %s\nTarget kind: %s\nTarget name: %s\nTarget layer: %s\nSession: %s\nKind: %s\nChecks: %s\nMode: %s\nReport path: %s\n", mission.RunID, mission.Gate, mission.TargetKind, mission.TargetName, mission.Target, p.SessionID, p.Kind, displayGateList(p.CheckKeys), mission.Mode, p.ReportPath)
 	fmt.Fprintf(w, "Spec source: %s\n", mission.SpecSource)
 	if p.Kind == gaterun.SessionKindCross {
 		fmt.Fprintf(w, "Assigned relationships: %s\n", strings.Join(p.Relationships, ", "))
@@ -807,14 +800,14 @@ func missionTextFor(kind string) string {
 func protocolScopeFor(kind string, keys []string) string {
 	switch kind {
 	case gaterun.SessionKindItem:
-		return "Steps 2, 3, 4, 6, 7 for acceptance item(s) " + strings.Join(keys, ", ")
+		return "Steps 2, 3, 4, 6, 7 for acceptance item(s) " + displayGateList(keys)
 	case gaterun.SessionKindUnit:
 		return "Steps 1 and 5 over the whole unit"
 	case gaterun.SessionKindDesign:
-		return "quality assessment of " + strings.Join(keys, ", ")
+		return "quality assessment of " + displayGateList(keys)
 	case gaterun.SessionKindCross:
 		return "cross synthesis"
 	default:
-		return "checks " + strings.Join(keys, ", ")
+		return "checks " + displayGateList(keys)
 	}
 }

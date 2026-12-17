@@ -86,14 +86,19 @@ func ValidateCandidate(repoRoot, unitName string) *Result {
 	r.Checks = append(r.Checks, checkNarrativeCoverage(repoRoot, unitName))
 	r.Checks = append(r.Checks, CheckEvidenceKeys(repoRoot, unitName))
 
-	r.Passed = true
-	for _, c := range r.Checks {
-		if c.Status == Fail {
-			r.Passed = false
-			break
+	r.Passed = len(r.Failures()) == 0
+	return r
+}
+
+// Failures returns only the mechanical blockers used by planning and publication.
+func (r *Result) Failures() []string {
+	var issues []string
+	for _, check := range r.Checks {
+		if check.Status == Fail {
+			issues = append(issues, check.Name+": "+check.Details)
 		}
 	}
-	return r
+	return issues
 }
 
 // checkPromiseModel runs the promise-model checks. A unit without the
@@ -122,7 +127,7 @@ func checkPromiseModel(repoRoot, unitName string) CheckResult {
 		issues = append(issues, graph.Name+": "+graph.Details)
 	}
 	if len(issues) > 0 {
-		return CheckResult{Name: "Promise model", Status: Fail, Details: strings.Join(issues, "; ")}
+		return CheckResult{Name: "Promise model", Status: Fail, Details: "promise model invalid: " + strings.Join(issues, "; ")}
 	}
 	return CheckResult{Name: "Promise model", Status: Pass, Details: "shape, schema, coverage, declarations, and graph pass"}
 }
@@ -138,7 +143,7 @@ func FormatResult(r *Result) string {
 	} else {
 		buf.WriteString("FAIL\n")
 	}
-	fmt.Fprintf(&buf, "Failed checks: %d\n\n", countFailed(r.Checks))
+	fmt.Fprintf(&buf, "Failed checks: %d\n\n", len(r.Failures()))
 
 	for _, c := range r.Checks {
 		fmt.Fprintf(&buf, "%d. %s: %s", indexOf(c, r.Checks)+1, c.Name, c.Status)
@@ -152,16 +157,6 @@ func FormatResult(r *Result) string {
 		buf.WriteString("\nFix the issues above and re-run validate.\n")
 	}
 	return buf.String()
-}
-
-func countFailed(checks []CheckResult) int {
-	count := 0
-	for _, c := range checks {
-		if c.Status == Fail {
-			count++
-		}
-	}
-	return count
 }
 
 func indexOf(c CheckResult, checks []CheckResult) int {

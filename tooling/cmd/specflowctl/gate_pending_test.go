@@ -20,7 +20,7 @@ import (
 // and the pass cache either lacked checks 6/9 or the cross closure defaulted
 // them to pass.
 func TestValidateReplanImportsOnlyCompleteCheckGroups(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	grEnableMissionLayout(t, root)
 	rulePath := "docs/specs/rules/candidate/b_rule_auth.md"
 	grWriteFile(t, root, rulePath, e2eRuleContent("Must use TLS."))
@@ -96,7 +96,7 @@ func TestValidateReplanImportsOnlyCompleteCheckGroups(t *testing.T) {
 // unit validate check forces its whole group) out of the import so the plan
 // actually executes it.
 func TestFullPlanRerunForcesExecutionInsteadOfImportingPending(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	grEnableMissionLayout(t, root)
 	main := grWriteSpec(t, root, "auth")
 
@@ -132,7 +132,7 @@ func TestFullPlanRerunForcesExecutionInsteadOfImportingPending(t *testing.T) {
 // override: a typo must reject the plan instead of being silently ignored while
 // a matching pending judgment is imported.
 func TestFullPlanRejectsUnknownRerunKey(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	grWriteSpec(t, root, "auth")
 	if _, err := grPlanRaw(root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--rerun", "99"); err == nil || !strings.Contains(err.Error(), "not a unit validate check") {
 		t.Fatalf("an unknown full-plan --rerun key must fail closed, got %v", err)
@@ -144,7 +144,7 @@ func TestFullPlanRejectsUnknownRerunKey(t *testing.T) {
 // protect the run, but a replacement plan must say that its accepted synthesis
 // is a derived conclusion and will be re-derived.
 func TestReplacingAcceptedSynthesisDisclosesDerivedConclusion(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	grEnableMissionLayout(t, root)
 	main := grWriteSpec(t, root, "auth")
 
@@ -188,9 +188,16 @@ func TestReplacingAcceptedSynthesisDisclosesDerivedConclusion(t *testing.T) {
 // plan re-ran, so a pending check-6 judgment over file A cannot stand in for a
 // new plan that re-runs check 6 for file B.
 func TestValidateReplanRejectsPendingRecordForDifferentObject(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	grEnableMissionLayout(t, root)
 	main := grWriteSpecItems(t, root, "auth", "none", "none", []string{"auth.core"})
+	// Stable confirmation can assess a missing anchor. Candidate planning
+	// rejects it before creating any run.
+	stable := grWriteFile(t, root, "docs/specs/units/stable/unit_auth.md", mustRead(t, main))
+	if err := os.Remove(main); err != nil {
+		t.Fatal(err)
+	}
+	main = stable
 	data, err := os.ReadFile(main)
 	if err != nil {
 		t.Fatal(err)
@@ -202,14 +209,14 @@ func TestValidateReplanRejectsPendingRecordForDifferentObject(t *testing.T) {
 	grWriteFile(t, root, "docs/notes/auth_a.md", "# A\n")
 	grWriteFile(t, root, "docs/notes/auth_b.md", "# B\n")
 
-	fullID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
+	fullID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "stable")
 	grSubmitValidateSessions(t, root, fullID, main)
 	grFinalizeOK(t, root, fullID)
 
 	if err := os.Remove(filepath.Join(root, "docs/notes/auth_a.md")); err != nil {
 		t.Fatal(err)
 	}
-	deltaID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--mode", "delta")
+	deltaID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "stable", "--mode", "delta")
 	deltaRun := mustLoadRun(t, root, deltaID)
 	if got := strings.Join(coverageKeysOf(deltaRun), ","); got != "external" {
 		t.Fatalf("coverage = %s, want external", got)
@@ -239,7 +246,7 @@ func TestValidateReplanRejectsPendingRecordForDifferentObject(t *testing.T) {
 	if err := os.Remove(filepath.Join(root, "docs/notes/auth_b.md")); err != nil {
 		t.Fatal(err)
 	}
-	replanID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--mode", "delta", "--replace-open")
+	replanID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "stable", "--mode", "delta", "--replace-open")
 	replan := mustLoadRun(t, root, replanID)
 	imported, err := grLoadSessionState(root, replan, "external")
 	if err != nil {
@@ -256,11 +263,18 @@ func TestValidateReplanRejectsPendingRecordForDifferentObject(t *testing.T) {
 // whole pending result would overwrite the carried check 6 pass and force the
 // final synthesis to dispose a stale finding.
 func TestValidateReplanProjectsPendingRecordToRequiredChecks(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	grEnableMissionLayout(t, root)
-	rulePath := "docs/specs/rules/candidate/b_rule_auth.md"
+	rulePath := "docs/specs/rules/stable/b_rule_auth.md"
 	grWriteFile(t, root, rulePath, e2eRuleContent("Must use TLS."))
 	main := grWriteSpecItems(t, root, "auth", "none", "b_rule_auth", []string{"auth.core"})
+	// Stable confirmation can assess a missing anchor. Candidate planning
+	// rejects it before creating any run.
+	stable := grWriteFile(t, root, "docs/specs/units/stable/unit_auth.md", mustRead(t, main))
+	if err := os.Remove(main); err != nil {
+		t.Fatal(err)
+	}
+	main = stable
 	data, err := os.ReadFile(main)
 	if err != nil {
 		t.Fatal(err)
@@ -271,7 +285,7 @@ func TestValidateReplanProjectsPendingRecordToRequiredChecks(t *testing.T) {
 	}
 	grWriteFile(t, root, "docs/notes/auth_contract.md", "# Auth contract\n")
 
-	fullID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
+	fullID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "stable")
 	grSubmitValidateSessions(t, root, fullID, main)
 	grFinalizeOK(t, root, fullID)
 
@@ -281,7 +295,7 @@ func TestValidateReplanProjectsPendingRecordToRequiredChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	grWriteFile(t, root, rulePath, e2eRuleContent("Must use mutual TLS."))
-	deltaID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--mode", "delta")
+	deltaID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "stable", "--mode", "delta")
 	deltaRun := mustLoadRun(t, root, deltaID)
 	if got := strings.Join(coverageKeysOf(deltaRun), ","); got != "external" {
 		t.Fatalf("coverage = %s, want external", got)
@@ -293,7 +307,7 @@ func TestValidateReplanProjectsPendingRecordToRequiredChecks(t *testing.T) {
 
 	// Restore the file (check 6 carries) and keep the rule changed (7/8/9 re-run).
 	grWriteFile(t, root, "docs/notes/auth_contract.md", "# Auth contract\n")
-	replanID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--mode", "delta", "--replace-open")
+	replanID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "stable", "--mode", "delta", "--replace-open")
 	replan := mustLoadRun(t, root, replanID)
 	if !strings.Contains(strings.Join(replan.CarriedKeys, ","), "6") {
 		t.Fatalf("expected check 6 to carry, got carried=%v coverage=%v", replan.CarriedKeys, coverageKeysOf(replan))

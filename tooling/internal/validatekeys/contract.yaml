@@ -1,10 +1,10 @@
 version: 1
 
 # Machine-readable structure of the unit validate gate. The judgment standard
-# remains in framework/unit_validate_checklist.md; this file only declares
-# which checks exist, which coverage group each belongs to, and which objects
-# and read sets each check produces. Keep the two files aligned; a test fails
-# if a check is missing from either side.
+# remains in framework/unit_validate_checklist.md; this file declares which
+# checks exist, each check's allowed verdict tokens, which coverage group each
+# belongs to, and which objects and read sets each check produces. Keep the two
+# files aligned; tests fail if a check or verdict token differs between them.
 
 groups:
   - id: document
@@ -19,6 +19,7 @@ groups:
 checks:
   - id: "1"
     group: document
+    verdicts: [PASS, WARNING, FAIL]
     units:
       - kind: section
         level: 2
@@ -33,6 +34,7 @@ checks:
 
   - id: "10"
     group: document
+    verdicts: [PASS, WARNING, FAIL]
     units:
       - kind: section
         level: 2
@@ -47,6 +49,7 @@ checks:
 
   - id: "2"
     group: design
+    verdicts: [PASS, WARNING, FAIL]
     units:
       - kind: section
         level: 3
@@ -61,6 +64,7 @@ checks:
 
   - id: "3"
     group: design
+    verdicts: [PASS, WARNING, FAIL]
     units:
       - kind: global
         key: global:scope
@@ -68,6 +72,7 @@ checks:
 
   - id: "4"
     group: design
+    verdicts: [PASS, FAIL]
     units:
       - kind: item
         suffix: evidence
@@ -76,6 +81,7 @@ checks:
 
   - id: "5"
     group: acceptance
+    verdicts: [PASS, FAIL]
     units:
       - kind: item
         suffix: substance
@@ -105,6 +111,7 @@ checks:
 
   - id: "6"
     group: external
+    verdicts: [PASS, FAIL]
     units:
       - kind: item
         suffix: affects
@@ -115,12 +122,14 @@ checks:
 
   - id: "7"
     group: external
+    verdicts: [PASS, WARNING, FAIL]
     units:
       - kind: provider_pair
         reads: [promise, provider, sources]
 
   - id: "8"
     group: external
+    verdicts: [PASS, FAIL]
     units:
       - kind: rule_section
         level: 2
@@ -134,6 +143,7 @@ checks:
 
   - id: "9"
     group: external
+    verdicts: [PASS, FAIL]
     units:
       - kind: file
         reads: [file, file_items]

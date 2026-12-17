@@ -264,7 +264,7 @@ func writeRunState(t *testing.T, repoRoot string, run *Run) {
 // invalidated run is a crash leftover or a state written before that policy,
 // and the sweep is its migration path.
 func TestSweepRemovesFinishedLeftoversOnly(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
 
 	terminal := planOrFail(t, repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeFull)

@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/promote"
 )
 
 func TestUnitFrontmatterValidationAndPublication(t *testing.T) {
@@ -45,12 +47,9 @@ func TestUnitFrontmatterValidationAndPublication(t *testing.T) {
 			} else if err == nil || !strings.Contains(stdout.String(), tc.diagnostic) {
 				t.Fatalf("malformed frontmatter not identified: %v\n%s", err, stdout.String())
 			}
-			// Accepted reports are transport fixtures, not independent reviewer
-			// verdicts. Publication must still enforce its own format contract.
-			ownershipCheckCandidate(t, root, "demo")
-			before := publicationFiles(t, root)
-			out, err := publicationPromote(t, root, "unit", "demo")
 			if valid {
+				ownershipCheckCandidate(t, root, "demo")
+				out, err := publicationPromote(t, root, "unit", "demo")
 				if err != nil {
 					t.Fatalf("valid publication rejected: %v\n%s", err, out)
 				}
@@ -60,8 +59,14 @@ func TestUnitFrontmatterValidationAndPublication(t *testing.T) {
 				}
 				return
 			}
-			if err == nil || !strings.Contains(out, tc.diagnostic) {
-				t.Fatalf("publication accepted malformed header or failed elsewhere: %v\n%s", err, out)
+			if _, err := grPlanRaw(root, "--gate", "validate", "--unit", "demo", "--target", "candidate"); err == nil || !strings.Contains(err.Error(), tc.diagnostic) {
+				t.Fatalf("malformed spec reached planning: %v", err)
+			}
+			before := publicationFiles(t, root)
+			result := promote.Promote(root, "demo", false)
+			out := strings.Join(result.Issues, "; ")
+			if result.Passed || !strings.Contains(out, tc.diagnostic) {
+				t.Fatalf("publication accepted malformed header or failed elsewhere: %s", out)
 			}
 			if after := publicationFiles(t, root); !reflect.DeepEqual(before, after) {
 				t.Fatal("frontmatter rejection changed files, caches, baselines or candidates")

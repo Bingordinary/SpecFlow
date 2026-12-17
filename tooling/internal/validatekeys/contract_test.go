@@ -93,6 +93,78 @@ func TestChecklistChecksHaveContractEntries(t *testing.T) {
 	}
 }
 
+// TestContractVerdictsMatchChecklistBodyFormat keeps the machine contract's
+// verdict tokens aligned with the prose checklist's Body format. The checklist
+// remains the judgment standard; the YAML is the single programmatic source.
+func TestContractVerdictsMatchChecklistBodyFormat(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "framework", "unit_validate_checklist.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodyFormat := checklistBodyFormat(t, string(data))
+	lineRe := regexp.MustCompile(`(?m)^(\d+)\.\s+[^\n]*?:\s+((?:PASS|WARNING|FAIL)(?:\s*\|\s*(?:PASS|WARNING|FAIL))*)\s+—\s+reason$`)
+	parsed := map[string][]string{}
+	for _, match := range lineRe.FindAllStringSubmatch(bodyFormat, -1) {
+		var verdicts []string
+		for _, part := range strings.Split(match[2], "|") {
+			verdicts = append(verdicts, strings.TrimSpace(part))
+		}
+		parsed[match[1]] = verdicts
+	}
+	contract, err := DefaultContract()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed) != len(contract.Checks) {
+		t.Fatalf("checklist body format lists %d checks, contract lists %d", len(parsed), len(contract.Checks))
+	}
+	for _, check := range contract.Checks {
+		want, ok := parsed[check.ID]
+		if !ok {
+			t.Fatalf("checklist body format has no verdict line for check %s", check.ID)
+		}
+		if got := strings.Join(check.Verdicts, "|"); got != strings.Join(want, "|") {
+			t.Fatalf("check %s verdicts = %q, checklist body format = %q", check.ID, got, strings.Join(want, "|"))
+		}
+	}
+}
+
+func checklistBodyFormat(t *testing.T, checklist string) string {
+	t.Helper()
+	const heading = "### Body format (validate)"
+	start := strings.Index(checklist, heading)
+	if start < 0 {
+		t.Fatalf("checklist has no %q section", heading)
+	}
+	rest := checklist[start+len(heading):]
+	if end := strings.Index(rest, "\n### "); end >= 0 {
+		rest = rest[:end]
+	}
+	if end := strings.Index(rest, "\n## "); end >= 0 {
+		rest = rest[:end]
+	}
+	return rest
+}
+
+func TestValidateVerdictsRejectsInvalidLists(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		verdicts []string
+	}{
+		{"empty", nil},
+		{"unknown", []string{"PASS", "MAYBE", "FAIL"}},
+		{"duplicate", []string{"PASS", "PASS", "FAIL"}},
+		{"missing pass", []string{"WARNING", "FAIL"}},
+		{"missing fail", []string{"PASS", "WARNING"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := validateVerdicts("1", tc.verdicts); err == nil {
+				t.Fatalf("expected verdict list %v to be rejected", tc.verdicts)
+			}
+		})
+	}
+}
+
 // TestBuildCatalogFromContract pins the generic object generation: the
 // contract, not a Go switch, decides the keys and read sets.
 func TestBuildCatalogFromContract(t *testing.T) {

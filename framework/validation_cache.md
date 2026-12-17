@@ -262,14 +262,17 @@ is a report, not a gate. Validate's scope decision is mechanical: the per-object
 A recorded conclusion is reusable only while the judging standard it was made
 under is unchanged: the framework documents the gate's reviewer reads, with the
 sections that describe how a run is planned, executed, recorded or terminated
-removed (`framework/spec_flow_review.md` §2.17). Each gate binds that standard
-where its own reuse happens:
+removed (`framework/spec_flow_review.md` §2.17). The exclusions apply to the
+shared baseline and to each group's or class's sections, including nested
+mechanism sections. Missions reproduce the full instructions. Changing only
+excluded report text leaves the judging fingerprint unchanged. Each gate binds
+that standard where its own reuse happens:
 
 - **verify** binds it per session class. Every judgment record stores the
   fingerprint of its own class's standard: a **shared verify baseline** — every
   verify protocol document's judging text minus the mechanism sections and
-  minus the sections that belong to one class — plus the sections that class's
-  mission inlines (the alignment Steps for the item and unit sessions, the
+  minus the sections that belong to one class — plus the judging text that
+  class's mission inlines (the alignment Steps for the item and unit sessions, the
   Quality Lens Standard for the quality sessions, and the final synthesis's
   `verification_scope.md` §Final synthesis and §Relationship vocabulary
   sections; the severity policy's synthesis sections stay in the shared
@@ -277,7 +280,7 @@ where its own reuse happens:
   synthesis has no judgment record, so the cache records that class's standard
   under the `standards.cross` entry; a synthesis-only section edit changes
   that entry and re-runs the synthesis over the carried local results. A
-  shared-document edit re-runs every class; a Step edit re-runs the sessions
+  shared criterion edit re-runs every class. A Step criterion edit re-runs the sessions
   that line it in; a Quality Lens Standard edit re-runs the quality sessions; a
   final-synthesis section edit re-runs the synthesis. A record whose
   fingerprint is not the deployed fingerprint of its class is unusable — for

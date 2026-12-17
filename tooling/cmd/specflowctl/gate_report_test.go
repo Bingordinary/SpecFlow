@@ -74,7 +74,7 @@ func TestExtractFindingsDeeperQuotedFindingStaysDetail(t *testing.T) {
 // or alias another id's line.
 func TestExtractVerdictItemIDMetacharacters(t *testing.T) {
 	spec := &gaterun.SessionSpec{Kind: gaterun.SessionKindItem, CheckKeys: []string{"auth.co(re"}}
-	token, _, _, err := extractVerdict(spec, "auth.co(re", "- auth.co(re: ALIGNED — src/auth.go:1\n")
+	token, _, _, err := extractVerdict(gaterun.TargetKindUnit, spec, "auth.co(re", "- auth.co(re: ALIGNED — src/auth.go:1\n")
 	if err != nil {
 		t.Fatalf("an item id with a regex metacharacter must not break verdict parsing: %v", err)
 	}

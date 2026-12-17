@@ -16,7 +16,7 @@ A candidate full-run FAIL writes a failure record (`result: fail` + `blocking: t
 | `validate@{rule}:check-{n}` | targeted | Single check `{n}` only. User explicitly chooses focus. Does not write a cache. |
 | `validate@{rule}:{keyword}` | targeted | Match keyword to check name. User explicitly chooses focus. Does not write a cache. |
 
-**Mechanical pre-pass:** for a candidate target, every full `validate@{rule}` run starts with `specflowctl validate rule --id {rule_id}`, which mechanically enforces the rule's metadata checks — frontmatter completeness, file path consistency (the candidate-layer condition of Check 3), ID/scope consistency, `promotion_owner_unit` (warning), and prohibited fields — before any session launches. A mechanical FAIL stops the run — fix and re-run the tool before planning; no gate run is planned and no session launches until it passes. A stable-only confirmation has no mechanical pre-pass — the tool checks the candidate layer only — so the stable-layer path condition and Check 6 stay agent-verified.
+**Mechanical pre-pass:** for a candidate target, every full `validate@{rule}` run starts with `specflowctl validate rule --id {rule_id}`, which mechanically enforces the rule's metadata checks — frontmatter completeness, file path consistency (the candidate-layer condition of Check 3), ID/scope consistency, `promotion_owner_unit` (warning), and prohibited fields — before any session launches. A mechanical FAIL stops the run. Correct the candidate and repeat the pre-pass. For candidate validation, `gate-plan` enforces the same checks before creating or replacing a run. Rule publication repeats them before any write. A Check 4 warning permits both operations. A stable-only confirmation has no mechanical pre-pass — the tool checks the candidate layer only — so the stable-layer path condition and Check 6 stay agent-verified.
 
 ## Execution Rules
 
@@ -24,7 +24,7 @@ A candidate full-run FAIL writes a failure record (`result: fail` + `blocking: t
 - On FAIL: identify which checks failed and the contradictory information
 - Resolution types (each finding is labeled with one):
   - **actionable** — A concrete repair can be made inside the current candidate rule file without user judgment.
-  - **needs_decision** — Requires user input (unclear intent, missing decision, or external dependency). A blocking P0/P1 such finding stops the flow until the user answers; a P2/P3 such finding is a non-blocking advisory.
+  - **needs_decision** — Requires user input (unclear intent, missing decision, or external dependency). A rule finding is always P0 or P1 and stops the flow until the user answers. A Check 4 or Check 6 warning belongs on its check line and carries no finding grade.
 
 ## Output Format
 

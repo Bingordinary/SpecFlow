@@ -151,7 +151,7 @@ func TestGateRuleFindingRoutesDirectlyToFinalize(t *testing.T) {
 	root := createCLITestRepo(t)
 	grEnableMissionLayout(t, root)
 	rule := "docs/specs/rules/candidate/b_rule_http.md"
-	grWriteFile(t, root, rule, "---\nid: b_rule_http\nscope: unit\n---\n\n# Rule\n\n## Constraint\n\nUse TLS.\n")
+	grWriteFile(t, root, rule, "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Constraint\n\nUse TLS.\n")
 	runID := grPlan(t, root, "--gate", "validate", "--rule", "b_rule_http", "--target", "candidate")
 	var report strings.Builder
 	for i := 1; i <= 6; i++ {
@@ -319,7 +319,7 @@ func TestGateCarriedAlignmentFindingCannotBeDeferred(t *testing.T) {
 }
 
 func TestGateValidateBatchRequiresExactFindingKeys(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	grWriteSpec(t, root, "auth")
 	main := "docs/specs/units/candidate/unit_auth.md"
 	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")

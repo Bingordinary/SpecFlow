@@ -88,7 +88,11 @@ func runGatePlan(args []string, stdout, stderr io.Writer) error {
 				return errors.New("--relationships is required for full unit runs: declare the relationships touched by this change, or none")
 			}
 		} else if strings.TrimSpace(*relationshipsPtr) != "none" {
-			relationships = splitKeys(*relationshipsPtr)
+			var err error
+			relationships, err = parseGateList(*relationshipsPtr)
+			if err != nil {
+				return fmt.Errorf("--relationships: %w", err)
+			}
 			if len(relationships) == 0 {
 				return errors.New("--relationships must name relationships or explicitly declare none")
 			}
@@ -143,7 +147,7 @@ func runGatePlan(args []string, stdout, stderr io.Writer) error {
 			len(run.ValidateObjects), counts["item"], counts["promise"], counts["section"], counts["external"], counts["global"])
 	}
 	if len(run.CarriedKeys) > 0 {
-		fmt.Fprintf(stdout, "Carried over: %s\n", strings.Join(run.CarriedKeys, ", "))
+		fmt.Fprintf(stdout, "Carried over: %s\n", displayGateList(run.CarriedKeys))
 	}
 	fmt.Fprintf(stdout, "Relationships to check: %s\n", strings.Join(run.Relationships, ", "))
 	if len(run.DeferredFindings) > 0 {

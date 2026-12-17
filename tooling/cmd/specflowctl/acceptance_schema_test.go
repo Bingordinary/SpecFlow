@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/promote"
 )
 
 func TestAcceptanceSchemaValidationAndPublication(t *testing.T) {
@@ -41,12 +43,9 @@ func TestAcceptanceSchemaValidationAndPublication(t *testing.T) {
 			} else if err == nil || !strings.Contains(stdout.String(), "demo.second") || !strings.Contains(stdout.String(), field) {
 				t.Fatalf("malformed shape accepted or unidentified: %v\n%s", err, stdout.String())
 			}
-			// These are accepted report-transport fixtures, not semantic reviewer
-			// verdicts. They prove publication independently checks item shape.
-			ownershipCheckCandidate(t, root, "demo")
-			before := publicationFiles(t, root)
-			out, err := publicationPromote(t, root, "unit", "demo")
 			if field == "complete" {
+				ownershipCheckCandidate(t, root, "demo")
+				out, err := publicationPromote(t, root, "unit", "demo")
 				if err != nil {
 					t.Fatalf("valid publication rejected: %v\n%s", err, out)
 				}
@@ -56,8 +55,14 @@ func TestAcceptanceSchemaValidationAndPublication(t *testing.T) {
 				}
 				return
 			}
-			if err == nil || !strings.Contains(out, "demo.second") || !strings.Contains(out, field) {
-				t.Fatalf("publication accepted malformed shape or failed elsewhere: %v\n%s", err, out)
+			if _, err := grPlanRaw(root, "--gate", "validate", "--unit", "demo", "--target", "candidate"); err == nil || !strings.Contains(err.Error(), field) {
+				t.Fatalf("malformed spec reached planning: %v", err)
+			}
+			before := publicationFiles(t, root)
+			result := promote.Promote(root, "demo", false)
+			out := strings.Join(result.Issues, "; ")
+			if result.Passed || !strings.Contains(out, "demo.second") || !strings.Contains(out, field) {
+				t.Fatalf("publication accepted malformed shape or failed elsewhere: %s", out)
 			}
 			if after := publicationFiles(t, root); !reflect.DeepEqual(before, after) {
 				t.Fatal("shape rejection changed publication files, caches or candidates")

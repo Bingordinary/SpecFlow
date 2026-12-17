@@ -18,7 +18,7 @@ If the user changes the spec mid-implementation and then wants to check:
 
 The implementation no longer matches recorded stable truth:
 1. Run `verify` in stable-only mode to see the gap
-2. If a gap exists, suggest creating a candidate fork to reconcile
+2. If a retained P0/P1 mismatch exists, suggest creating a candidate fork to reconcile; a P2/P3-only mismatch is a passing confirmation with advisories and requires no fork
 
 ## 4. Validate fails repeatedly
 

@@ -38,7 +38,7 @@ func TestMissionOutPathGuard(t *testing.T) {
 // an invalid --out path is rejected before the mission marker is written, so a
 // typo cannot make the next plan think a reviewer is already running.
 func TestGateMissionOutPathFailureLeavesNoMissionMarker(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	grWriteSpec(t, root, "auth")
 	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
 
@@ -68,7 +68,7 @@ func TestGateMissionOutPathFailureLeavesNoMissionMarker(t *testing.T) {
 // the mission body out of stdout, so the coordinator never reads it into its
 // own context.
 func TestGateMissionOutWritesFile(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	grEnableMissionLayout(t, root)
 	grWriteSpec(t, root, "auth")
 	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")

@@ -3,6 +3,7 @@ package judgments
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -26,7 +27,7 @@ func TestProtocolSectionFingerprintBindsOnlyTheReadSection(t *testing.T) {
 	writeDoc := func(check5, check2 string) {
 		t.Helper()
 		doc := "# Checklist\n\n## Check 5\n\n" + check5 + "\n\n## Check 2\n\n" + check2 + "\n"
-		if err := os.WriteFile(docPath, []byte(doc), 0644); err != nil {
+		if err := os.WriteFile(docPath, []byte(doc+mechanismFixture("unit_validate_checklist.md")), 0644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -80,7 +81,7 @@ func TestProtocolSectionFingerprintIncludesRenderedText(t *testing.T) {
 		t.Fatal(err)
 	}
 	docPath := filepath.Join(root, "framework", "severity_policy.md")
-	if err := os.WriteFile(docPath, []byte("## 4. Severity Levels\n\nfirst body\n"), 0644); err != nil {
+	if err := os.WriteFile(docPath, []byte("## 4. Severity Levels\n\nfirst body\n"+mechanismFixture("severity_policy.md")), 0644); err != nil {
 		t.Fatal(err)
 	}
 	section := ProtocolSection{File: "severity_policy.md", Level: 2, Heading: "4. Severity Levels"}
@@ -88,7 +89,7 @@ func TestProtocolSectionFingerprintIncludesRenderedText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(docPath, []byte("## 4. Severity Levels\n\nsecond body\n"), 0644); err != nil {
+	if err := os.WriteFile(docPath, []byte("## 4. Severity Levels\n\nsecond body\n"+mechanismFixture("severity_policy.md")), 0644); err != nil {
 		t.Fatal(err)
 	}
 	after, err := ProtocolSectionFingerprint(root, []ProtocolSection{section})
@@ -126,5 +127,97 @@ func TestProtocolVerifySessionFingerprintResolvesClassSections(t *testing.T) {
 				t.Fatalf("%s: class section %q does not resolve: %v", document, ref.Heading, err)
 			}
 		}
+	}
+}
+
+func mechanismFixture(document string) string {
+	var b strings.Builder
+	for _, name := range MechanismSectionNames(document) {
+		b.WriteString("\n## " + name + "\n\nOperational instructions.\n")
+	}
+	return b.String()
+}
+
+func TestProtocolNestedReportEditsKeepJudgments(t *testing.T) {
+	source := sourceRepoRoot(t)
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "tooling"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "tooling/manifest.tsv"), []byte("fixture"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, gate := range []string{"validate", "verify"} {
+		for _, name := range ProtocolDocuments(gate, "unit") {
+			data, err := os.ReadFile(filepath.Join(source, "framework", name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(root, "framework", name)
+			if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, data, 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		doc, subsection, judging string
+		fingerprint              func() (string, error)
+	}{
+		{"unit_verify_checklist.md", "### Per-Item Report Format and Test Discovery", "## Step 2 — Acceptance alignment", func() (string, error) { return VerifySessionFingerprint(root, ProtocolSessionItem) }},
+		{"unit_validate_checklist.md", "### Scope and lifecycle", "## Check 10 —", func() (string, error) { return UnitValidateGroupFingerprint(root, []string{"1", "10"}) }},
+		{"verification_scope.md", "#### Final Synthesis Mechanics", "### Final synthesis", func() (string, error) { return ProtocolSectionFingerprint(root, FinalSynthesisSections()) }},
+	} {
+		t.Run(tc.doc, func(t *testing.T) {
+			path := filepath.Join(root, "framework", tc.doc)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := os.WriteFile(path, data, 0644); err != nil {
+					t.Fatal(err)
+				}
+			}()
+			original := string(data)
+			hash := func() string {
+				t.Helper()
+				h, err := tc.fingerprint()
+				if err != nil {
+					t.Fatal(err)
+				}
+				return h
+			}
+			before := hash()
+			for _, heading := range []string{tc.subsection, tc.judging} {
+				start := strings.Index(original, heading)
+				if start < 0 {
+					t.Fatalf("no heading %s", heading)
+				}
+				at := start + strings.IndexByte(original[start:], '\n')
+				if err := os.WriteFile(path, []byte(original[:at]+"\n\nEdited text."+original[at:]), 0644); err != nil {
+					t.Fatal(err)
+				}
+				if (hash() == before) != (heading == tc.subsection) {
+					t.Fatalf("wrong standard binding after edit at %s", heading)
+				}
+				if tc.doc == "unit_verify_checklist.md" && heading == tc.subsection {
+					sections, _ := ProtocolSectionsFor("verify", "unit", ProtocolSessionItem, nil)
+					chunks, err := InlineProtocol(root, "framework", sections)
+					if err != nil {
+						t.Fatal(err)
+					}
+					found := false
+					for _, chunk := range chunks {
+						found = found || strings.Contains(chunk.Content, "Edited text.")
+					}
+					if !found {
+						t.Fatal("the mission lost its report instructions")
+					}
+				}
+			}
+		})
 	}
 }

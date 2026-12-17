@@ -27,6 +27,11 @@ When the user does not specify a review scope (no file paths, no changed files, 
 It must not use `meta/governance_review/` run-state by default.
 It must not require baseline slice table, dynamic slice table, score-state table, or full-scope run-state startup.
 
+The scoped review output file is `meta/governance_review/scoped_review_report.md`.
+It is an output report, not a run-state file: it stores no slice progress, fingerprints, or resume position, and each scoped review overwrites it with its own output.
+Its `## Findings` section is the only source for the scoped findings check below.
+That section ends at `## Conclusion` or at end of file; any other level-2 heading inside it is a malformed finding heading, not another output section.
+
 Output fields:
 
 1. `scope mode: scoped_review`
@@ -53,6 +58,8 @@ When the input refs include `framework/hooks.md` without `framework/concepts.md`
 
 Report these checks in `checks performed`. A failed check is a finding; the review cannot conclude `scoped_pass` while one is open.
 
+Every real finding in a scoped review must be recorded in the scoped review output file's `## Findings` section as a fixed report finding block (`framework/severity_policy.md` §5.1). The block heading is `## F-<id> (P0|P1|P2|P3, blocking: yes|no) — {one short problem label}`; the block contains exactly one `- blocking:` field, one `- evidence:` field, and one `- recommended fix:` field.
+
 Every real finding in a scoped review must be written as a short repairable story before trace details.
 The story must let a new maintainer understand the execution path, expected rule behavior, actual gap, possible wrong next step, and smallest correct repair.
 
@@ -66,18 +73,27 @@ Every real finding in a scoped review must still include:
 3. `evidence`
 4. `recommended fix`
 
-Severity and blocking may appear in a status line after the story.
+The block heading carries severity and blocking; the story follows; the required `- blocking:`, `- evidence:`, and `- recommended fix:` fields follow the story.
 Evidence and trace details should appear after the reader can already understand the problem.
 
 Severity uses `framework/severity_policy.md`.
 The `severity` and `blocking` fields in every scoped finding together satisfy the Section 6 baseline from `framework/severity_policy.md` (background, what happened, impact, recommended fix, why minimal fix, blocking). The story format covers background, what happened, impact, and why minimal fix (via the "smallest correct repair" requirement); the explicit fields cover severity, blocking, evidence, and recommended fix.
-Severity describes harm level; it does not replace explicit blocking status.
-`P0` and `P1` are normally blocking.
-`P2` and `P3` are normally non-blocking unless the finding explains why the current scope must stop.
+Severity describes harm level; `blocking` is the mechanical consequence of severity, not an independent judgment.
+`P0` and `P1` findings have `blocking: yes`.
+`P2` and `P3` findings have `blocking: no`.
+A finding does not declare a blocking value independent of its severity.
 
 Every scoped finding's severity must be validated per `framework/severity_policy.md` §9 before the conclusion: read at least one boundary or owner ref beyond the finding's source inputs that the severity claim depends on (the owner file governing the affected mechanism, or the consumer of the affected rule) and verify the §9.3 boundary. A grade found too low is raised; no confirmation record is written.
 
 Every scoped finding whose `recommended fix` removes, weakens, or changes the behavior of an existing mechanism must satisfy the repair recommendation soundness rule in `framework/governance/review.md` before the conclusion: the premise that makes the change safe is verified per its class, and the verification result is part of `evidence`.
+
+Before the conclusion, write the scoped review output to `meta/governance_review/scoped_review_report.md` and run:
+
+```text
+specflowctl review findings-check --file meta/governance_review/scoped_review_report.md
+```
+
+The check must accept; a rejected check means the review is not complete and the report must be corrected before the conclusion. The conclusions use the check's `blocking_findings` and `any_blocking` output: `scoped_blocked` requires `any_blocking: yes`; `scoped_pass` requires `any_blocking: no`; `needs_deep_audit` follows the escalation rules. The tool does not choose the conclusion.
 
 The conclusion may be:
 
@@ -98,7 +114,7 @@ Use `deep_audit` only when the user explicitly requests exact `spec_flow_review:
 For mechanism correctness, deep audit is owned by `framework/spec_flow_review.md`.
 For design quality, plain `spec_flow_design_review` is already full-scope and is owned by `framework/spec_flow_design_review.md`.
 
-Deep audit may use `meta/governance_review/` run-state and existing `specflowctl review run-*` tooling.
+Deep audit may use `meta/governance_review/` run-state and existing `specflowctl review run-*` and `review findings-check` tooling.
 `spec_flow_design_review` uses that run-state tooling by default.
 
 Deep-audit tooling for exact `spec_flow_review:full` uses the `source_repo` layout:

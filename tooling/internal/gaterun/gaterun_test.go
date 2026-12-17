@@ -57,7 +57,7 @@ func unitSpec(name, providerUnits, ruleRefs, implSurface, extra string) string {
 	return "---\nid: " + name + "\nrule_refs: " + ruleRefs + "\n---\n\n# " + name + "\n\n" +
 		"## Design Narrative\n### Narrative\n\nProse.\n\n" +
 		"## Promises\n\npromises:\n  - id: " + name + ".core\n    summary: Core contract.\n    source: [Narrative]\n    contract: {invariants: [core]}\n" + depends + "\n" +
-		"## Acceptance Items\n\nacceptance_item_set:\n  - id: " + name + ".core\n    promise: " + name + ".core\n    source: [Narrative]\n    description: Core.\n    verification_type: testable\n    verification_surface: api\n    implementation_surface: " + implSurface + "\n    verification_method: test\n    pass_condition: Passes.\n    runnable: yes\n" + extra
+		"## Acceptance Items\n\nacceptance_item_set:\n  - id: " + name + ".core\n    promise: " + name + ".core\n    source: [Narrative]\n    description: Given a caller, When invoked, Then it succeeds.\n    verification_type: testable\n    verification_surface: api\n    implementation_surface: " + implSurface + "\n    verification_method: test\n    pass_condition: Passes.\n    runnable: yes\n" + extra
 }
 
 func writeUnit(t *testing.T, repoRoot, layer, name, unitRefs, ruleRefs, implSurface, extra string) {
@@ -67,7 +67,11 @@ func writeUnit(t *testing.T, repoRoot, layer, name, unitRefs, ruleRefs, implSurf
 
 func writeRule(t *testing.T, repoRoot, layer, id string) {
 	t.Helper()
-	writeFile(t, repoRoot, "docs/specs/rules/"+layer+"/"+id+".md", "---\nid: "+id+"\nscope: unit\n---\n\n# "+id+"\n\n## Constraint\n\nMust use TLS.\n")
+	scope := "bound"
+	if strings.HasPrefix(id, "g_rule_") {
+		scope = "global"
+	}
+	writeFile(t, repoRoot, "docs/specs/rules/"+layer+"/"+id+".md", "---\nrule_id: "+id+"\nrule_scope: "+scope+"\n---\n\n# "+id+"\n\n## Constraint\n\nMust use TLS.\n")
 }
 
 func refByRef(run *Run, ref string) (Ref, bool) {
@@ -99,7 +103,7 @@ func mustContain(t *testing.T, lines []string, want string) {
 }
 
 func TestOpenDerivesUnitValidateSurface(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	extra := "    affects:\n      files:\n        - docs/notes.md\n"
 	writeUnit(t, repoRoot, "candidate", "auth", "dep", "b_rule_x", "src", extra)
 	writeUnit(t, repoRoot, "candidate", "dep", "none", "none", "src", "")
@@ -558,7 +562,7 @@ func TestOpenTargetLayerRules(t *testing.T) {
 }
 
 func TestOpenReplacesPreviousRunForSameTuple(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
 
 	first, err := open(t, repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, nil, time.Now())
@@ -581,7 +585,7 @@ func TestOpenReplacesPreviousRunForSameTuple(t *testing.T) {
 }
 
 func TestLoadRejectsInvalidAndMismatchedRunIDs(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	if _, err := Load(repoRoot, "../../outside"); err == nil || !strings.Contains(err.Error(), "invalid local-state id") {
 		t.Fatalf("expected traversal-shaped id to be rejected, got %v", err)
 	}
@@ -680,7 +684,7 @@ func TestDeleteRejectsInvalidRunIDWithoutRemovingOutsideState(t *testing.T) {
 }
 
 func TestCompareDetectsRefDivergences(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	writeUnit(t, repoRoot, "candidate", "auth", "dep", "b_rule_x", "src", "")
 	writeUnit(t, repoRoot, "candidate", "dep", "none", "none", "src", "")
 	writeRule(t, repoRoot, "candidate", "b_rule_x")
@@ -742,7 +746,7 @@ func TestCompareDetectsRefDivergences(t *testing.T) {
 }
 
 func TestCompareTracksOnlyStableGlobalRules(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
 	writeRule(t, repoRoot, "stable", "g_rule_active")
 	writeRule(t, repoRoot, "candidate", "g_rule_active")
@@ -899,7 +903,7 @@ func TestExtraInputs(t *testing.T) {
 }
 
 func TestConsumeRemovesRunState(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
 
 	run, err := open(t, repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, nil, time.Now())
@@ -933,7 +937,7 @@ func TestConsumeRemovesRunState(t *testing.T) {
 }
 
 func TestOpenLogicalInputRef(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
 	writeUnit(t, repoRoot, "candidate", "dep", "none", "none", "src", "")
 
@@ -953,7 +957,7 @@ func TestOpenLogicalInputRef(t *testing.T) {
 // so accepting it would only move the failure to finalize's evidence
 // assembly — after the whole run has executed, with no in-place repair.
 func TestOpenRejectsUnresolvedLogicalInputRef(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
 	writeFile(t, repoRoot, "docs/specs/units/candidate/evidence/unit_auth.md", "---\nunit: auth\n---\n\n# Evidence\n\n## auth.core — observed\n\nKeys:\n  - item:auth.core\n\nclaim details\n")
 
@@ -1006,7 +1010,7 @@ func TestPlanRejectsInvalidTargetName(t *testing.T) {
 }
 
 func TestConcurrentPlansLeaveOneOpenRun(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
 
 	start := make(chan struct{})
@@ -1051,4 +1055,15 @@ func TestConcurrentPlansLeaveOneOpenRun(t *testing.T) {
 	if len(open) != 1 || open[0].Status != StatusOpen {
 		t.Fatalf("expected exactly one persisted open run, got %+v", open)
 	}
+}
+
+// newValidateRepo supplies a real implementation surface for candidate prechecks.
+// Validate sessions do not receive the implementation as evidence.
+func newValidateRepo(t *testing.T) string {
+	t.Helper()
+	root := newRepo(t)
+	writeFile(t, root, "src/main.go", "package main\n")
+	writeFile(t, root, "src/auth/handler.go", "package auth\n")
+	writeFile(t, root, "src/web/handler.go", "package web\n")
+	return root
 }

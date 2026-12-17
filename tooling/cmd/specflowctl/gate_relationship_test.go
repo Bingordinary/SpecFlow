@@ -80,7 +80,7 @@ func TestGateRelationshipRunsWithoutLocalFindings(t *testing.T) {
 }
 
 func TestGateConsecutiveRelationshipDeltasAfterEvidenceChange(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	main := grWriteSpec(t, root, "auth")
 	a, b := "evidence/design.md", "evidence/coverage.md"
 	grWriteFile(t, root, a, "first relationship\n")
@@ -121,7 +121,7 @@ func TestGateConsecutiveRelationshipDeltasAfterEvidenceChange(t *testing.T) {
 }
 
 func TestGateRelationshipFailureRecoversWithRepair(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	main := grWriteSpec(t, root, "auth")
 	path := "evidence/contract.md"
 	grWriteFile(t, root, path, "inconsistent relationship\n")
@@ -169,7 +169,7 @@ func TestGateRelationshipScopeDeclaration(t *testing.T) {
 }
 
 func TestGateFullRunPreservesUnchangedRelationship(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	main := grWriteSpec(t, root, "auth")
 	evidence := map[string]string{"coverage_scope": main}
 	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--relationships", "coverage_scope")
@@ -192,7 +192,7 @@ func TestGateFullRunPreservesUnchangedRelationship(t *testing.T) {
 }
 
 func TestGateDeltaIntroducesRelationshipWithoutLocalChanges(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	main := grWriteSpec(t, root, "auth")
 	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--relationships", "none")
 	grSubmitPlannedValidateSessions(t, root, runID, main)
@@ -212,7 +212,7 @@ func TestGateDeltaIntroducesRelationshipWithoutLocalChanges(t *testing.T) {
 }
 
 func TestGateRelationshipReportRejectsUnassignedOrUnboundWork(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	main := grWriteSpec(t, root, "auth")
 	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--relationships", "coverage_scope")
 	grSubmitPlannedValidateSessions(t, root, runID, main)

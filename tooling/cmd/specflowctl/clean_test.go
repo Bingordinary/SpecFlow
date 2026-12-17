@@ -15,7 +15,7 @@ import (
 )
 
 func TestCleanDryRunAndApply(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	spec := grWriteSpec(t, repoRoot, "auth")
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
 
@@ -231,7 +231,7 @@ func TestPlanSweepClearsConsumedInputManifest(t *testing.T) {
 }
 
 func TestCleanSweepsOrphanedRun(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grWriteSpec(t, repoRoot, "auth")
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
 
@@ -470,7 +470,7 @@ func TestCleanReclaimsRunWithDeadEvidence(t *testing.T) {
 // be reclaimed with its other durable records, even when no cache or baseline
 // ever existed.
 func TestCleanReclaimsPendingOnlyTarget(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	grEnableMissionLayout(t, root)
 	main := grWriteSpec(t, root, "auth")
 

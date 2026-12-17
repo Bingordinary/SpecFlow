@@ -2584,6 +2584,7 @@ type GateBaseline struct {
 	HasChecks         bool              // the cache carries per-check declarations
 	Checks            []BaselineCheck   // declared checks (declaration order, first occurrence)
 	Entries           []FileEntry       // full entries, for carried-over evidence merging
+	PromisePins       []PromisePin      // provider contracts recorded by validate
 	Judgments         string            // machine-readable synthesis baseline JSON
 }
 
@@ -2636,6 +2637,7 @@ func ReadGateBaseline(repoRoot, targetKind, targetName, command string) (*GateBa
 		Blocking:          cache.Blocking,
 		Standard:          cache.Standard,
 		Standards:         copyStandards(cache.Standards),
+		PromisePins:       cache.PromisePins,
 		InvalidatedChecks: append([]string(nil), cache.InvalidatedChecks...),
 	}
 	data, err := os.ReadFile(cachePath)

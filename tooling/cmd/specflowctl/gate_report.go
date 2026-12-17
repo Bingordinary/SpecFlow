@@ -106,12 +106,9 @@ func parseSessionReport(absRoot string, run *gaterun.Run, spec *gaterun.SessionS
 		verdictLines = lines
 	} else {
 		for _, key := range spec.CheckKeys {
-			token, line, lineIdx, err := extractVerdict(spec, key, report)
+			token, _, lineIdx, err := extractVerdict(run.TargetKind, spec, key, report)
 			if err != nil {
 				return nil, err
-			}
-			if needsReason(spec, token) && !hasReason(line, token) {
-				return nil, fmt.Errorf("check %q verdict %s carries no reason", key, token)
 			}
 			out.Verdicts[key] = token
 			verdictLines[lineIdx] = true
@@ -555,12 +552,9 @@ func parseVerifyItemReport(run *gaterun.Run, spec *gaterun.SessionSpec, report s
 	verdictLines := map[int]bool{}
 	lines := strings.Split(report, "\n")
 	for _, item := range spec.CheckKeys {
-		token, line, lineIdx, err := extractVerdict(spec, item, report)
+		token, _, lineIdx, err := extractVerdict(run.TargetKind, spec, item, report)
 		if err != nil {
 			return nil, err
-		}
-		if needsReason(spec, token) && !hasReason(line, token) {
-			return nil, fmt.Errorf("check %q verdict %s carries no reason", item, token)
 		}
 		out.Verdicts[item] = token
 		verdictLines[lineIdx] = true
@@ -588,12 +582,9 @@ func parseVerifyUnitReport(run *gaterun.Run, spec *gaterun.SessionSpec, report s
 	verdictLines := map[int]bool{}
 	scoped := spec.ScanRowScoped
 	if !scoped {
-		token, line, lineIdx, err := extractVerdict(spec, key, report)
+		token, _, lineIdx, err := extractVerdict(run.TargetKind, spec, key, report)
 		if err != nil {
 			return nil, err
-		}
-		if needsReason(spec, token) && !hasReason(line, token) {
-			return nil, fmt.Errorf("check %q verdict %s carries no reason", key, token)
 		}
 		out.Verdicts[key] = token
 		if err := validateUnitScanLines(report); err != nil {
@@ -710,11 +701,10 @@ func parseUnitScanRowLines(run *gaterun.Run, spec *gaterun.SessionSpec, report s
 		var files []string
 		if remainder != "" {
 			if rest, ok := strings.CutPrefix(remainder, "files:"); ok {
-				for _, f := range strings.Split(rest, ",") {
-					f = strings.TrimSpace(f)
-					if f != "" {
-						files = append(files, f)
-					}
+				var err error
+				files, err = parseGateList(rest)
+				if err != nil {
+					return nil, nil, fmt.Errorf("unit-scan row %q files: %w", id, err)
 				}
 			}
 		}
@@ -764,7 +754,7 @@ func parseUnitScanRowLines(run *gaterun.Run, spec *gaterun.SessionSpec, report s
 // summary line would sit outside every parsed row block and be silently
 // dropped instead of rejected.
 func rejectUnitScanAggregateLines(spec *gaterun.SessionSpec, key, report string) error {
-	allowed := strings.Join(verdictContractFor(spec.Kind, key).Allowed, "|")
+	allowed := strings.Join(verdictContractFor(gaterun.TargetKindUnit, spec.Kind, key).Allowed, "|")
 	verdictRe := regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*` + regexp.QuoteMeta(key) + `:\s*(` + allowed + `)\b`)
 	if verdictRe.MatchString(report) {
 		return fmt.Errorf("a row-scoped unit-scan report must not carry an overall verdict line for %s — report only the assigned `row` lines; the aggregate verdict is recomposed from the rows", key)
@@ -1090,11 +1080,14 @@ func parseFindingAffects(report string, out *parsedReport) error {
 		}
 		affectedSeen[id] = true
 		seenKeys := map[string]bool{}
-		for _, raw := range strings.Split(m[2], ",") {
-			key := strings.TrimSpace(raw)
-			if key == "" {
-				return fmt.Errorf("finding %q carries an empty affected key", id)
-			}
+		keys, err := parseGateList(m[2])
+		if err != nil {
+			return fmt.Errorf("finding %q affected keys: %w", id, err)
+		}
+		if len(keys) == 0 {
+			return fmt.Errorf("finding %q carries no affected keys", id)
+		}
+		for _, key := range keys {
 			if !seenKeys[key] {
 				seenKeys[key] = true
 				finding.AffectedKeys = append(finding.AffectedKeys, key)
@@ -1147,12 +1140,13 @@ func gateFindingsDeclareBlocking(content string) bool {
 
 // extractVerdict finds the single verdict line of one check key and returns
 // the token, the line text, and its index.
-func extractVerdict(spec *gaterun.SessionSpec, key, report string) (string, string, int, error) {
+func extractVerdict(targetKind string, spec *gaterun.SessionSpec, key, report string) (string, string, int, error) {
 	var pat string
-	allowed := strings.Join(verdictContractFor(spec.Kind, key).Allowed, "|")
+	contract := verdictContractFor(targetKind, spec.Kind, key)
+	allowed := strings.Join(contract.Allowed, "|")
 	switch spec.Kind {
 	case gaterun.SessionKindChecks:
-		pat = `(?m)^[ \t]*-?[ \t]*` + regexp.QuoteMeta(key) + `\.[^\n]*?:\s*(` + allowed + `)\b`
+		pat = `(?m)^[ \t]*-?[ \t]*` + regexp.QuoteMeta(key) + `\.[^\n]*?:[ \t]*(` + allowed + `)\b`
 	case gaterun.SessionKindItem, gaterun.SessionKindUnit:
 		pat = `(?m)^[ \t]*-?[ \t]*` + regexp.QuoteMeta(key) + `:\s*(` + allowed + `)\b(?:\s*\(([^)\n]*)\))?`
 	case gaterun.SessionKindDesign, gaterun.SessionKindCode, gaterun.SessionKindArchitecture:
@@ -1168,6 +1162,11 @@ func extractVerdict(spec *gaterun.SessionSpec, key, report string) (string, stri
 	}
 	locs := re.FindAllStringSubmatchIndex(report, -1)
 	if len(locs) == 0 {
+		if spec.Kind == gaterun.SessionKindChecks {
+			if token, ok := invalidCheckVerdictToken(report, key); ok && !stringInList(contract.Allowed, token) {
+				return "", "", 0, fmt.Errorf("check %q verdict %q must be one of %s", key, token, allowed)
+			}
+		}
 		return "", "", 0, fmt.Errorf("check %q has no verdict line", key)
 	}
 	if len(locs) > 1 {
@@ -1204,7 +1203,25 @@ func extractVerdict(spec *gaterun.SessionSpec, key, report string) (string, stri
 	}
 	lineIdx := strings.Count(report[:locs[0][0]], "\n")
 	line := report[lineStart(report, locs[0][0]):lineEnd(report, locs[0][0])]
+	if stringInList(contract.ReasonRequiredFor, token) && !hasReason(line, token) {
+		return "", "", 0, fmt.Errorf("check %q verdict %s carries no reason", key, token)
+	}
 	return token, line, lineIdx, nil
+}
+
+// invalidCheckVerdictToken extracts the token a check line presents in the
+// verdict position when it is not an allowed verdict, so the rejection names
+// the actual token. The check name may contain colons; the delimiter is the
+// colon whose following word is followed by a reason separator or end of line.
+func invalidCheckVerdictToken(report, key string) (string, bool) {
+	lineRe := regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*` + regexp.QuoteMeta(key) + `\.([^\n]*)$`)
+	tokenRe := regexp.MustCompile(`:[ \t]*([A-Za-z0-9_]+)\b[ \t]*(?:[—–-]|$)`)
+	for _, line := range lineRe.FindAllStringSubmatch(report, -1) {
+		if match := tokenRe.FindStringSubmatch(line[1]); len(match) > 1 {
+			return match[1], true
+		}
+	}
+	return "", false
 }
 
 func lineStart(s string, pos int) int {
@@ -1219,11 +1236,6 @@ func lineEnd(s string, pos int) int {
 		return pos + i
 	}
 	return len(s)
-}
-
-// needsReason reports whether a verdict token requires a non-empty reason.
-func needsReason(spec *gaterun.SessionSpec, token string) bool {
-	return stringInList(verdictContractFor(spec.Kind, "").ReasonRequiredFor, token)
 }
 
 // hasReason reports whether text follows a verdict token: at least one

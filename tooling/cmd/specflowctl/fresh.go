@@ -72,6 +72,16 @@ func runFresh(args []string, stdout, stderr io.Writer) error {
 		return errors.New("--unit and --rule are mutually exclusive")
 	}
 
+	scopeSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "scope" {
+			scopeSet = true
+		}
+	})
+	if scopeSet && (unitName != "" || ruleID != "") {
+		return errors.New("--scope selects a summary and cannot be combined with --unit or --rule; use fresh --scope all to check both layers")
+	}
+
 	switch {
 	case unitName != "":
 		return writeUnitFreshDetail(stdout, absRoot, unitName)
@@ -276,6 +286,87 @@ func stableRuleSummaryLine(repoRoot, ruleID string) string {
 	vStatus, _, _, _ := checkStableRuleGate(repoRoot, ruleID)
 	return fmt.Sprintf("%-13s  validate: %-8s  drift: %-8s",
 		ruleID, vStatus, stableDriftLabel(repoRoot, ruleID, baseline.CheckRuleBaseline(repoRoot, ruleID)))
+}
+
+// writePromiseImpact intersects each layer's declarations with the exact prior
+// fingerprints recorded by either gate. Candidate and stable are independent
+// layers: the same consumer unit can pin the replaced contract in both, so each
+// layer is checked against its own promise graph and its own records. A
+// declaration alone is not a pin.
+func writePromiseImpact(w io.Writer, root string, replaced map[string]string) {
+	if len(replaced) == 0 {
+		return
+	}
+	var lines []string
+	var issues []string
+	for _, layer := range []string{"candidate", "stable"} {
+		scope := specvalidation.PromiseScopeCandidate
+		if layer == "stable" {
+			scope = specvalidation.PromiseScopeStable
+		}
+		edges, edgeIssues := specvalidation.PromiseEdges(root, scope)
+		for _, issue := range edgeIssues {
+			issues = append(issues, layer+": "+issue)
+		}
+		consumers := map[string]map[string]bool{}
+		for _, edge := range edges {
+			if _, changed := replaced[edge.To]; changed {
+				if consumers[edge.Unit] == nil {
+					consumers[edge.Unit] = map[string]bool{}
+				}
+				consumers[edge.Unit][edge.To] = true
+			}
+		}
+		for unit, declared := range consumers {
+			pins, err := consumerPins(root, unit, layer)
+			if err != nil {
+				issues = append(issues, fmt.Sprintf("%s@%s: %v", unit, layer, err))
+			}
+			reported := map[string]bool{}
+			for _, pin := range pins {
+				if declared[pin.ID] && replaced[pin.ID] == pin.Fingerprint && !reported[pin.ID] {
+					lines = append(lines, fmt.Sprintf("  %s@%s pinned the prior contract of %s", unit, layer, pin.ID))
+					reported[pin.ID] = true
+				}
+			}
+		}
+	}
+	if len(lines) == 0 && len(issues) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "Promise impact: run impact_sync and check each affected layer with `specflowctl fresh --scope all`.")
+	sort.Strings(lines)
+	for _, line := range lines {
+		fmt.Fprintln(w, line)
+	}
+	sort.Strings(issues)
+	for _, issue := range issues {
+		fmt.Fprintf(w, "  Consumer impact uncertain: %s\n", issue)
+	}
+}
+
+func consumerPins(root, unit, layer string) ([]validationcache.PromisePin, error) {
+	var pins []validationcache.PromisePin
+	baseline, err := validationcache.ReadGateBaseline(root, "unit", unit, "validate")
+	if err == nil {
+		if baseline.UnusableReason != "" {
+			err = errors.New(baseline.UnusableReason)
+		} else if baseline.Exists && baseline.Target == layer {
+			pins = baseline.PromisePins
+		}
+	}
+	path, pathErr := validationcache.PromiseStatePath(root, unit, layer)
+	if pathErr != nil {
+		return pins, errors.Join(err, pathErr)
+	}
+	state, readErr := validationcache.ReadPromiseStateFile(path)
+	if readErr != nil || state == nil {
+		return pins, errors.Join(err, readErr)
+	}
+	if issues := validationcache.CheckPromiseStateIdentity(state, unit, layer); len(issues) > 0 {
+		return pins, errors.Join(err, errors.New(strings.Join(issues, ", ")))
+	}
+	return append(pins, state.Pins...), err
 }
 
 // writeStaleImpactAfterPromote reports the stable units whose confirmation
@@ -1047,7 +1138,7 @@ func writeFreshUsage(w io.Writer) {
 	fmt.Fprintln(w, "never writes or deletes caches, never runs validate/verify.")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Flags:")
-	fmt.Fprintln(w, "  --scope SCOPE    candidate | stable | all (default: candidate)")
+	fmt.Fprintln(w, "  --scope SCOPE    summary only: candidate | stable | all (default: candidate)")
 	fmt.Fprintln(w, "  --unit UNIT      Unit name for single-target report")
 	fmt.Fprintln(w, "  --rule RULE_ID   Rule id for single-target report")
 	fmt.Fprintln(w, "  --repo-root PATH Repository root path (default: .)")

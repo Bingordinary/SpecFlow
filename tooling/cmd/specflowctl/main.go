@@ -247,6 +247,7 @@ func runPromote(args []string, stdout, stderr io.Writer) error {
 	if !result.Passed {
 		return errors.New("promote failed")
 	}
+	writePromiseImpact(stdout, absRoot, result.ReplacedPromises)
 	if err := writeStaleImpactAfterPromote(stdout, absRoot, unitName); err != nil {
 		fmt.Fprintf(stderr, "Warning: impact sweep failed: %v\n", err)
 	}
@@ -421,6 +422,8 @@ func runReview(args []string, stdout, stderr io.Writer) error {
 		return runReviewRunRefresh(args[1:], stdout, stderr)
 	case "run-touch":
 		return runReviewRunTouch(args[1:], stdout, stderr)
+	case "findings-check":
+		return runReviewFindingsCheck(args[1:], stdout, stderr)
 	case "-h", "--help", "help":
 		writeReviewUsage(stdout)
 		return nil
@@ -558,6 +561,54 @@ func runReviewRunTouch(args []string, stdout, stderr io.Writer) error {
 	fmt.Fprintf(stdout, "last_updated_at: %s\n", result.LastUpdatedAtUTC)
 	return nil
 }
+
+func runReviewFindingsCheck(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("review findings-check", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	repoRoot := fs.String("repo-root", ".", "repository root")
+	file := fs.String("file", "", "review output file containing a ## Findings section")
+
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*file) == "" {
+		return errors.New("file is required")
+	}
+	if len(fs.Args()) != 0 {
+		return fmt.Errorf("unexpected arguments: %v", fs.Args())
+	}
+	absFile := *file
+	if !filepath.IsAbs(absFile) {
+		absFile = filepath.Join(mustAbs(*repoRoot), filepath.FromSlash(absFile))
+	}
+	result := reviewrun.CheckFindingsFile(absFile)
+	if !result.Valid {
+		fmt.Fprintf(stdout, "Review findings are invalid: %s\n", result.File)
+		for _, diagnostic := range result.Diagnostics {
+			fmt.Fprintf(stdout, "- %s\n", diagnostic)
+		}
+		return errors.New("review findings check failed")
+	}
+	fmt.Fprintf(stdout, "Findings checked: %s\n", result.File)
+	if len(result.Findings) == 0 {
+		fmt.Fprintln(stdout, "findings: none")
+	} else {
+		for _, finding := range result.Findings {
+			fmt.Fprintf(stdout, "%s: %s -> blocking: %s\n", finding.ID, finding.Severity, finding.Blocking)
+		}
+	}
+	if len(result.BlockingFindings) == 0 {
+		fmt.Fprintln(stdout, "blocking_findings: none")
+	} else {
+		fmt.Fprintf(stdout, "blocking_findings: %s\n", strings.Join(result.BlockingFindings, ", "))
+	}
+	if result.AnyBlocking {
+		fmt.Fprintln(stdout, "any_blocking: yes")
+	} else {
+		fmt.Fprintln(stdout, "any_blocking: no")
+	}
+	return nil
+}
 func runRule(args []string, stdout, stderr io.Writer) error {
 	fmt.Fprintf(stderr, "'rule' subcommands are no longer supported in this version of specFlow\n")
 	return errors.New("removed command")
@@ -574,7 +625,7 @@ func writeRootUsage(w io.Writer) {
 	fmt.Fprintln(w, "  tooling-fingerprint Print the live tooling source fingerprint")
 	fmt.Fprintln(w, "  next       Discover unit files, specs, rules, and dependencies")
 	fmt.Fprintln(w, "  promote    Validate candidate spec and archive to stable")
-	fmt.Fprintln(w, "  review     Collect governance review scope or maintain run-state files")
+	fmt.Fprintln(w, "  review     Collect governance review scope, validate findings, or maintain run-state files")
 	fmt.Fprintln(w, "  consumers  List units that reference a given rule")
 	fmt.Fprintln(w, "  deps       Report the unit dependency graph, unit and publication cycles, and structural dependency order")
 	fmt.Fprintln(w, "  surfaces   Display code-surface associations, shared files, and per-unit judgments")
@@ -599,6 +650,7 @@ func writeReviewUsage(w io.Writer) {
 	fmt.Fprintln(w, "  specflowctl review run-validate --flow spec_flow_review|spec_flow_design_review [--repo-root PATH]")
 	fmt.Fprintln(w, "  specflowctl review run-refresh --flow spec_flow_review|spec_flow_design_review [--repo-root PATH]")
 	fmt.Fprintln(w, "  specflowctl review run-touch --flow spec_flow_review|spec_flow_design_review [--repo-root PATH]")
+	fmt.Fprintln(w, "  specflowctl review findings-check --file PATH [--repo-root PATH]")
 }
 func writeReviewScope(stdout io.Writer, repoRoot, flow string) error {
 	var scope reviewscope.SpecFlowScope

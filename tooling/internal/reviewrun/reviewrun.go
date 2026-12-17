@@ -314,6 +314,7 @@ func ValidateFile(repoRoot, flow, file string, now time.Time) ValidationResult {
 		return result
 	}
 	result.Diagnostics = validateState(repoRoot, config, state, now.UTC(), validateShape)
+	result.Diagnostics = append(result.Diagnostics, ValidateFindings(state.Findings)...)
 	result.Valid = len(result.Diagnostics) == 0
 	return result
 }
@@ -1076,10 +1077,11 @@ func parseFile(file string) (runState, error) {
 			return state, fmt.Errorf("score state table: %w", err)
 		}
 	}
-	state.Findings = strings.TrimSpace(sections["Findings"])
-	if state.Findings == "" {
-		state.Findings = "none"
+	findingsSection, ok := sections["Findings"]
+	if !ok {
+		return state, fmt.Errorf("missing section: Findings")
 	}
+	state.Findings = strings.TrimSpace(findingsSection)
 	state.Resume = strings.TrimSpace(sections["Resume"])
 	if state.Resume == "" {
 		state.Resume = "none"
@@ -1099,8 +1101,13 @@ func splitSections(text string) map[string]string {
 	}
 	for _, line := range lines {
 		if strings.HasPrefix(line, "## ") {
+			name := strings.TrimSpace(strings.TrimPrefix(line, "## "))
+			if current == "Findings" && !closesFindingsSection(name) {
+				body = append(body, line)
+				continue
+			}
 			flush()
-			current = strings.TrimSpace(strings.TrimPrefix(line, "## "))
+			current = name
 			body = []string{}
 			continue
 		}
@@ -1256,7 +1263,7 @@ func renderState(config flowConfig, state runState) string {
 		renderScoreTable(&b, state.Score)
 	}
 	b.WriteString("\n## Findings\n\n")
-	b.WriteString(defaultText(state.Findings))
+	b.WriteString(state.Findings)
 	b.WriteString("\n\n## Resume\n\n")
 	b.WriteString(defaultText(state.Resume))
 	b.WriteString("\n")

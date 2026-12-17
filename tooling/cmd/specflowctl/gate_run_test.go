@@ -416,7 +416,7 @@ func grAutoSubmitRemaining(t *testing.T, repoRoot, runID string) {
 		}
 		path := grWriteFile(t, t.TempDir(), "quality-report.md", report)
 		var stdout, stderr bytes.Buffer
-		if err := runGateSubmit([]string{"--repo-root", repoRoot, "--run", runID, "--session", gaterun.SessionID([]string{ck.Key}), "--keys", ck.Key, "--report", path}, &stdout, &stderr); err != nil {
+		if err := runGateSubmit([]string{"--repo-root", repoRoot, "--run", runID, "--session", gaterun.SessionID([]string{ck.Key}), "--keys", gateList([]string{ck.Key}), "--report", path}, &stdout, &stderr); err != nil {
 			t.Fatalf("auto submit %s: %v", ck.Key, err)
 		}
 	}
@@ -493,7 +493,7 @@ func grSubmitRaw(t *testing.T, repoRoot, runID, sessionID, report string) (strin
 	}
 	derivedID := gaterun.SessionID(keys)
 	var stdout, stderr bytes.Buffer
-	err = runGateSubmit([]string{"--repo-root", repoRoot, "--run", runID, "--session", derivedID, "--keys", strings.Join(keys, ","), "--report", path}, &stdout, &stderr)
+	err = runGateSubmit([]string{"--repo-root", repoRoot, "--run", runID, "--session", derivedID, "--keys", gateList(keys), "--report", path}, &stdout, &stderr)
 	if err != nil && stderr.Len() > 0 {
 		return stdout.String(), fmt.Errorf("%w (stderr=%s)", err, strings.TrimSpace(stderr.String()))
 	}
@@ -532,7 +532,7 @@ func grSubmitKeys(t *testing.T, repoRoot, runID string, keys []string, report st
 	}
 	sessionID := gaterun.SessionID(keys)
 	var stdout, stderr bytes.Buffer
-	err = runGateSubmit([]string{"--repo-root", repoRoot, "--run", runID, "--session", sessionID, "--keys", strings.Join(keys, ","), "--report", path}, &stdout, &stderr)
+	err = runGateSubmit([]string{"--repo-root", repoRoot, "--run", runID, "--session", sessionID, "--keys", gateList(keys), "--report", path}, &stdout, &stderr)
 	if err != nil {
 		t.Fatalf("gate-submit %v failed: %v (stderr=%s)", keys, err, strings.TrimSpace(stderr.String()))
 	}
@@ -1048,7 +1048,7 @@ func grRefByName(run *gaterun.Run, name string) (gaterun.Ref, bool) {
 // ------------------------------------------------------------
 
 func TestGatePlanValidateUnitPlan(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grWriteSpec(t, repoRoot, "auth")
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
@@ -1086,7 +1086,7 @@ func TestGatePlanValidateUnitPlan(t *testing.T) {
 // and obeys the standard verdict/finding contract (a FAIL needs a P0/P1
 // finding).
 func TestValidateClarityGroupIsNormalCheck(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grEnableMissionLayout(t, repoRoot)
 	grWriteSpec(t, repoRoot, "auth")
 	main := "docs/specs/units/candidate/unit_auth.md"
@@ -1108,12 +1108,18 @@ func TestValidateClarityGroupIsNormalCheck(t *testing.T) {
 	grSubmitOK(t, repoRoot, runID, "document", withFinding)
 }
 
-func TestGateMissionExternalContextIncludesUnresolvedLogicalReference(t *testing.T) {
+func TestStableGateMissionExternalContextIncludesUnresolvedLogicalReference(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
 	grEnableMissionLayout(t, repoRoot)
-	grWriteSpecWithRefs(t, repoRoot, "auth", "none", "b_rule_missing")
+	path := grWriteSpecWithRefs(t, repoRoot, "auth", "none", "b_rule_missing")
+	if err := os.MkdirAll(filepath.Join(repoRoot, "docs/specs/units/stable"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path, filepath.Join(repoRoot, "docs/specs/units/stable/unit_auth.md")); err != nil {
+		t.Fatal(err)
+	}
 
-	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
+	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "stable")
 	external := grRunSpec(t, repoRoot, runID, "external")
 	if !grContainsString(external.ReadRefs, "rule:b_rule_missing") {
 		t.Fatalf("external session must retain the unresolved Check 6 reference, got %+v", external)
@@ -1222,7 +1228,7 @@ func TestGatePlanRejectsDuplicateAcceptanceItemIDsBeforePersistingRun(t *testing
 }
 
 func TestGatePlanRejectsPhysicalInputsOutsideProject(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grWriteSpec(t, repoRoot, "auth")
 	external := grWriteFile(t, t.TempDir(), "outside.txt", "outside\n")
 
@@ -1263,7 +1269,7 @@ func grRunSpec(t *testing.T, repoRoot, runID, key string) *gaterun.SessionSpec {
 
 func TestGatePlanRulePlan(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
-	grWriteFile(t, repoRoot, "docs/specs/rules/candidate/b_rule_http.md", "---\nid: b_rule_http\nscope: unit\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n")
+	grWriteFile(t, repoRoot, "docs/specs/rules/candidate/b_rule_http.md", "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n")
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--rule", "b_rule_http", "--target", "candidate")
 	run, err := gaterun.Load(repoRoot, runID)
@@ -1283,7 +1289,7 @@ func TestGatePlanRulePlan(t *testing.T) {
 // ------------------------------------------------------------
 
 func TestGateRunValidatePassBasic(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	specPath := grWriteSpec(t, repoRoot, "auth")
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
@@ -1326,7 +1332,7 @@ func TestGateRunValidatePassBasic(t *testing.T) {
 // judging text makes its acceptance group stale while the other three groups
 // carry, and the rewritten cache still records every group standard.
 func TestGateRunValidateGroupStandardMoveRerunsOnlyThatGroup(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	deployFixtureStandard(t, repoRoot, "unit")
 	specPath := grWriteSpec(t, repoRoot, "auth")
 
@@ -1407,7 +1413,7 @@ func TestGateRunValidateGroupStandardMoveRerunsOnlyThatGroup(t *testing.T) {
 // covers the full scope. A check-section edit stays group-local and is covered
 // by TestGateRunValidateGroupStandardMoveRerunsOnlyThatGroup.
 func TestGateRunValidateSharedStandardMoveRerunsEveryGroup(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	deployFixtureStandard(t, repoRoot, "unit")
 	grWriteSpec(t, repoRoot, "auth")
 
@@ -1466,7 +1472,7 @@ func TestGateRunValidateSharedStandardMoveRerunsEveryGroup(t *testing.T) {
 // the cross standard, and a change to a synthesis-only section re-runs the
 // synthesis while every local group carries.
 func TestGateRunValidateSynthesisStandardMoveRerunsSynthesisOnly(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	deployFixtureStandard(t, repoRoot, "unit")
 	specPath := grWriteSpec(t, repoRoot, "auth")
 
@@ -1523,7 +1529,7 @@ func TestGateRunValidateSynthesisStandardMoveRerunsSynthesisOnly(t *testing.T) {
 // stale-protocol records that no live reference reaches are collected as a
 // side effect of publishing the cache, with no extra step in the flow.
 func TestGateFinalizeCollectsStaleProtocolOrphans(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grWriteSpec(t, repoRoot, "auth")
 
 	plant := func(subject string) judgments.Reference {
@@ -1567,7 +1573,7 @@ func TestGateFinalizeCollectsStaleProtocolOrphans(t *testing.T) {
 }
 
 func TestGateRunRecordsWholeFileEvidence(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	specPath := grWriteSpec(t, repoRoot, "auth")
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
@@ -1651,7 +1657,7 @@ func TestGateFinalizeEmptyFileSurface(t *testing.T) {
 }
 
 func TestGateRunLogicalReference(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grWriteSpec(t, repoRoot, "auth") // dependency unit
 	grWriteSpecWithRefs(t, repoRoot, "self", "auth", "none")
 
@@ -1691,7 +1697,7 @@ func TestGateRunLogicalReference(t *testing.T) {
 }
 
 func TestGateRunGlobalRuleUsesStableTruth(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	mainPath := grWriteSpec(t, repoRoot, "self")
 	stableRulePath := grWriteFile(t, repoRoot, "docs/specs/rules/stable/g_rule_http.md", "---\nrule_id: g_rule_http\nrule_scope: global\n---\nStable constraint.\n")
 	grWriteFile(t, repoRoot, "docs/specs/rules/candidate/g_rule_http.md", "---\nrule_id: g_rule_http\nrule_scope: global\n---\nCandidate draft.\n")
@@ -1753,7 +1759,7 @@ func TestGateRunGlobalRuleUsesStableTruth(t *testing.T) {
 // records both rules in its catalog. finalize's self-check, fresh, and the
 // delta planner must all accept the cache the run wrote.
 func TestGateRunGlobalRuleWithBoundRuleStaysFresh(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	mainPath := grWriteSpecWithRefs(t, repoRoot, "self", "none", "b_rule_local")
 	grWriteFile(t, repoRoot, "docs/specs/rules/stable/g_rule_http.md", "---\nrule_id: g_rule_http\nrule_scope: global\n---\nStable constraint.\n")
 	grWriteFile(t, repoRoot, "docs/specs/rules/candidate/b_rule_local.md", "---\nid: b_rule_local\nscope: unit\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n")
@@ -1826,7 +1832,7 @@ func TestGateRunGlobalRuleWithBoundRuleStaysFresh(t *testing.T) {
 // file to the run's read surface without making it a catalog object, and the
 // finalize self-check must not demand a judgment for it.
 func TestGateRunValidateExtendedRuleStaysFresh(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	mainPath := grWriteSpecWithRefs(t, repoRoot, "self", "none", "b_rule_local")
 	grWriteFile(t, repoRoot, "docs/specs/rules/stable/g_rule_http.md", "---\nrule_id: g_rule_http\nrule_scope: global\n---\nStable constraint.\n")
 	grWriteFile(t, repoRoot, "docs/specs/rules/candidate/b_rule_local.md", "---\nid: b_rule_local\nscope: unit\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n")
@@ -1903,7 +1909,7 @@ func TestGateRunVerifyFlow(t *testing.T) {
 func TestGateRunRuleTarget(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
 	rulePath := "docs/specs/rules/candidate/b_rule_http.md"
-	grWriteFile(t, repoRoot, rulePath, "---\nid: b_rule_http\nscope: unit\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n")
+	grWriteFile(t, repoRoot, rulePath, "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n")
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--rule", "b_rule_http", "--target", "candidate")
 	var b strings.Builder
@@ -1933,7 +1939,7 @@ func TestGateRunRuleTarget(t *testing.T) {
 func TestGateRunRuleCacheExcludesConsumerUnits(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
 	rulePath := "docs/specs/rules/candidate/b_rule_http.md"
-	ruleContent := "---\nid: b_rule_http\nscope: unit\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n"
+	ruleContent := "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n"
 	grWriteFile(t, repoRoot, rulePath, ruleContent)
 	grWriteSpecWithRefs(t, repoRoot, "auth", "none", "b_rule_http")
 
@@ -2016,7 +2022,11 @@ func grSubmitPrinted(t *testing.T, repoRoot, runID, sessionID, keys, report stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	grPreparePublic(t, repoRoot, run, splitKeys(keys))
+	parsed, err := parseGateList(keys)
+	if err != nil {
+		return err
+	}
+	grPreparePublic(t, repoRoot, run, parsed)
 	report = grAdaptReport(run, report)
 	path := filepath.Join(t.TempDir(), "report.md")
 	if err := os.WriteFile(path, []byte(report), 0644); err != nil {
@@ -2208,7 +2218,7 @@ func TestGateVerifyMismatchRequiresStructuredType(t *testing.T) {
 	grSubmitOK(t, repoRoot, runID, "auth.core", good)
 }
 func TestGateFindingsRequireResolutionLabel(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grWriteSpec(t, repoRoot, "auth")
 	main := "docs/specs/units/candidate/unit_auth.md"
 
@@ -2228,7 +2238,7 @@ func TestGateFindingsRequireResolutionLabel(t *testing.T) {
 // fixtures use grSubmitRaw so the contract rejection is not hidden by the
 // fixture detail completion helper.
 func TestGateFindingsRequireDetailBlock(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grWriteSpec(t, repoRoot, "auth")
 	main := "docs/specs/units/candidate/unit_auth.md"
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
@@ -2514,7 +2524,7 @@ func TestGateFinalizeRejectsCrossDigestMismatch(t *testing.T) {
 }
 
 func TestGateRunValidateCandidateFailWritesFailureRecord(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grWriteSpec(t, repoRoot, "auth")
 	main := "docs/specs/units/candidate/unit_auth.md"
 
@@ -2577,7 +2587,7 @@ func TestGateRunValidateCandidateFailWritesFailureRecord(t *testing.T) {
 // the failure-recovery baseline — the derived run covers the full scope and
 // writes a full-basis pass cache.
 func TestGateRunValidateFullFailRecoveryFlow(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grWriteSpec(t, repoRoot, "auth")
 	main := "docs/specs/units/candidate/unit_auth.md"
 
@@ -2680,7 +2690,7 @@ func TestGateRunValidateFullFailRecoveryFlow(t *testing.T) {
 // ------------------------------------------------------------
 
 func TestGateSubmitValidation(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grWriteSpec(t, repoRoot, "auth")
 	main := "docs/specs/units/candidate/unit_auth.md"
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
@@ -2729,7 +2739,7 @@ func TestGateSubmitValidation(t *testing.T) {
 }
 
 func TestConcurrentGateSubmitKeepsFirstTerminalResult(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grWriteSpec(t, repoRoot, "auth")
 	main := "docs/specs/units/candidate/unit_auth.md"
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
@@ -2788,7 +2798,7 @@ func TestConcurrentGateSubmitKeepsFirstTerminalResult(t *testing.T) {
 }
 
 func TestGateFinalizeLoadsRunInsideMutationLock(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grWriteSpec(t, repoRoot, "auth")
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
 	grSubmitValidateSessions(t, repoRoot, runID, "docs/specs/units/candidate/unit_auth.md")
@@ -2844,7 +2854,7 @@ func mustLoadRun(t *testing.T, repoRoot, runID string) *gaterun.Run {
 // ------------------------------------------------------------
 
 func TestGateRunEvidenceCoverage(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grWriteSpec(t, repoRoot, "auth")
 	main := "docs/specs/units/candidate/unit_auth.md"
 	evidence := "docs/specs/units/candidate/evidence/unit_auth.md"
@@ -3086,7 +3096,7 @@ func TestGateRunSnapshotDivergences(t *testing.T) {
 }
 
 func TestGateRunSalvagesLogicalRefLayerMove(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grWriteSpec(t, repoRoot, "auth")
 	grWriteSpecWithRefs(t, repoRoot, "self", "auth", "none")
 	main := "docs/specs/units/candidate/unit_self.md"
@@ -3146,7 +3156,7 @@ func TestGateRunSalvagesLogicalRefLayerMove(t *testing.T) {
 }
 
 func TestGateRunSalvageRepairRecovery(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grEnableMissionLayout(t, repoRoot)
 	grWriteSpecWithRefs(t, repoRoot, "self", "auth", "none")
 	grWriteSpec(t, repoRoot, "auth")
@@ -3214,7 +3224,7 @@ func TestGateRunSalvageRepairRecovery(t *testing.T) {
 }
 
 func TestGateRunSalvagedDriftStalesEvidence(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	specPath := grWriteSpec(t, repoRoot, "auth")
 	main := "docs/specs/units/candidate/unit_auth.md"
 
@@ -3340,7 +3350,7 @@ func TestGateRunSalvagedFailureRecordReportsStale(t *testing.T) {
 // ------------------------------------------------------------
 
 func TestGateRunDeltaFlow(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grEnableMissionLayout(t, repoRoot)
 	specPath := grWriteSpec(t, repoRoot, "auth")
 	main := "docs/specs/units/candidate/unit_auth.md"
@@ -3390,7 +3400,7 @@ func TestGateRunDeltaFlow(t *testing.T) {
 }
 
 func TestGateRunDeltaNewEvidenceRecordCoversFullScope(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grEnableMissionLayout(t, repoRoot)
 	grWriteSpec(t, repoRoot, "auth")
 	main := "docs/specs/units/candidate/unit_auth.md"
@@ -3416,7 +3426,7 @@ func TestGateRunDeltaNewEvidenceRecordCoversFullScope(t *testing.T) {
 }
 
 func TestGateRunPeerEditDoesNotStaleValidateCache(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grEnableMissionLayout(t, repoRoot)
 	specPath := grWriteSpec(t, repoRoot, "auth")
 	peerPath := grWriteSpec(t, repoRoot, "beta")
@@ -3532,7 +3542,7 @@ func TestRuleOutcomeDeduplicatesCarriedFindings(t *testing.T) {
 }
 
 func TestValidateFailureRecordRecoversWithFullRun(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	specPath := grWriteSpec(t, repoRoot, "auth")
 	main := "docs/specs/units/candidate/unit_auth.md"
 
@@ -3637,7 +3647,7 @@ func TestGateRunRepairFlow(t *testing.T) {
 // ------------------------------------------------------------
 
 func TestGateStatusReportsProgress(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grWriteSpec(t, repoRoot, "auth")
 	main := "docs/specs/units/candidate/unit_auth.md"
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
@@ -3669,7 +3679,7 @@ func TestGateStatusReportsProgress(t *testing.T) {
 }
 
 func TestGateRunUsageErrors(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grWriteSpec(t, repoRoot, "auth")
 
 	planCases := []struct {
@@ -3719,7 +3729,7 @@ func TestGateRunUsageErrors(t *testing.T) {
 }
 
 func TestGateRunConsumedRunCloses(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grWriteSpec(t, repoRoot, "auth")
 	main := "docs/specs/units/candidate/unit_auth.md"
 
@@ -3738,7 +3748,7 @@ func TestGateRunConsumedRunCloses(t *testing.T) {
 }
 
 func TestGateRunReplanReplacesPreviousRun(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grWriteSpec(t, repoRoot, "auth")
 
 	first := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
@@ -3754,7 +3764,7 @@ func TestGateRunReplanReplacesPreviousRun(t *testing.T) {
 }
 
 func TestGateRunRecordsAuditRunID(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grWriteSpec(t, repoRoot, "auth")
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
@@ -3768,7 +3778,7 @@ func TestGateRunRecordsAuditRunID(t *testing.T) {
 }
 
 func TestGateRunRoundTripWithFresh(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grWriteSpec(t, repoRoot, "auth")
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
@@ -3785,7 +3795,7 @@ func TestGateRunRoundTripWithFresh(t *testing.T) {
 }
 
 func TestGateRunContentEditStales(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	specPath := grWriteSpec(t, repoRoot, "auth")
 	main := "docs/specs/units/candidate/unit_auth.md"
 
@@ -3829,7 +3839,7 @@ func TestGatePlanStableRequiresStableOnly(t *testing.T) {
 // ------------------------------------------------------------
 
 func TestGateRunOverlappingLogicalInputIsAvailableToEverySession(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grWriteSpec(t, repoRoot, "auth")
 	grWriteSpecWithRefs(t, repoRoot, "self", "auth", "none")
 
@@ -4019,7 +4029,7 @@ func TestGateRunVerifyItemLevelDelta(t *testing.T) {
 }
 
 func TestGateRunLogicalRefItemRegionLayerMove(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	depPath := grWriteSpec(t, repoRoot, "auth") // dependency unit
 	grWriteSpecWithRefs(t, repoRoot, "self", "auth", "none")
 	main := "docs/specs/units/candidate/unit_self.md"
@@ -4200,7 +4210,7 @@ func TestValidateSessionExcludesAffectsFiles(t *testing.T) {
 		"## Design Narrative\n### Narrative\n\nProse.\n\n" +
 		"## Promises\n\npromises:\n  - id: auth.core\n    summary: Core contract.\n    source: [Narrative]\n    contract: {invariants: [core]}\n\n" +
 		"## Acceptance Items\n\nacceptance_item_set:\n" +
-		"  - id: auth.core\n    promise: auth.core\n    source: [Narrative]\n    description: Core.\n    verification_type: testable\n    verification_surface: api\n    implementation_surface: src\n    verification_method: test\n    pass_condition: Passes.\n    runnable: yes\n    affects:\n      files:\n        - docs/notes/auth_contract.md\n      evidence_files:\n        - docs/notes/auth_evidence.md\n"
+		"  - id: auth.core\n    promise: auth.core\n    source: [Narrative]\n    description: Given a caller, When invoked, Then it succeeds.\n    verification_type: testable\n    verification_surface: api\n    implementation_surface: src\n    verification_method: test\n    pass_condition: Passes.\n    runnable: yes\n    affects:\n      files:\n        - docs/notes/auth_contract.md\n      evidence_files:\n        - docs/notes/auth_evidence.md\n"
 	grWriteFile(t, repoRoot, specPath, spec)
 	grWriteFile(t, repoRoot, "docs/notes/auth_contract.md", "# Auth contract\n")
 	grWriteFile(t, repoRoot, "docs/notes/auth_evidence.md", "# Auth evidence\n")
@@ -4256,7 +4266,7 @@ func TestFinalizeDiscardsRunWhenInputSurfaceUnresolvable(t *testing.T) {
 // gate-finalize coverage and the cache entries stay consistent (see
 // framework/validation_cache.md §Format path equivalence).
 func TestGateSubmitNormalizesDeclarationPaths(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grWriteSpec(t, repoRoot, "auth")
 	main := "docs/specs/units/candidate/unit_auth.md"
 
@@ -4594,7 +4604,7 @@ func TestGatePlanRejectsUnresolvedLogicalInput(t *testing.T) {
 func TestGateRuleValidateSessionSeverityDrivesResult(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
 	rulePath := "docs/specs/rules/candidate/b_rule_http.md"
-	grWriteFile(t, repoRoot, rulePath, "---\nid: b_rule_http\nscope: unit\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n")
+	grWriteFile(t, repoRoot, rulePath, "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n")
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--rule", "b_rule_http", "--target", "candidate")
 	var b strings.Builder
@@ -4629,7 +4639,7 @@ func TestGateRuleValidateSessionSeverityDrivesResult(t *testing.T) {
 func TestGateRunRuleValidateCandidateFailWritesFailureRecord(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
 	rulePath := "docs/specs/rules/candidate/b_rule_http.md"
-	grWriteFile(t, repoRoot, rulePath, "---\nid: b_rule_http\nscope: unit\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n")
+	grWriteFile(t, repoRoot, rulePath, "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n")
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--rule", "b_rule_http", "--target", "candidate")
 	var b strings.Builder
@@ -4671,7 +4681,7 @@ func TestGateRunRuleValidateCandidateFailWritesFailureRecord(t *testing.T) {
 func TestFreshBlockingNeedsDecisionStopsRepair(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
 	rulePath := "docs/specs/rules/candidate/b_rule_http.md"
-	grWriteFile(t, repoRoot, rulePath, "---\nid: b_rule_http\nscope: unit\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n")
+	grWriteFile(t, repoRoot, rulePath, "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n")
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--rule", "b_rule_http", "--target", "candidate")
 	var b strings.Builder
@@ -4708,7 +4718,7 @@ func TestFreshBlockingNeedsDecisionStopsRepair(t *testing.T) {
 func TestPromoteRuleBlockedAdvisesFullConfirmation(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
 	rulePath := "docs/specs/rules/candidate/b_rule_http.md"
-	grWriteFile(t, repoRoot, rulePath, "---\nid: b_rule_http\nscope: unit\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n")
+	grWriteFile(t, repoRoot, rulePath, "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n")
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--rule", "b_rule_http", "--target", "candidate")
 	var b strings.Builder
@@ -5093,7 +5103,7 @@ func TestCrossItemFindingLinkMustBeRetained(t *testing.T) {
 }
 
 func TestValidateCrossFailedItemHasBlockingFinding(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	grEnableMissionLayout(t, root)
 	main := grWriteSpec(t, root, "auth")
 	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--relationships", strings.Join(validateCrossItems, ","))
@@ -5404,7 +5414,7 @@ func TestGateSubmitOverCapacityReleasesSharedClaimForSplit(t *testing.T) {
 		t.Helper()
 		path := grWriteFile(t, t.TempDir(), "report.md", report)
 		var out, errOut bytes.Buffer
-		return runGateSubmit([]string{"--repo-root", repoRoot, "--run", runID, "--session", gaterun.SessionID(keys), "--keys", strings.Join(keys, ","), "--report", path}, &out, &errOut)
+		return runGateSubmit([]string{"--repo-root", repoRoot, "--run", runID, "--session", gaterun.SessionID(keys), "--keys", gateList(keys), "--report", path}, &out, &errOut)
 	}
 	submitOverCapacity := func(keys []string) {
 		t.Helper()
@@ -5416,7 +5426,7 @@ func TestGateSubmitOverCapacityReleasesSharedClaimForSplit(t *testing.T) {
 	mission := func(keys ...string) {
 		t.Helper()
 		var out, errOut bytes.Buffer
-		if err := runGateMission([]string{"--repo-root", repoRoot, "--run", runID, "--keys", strings.Join(keys, ","), "--format", "prompt"}, &out, &errOut); err != nil {
+		if err := runGateMission([]string{"--repo-root", repoRoot, "--run", runID, "--keys", gateList(keys), "--format", "prompt"}, &out, &errOut); err != nil {
 			t.Fatalf("split mission %v must run after the over-capacity declaration: %v (%s)", keys, err, errOut.String())
 		}
 	}
@@ -5519,4 +5529,13 @@ func TestGateSubmitOverCapacityRequiresSplittableBatch(t *testing.T) {
 	if state.Status != gaterun.SessionRejected {
 		t.Fatalf("expected a rejected session, got %q", state.Status)
 	}
+}
+
+// createValidateRepo supplies a real implementation surface for candidate prechecks.
+// Validate sessions do not receive the implementation as evidence.
+func createValidateRepo(t *testing.T) string {
+	t.Helper()
+	root := createCLITestRepo(t)
+	grWriteFile(t, root, "src/main.go", "package main\n")
+	return root
 }

@@ -11,7 +11,7 @@ import (
 )
 
 func e2eRuleContent(constraint string) string {
-	return "---\nid: b_rule_auth\nscope: unit\n---\n\n# b_rule_auth\n\n## Constraint\n\n" + constraint + "\n"
+	return "---\nrule_id: b_rule_auth\nrule_scope: bound\n---\n\n# b_rule_auth\n\n## Constraint\n\n" + constraint + "\n"
 }
 
 // grCheckMarkerCounts reads a published unit cache back as a baseline and
@@ -45,7 +45,7 @@ func grCheckMarkerCounts(t *testing.T, root, command string) map[string]int {
 // real command entry points: a full run, an external-only change that re-runs
 // the external group, and an own-content change that covers the full scope.
 func TestE2EMechanicalDeltaLifecycle(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	grEnableMissionLayout(t, root)
 	rulePath := "docs/specs/rules/candidate/b_rule_auth.md"
 	grWriteFile(t, root, rulePath, e2eRuleContent("Must use TLS."))
@@ -129,7 +129,7 @@ func TestE2EMechanicalDeltaLifecycle(t *testing.T) {
 // must cover the full scope instead of classifying the removal as an external
 // ref.
 func TestE2EDeletedOwnEvidenceForcesFullScope(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	grEnableMissionLayout(t, root)
 	grWriteSpecItems(t, root, "auth", "none", "none", []string{"auth.core"})
 	main := "docs/specs/units/candidate/unit_auth.md"
@@ -162,7 +162,7 @@ func TestE2EDeletedOwnEvidenceForcesFullScope(t *testing.T) {
 // cover the full scope, because every validate group reads the declared input
 // surface.
 func TestE2EValidateNewDeclaredInputForcesFullScope(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	grEnableMissionLayout(t, root)
 	grWriteSpecItems(t, root, "auth", "none", "none", []string{"auth.core"})
 	main := "docs/specs/units/candidate/unit_auth.md"
@@ -195,7 +195,7 @@ func TestE2EValidateNewDeclaredInputForcesFullScope(t *testing.T) {
 // prove the own union unchanged. The plan must cover the full scope instead of
 // reporting the cache fresh.
 func TestE2EValidateMissingMainSpecEntryForcesFullScope(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	grEnableMissionLayout(t, root)
 	grWriteSpecItems(t, root, "auth", "none", "none", []string{"auth.core"})
 	main := "docs/specs/units/candidate/unit_auth.md"
@@ -258,7 +258,7 @@ func dropCacheFileEntry(t *testing.T, repoRoot, rel, path string) {
 // is not an entry mode (the planner derives it), and a rule target has no
 // partial run.
 func TestE2EValidateRepairAndRuleDeltaRejected(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	grEnableMissionLayout(t, root)
 	grWriteFile(t, root, "docs/specs/rules/candidate/b_rule_auth.md", e2eRuleContent("Must use TLS."))
 	grWriteSpecItems(t, root, "auth", "none", "b_rule_auth", []string{"auth.core"})

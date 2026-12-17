@@ -120,7 +120,7 @@ func grVerifyUnitScanReport(t *testing.T, root string, run *gaterun.Run, key str
 			} else {
 				result.Verdict = gaterun.RowMatch
 				result.Files = append([]string(nil), files...)
-				line = fmt.Sprintf("row %s: match — files: %s\n", row.ID, strings.Join(files, ", "))
+				line = fmt.Sprintf("row %s: match — files: %s\n", row.ID, displayGateList(files))
 			}
 		case gaterun.RowKindSurplus:
 			result.Verdict = gaterun.RowClean

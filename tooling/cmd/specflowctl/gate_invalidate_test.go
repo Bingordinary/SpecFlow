@@ -74,7 +74,7 @@ func TestGateInvalidateRequiresCheck(t *testing.T) {
 }
 
 func TestGateInvalidatePreventsOlderRunFromFinalizing(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	grWriteSpec(t, repoRoot, "auth")
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
 
@@ -99,7 +99,7 @@ func TestGateInvalidatePreventsOlderRunFromFinalizing(t *testing.T) {
 }
 
 func TestRepairFinalizeClearsPersistedTargetedInvalidations(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	main := "docs/specs/units/candidate/unit_auth.md"
 	grWriteSpec(t, repoRoot, "auth")
 

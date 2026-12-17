@@ -19,7 +19,7 @@ func TestGatePlanRejectsDirectoryDiscoveryErrors(t *testing.T) {
 	} {
 		for _, failure := range []string{"permission", "not a directory"} {
 			t.Run(tc.name+"/"+failure, func(t *testing.T) {
-				root := createCLITestRepo(t)
+				root := createValidateRepo(t)
 				grEnableMissionLayout(t, root)
 				grWriteSpec(t, root, "demo")
 				peer := strings.ReplaceAll(nextDiscoverySpec("old"), "demo", "peer")
@@ -149,7 +149,7 @@ func failGateInputDirectory(t *testing.T, path, failure string) func() {
 func TestGatePlanAllowsAbsentDiscoveryDirectories(t *testing.T) {
 	for _, kind := range []string{"unit", "rule"} {
 		t.Run(kind, func(t *testing.T) {
-			root := createCLITestRepo(t)
+			root := createValidateRepo(t)
 			args := []string{"--gate", "validate", "--target", "candidate"}
 			if kind == "unit" {
 				grWriteSpec(t, root, "demo")

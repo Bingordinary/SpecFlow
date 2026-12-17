@@ -247,7 +247,7 @@ func TestVerifyReplanHonorsRerunOverPending(t *testing.T) {
 }
 
 func TestValidateReplanImportsAcceptedSessions(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	grWriteSpec(t, root, "auth")
 	spec := "docs/specs/units/candidate/unit_auth.md"
 
@@ -276,7 +276,7 @@ func TestValidateReplanImportsAcceptedSessions(t *testing.T) {
 }
 
 func TestValidateReplanDoesNotImportOverChangedSpec(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	grWriteSpec(t, root, "auth")
 	spec := "docs/specs/units/candidate/unit_auth.md"
 
@@ -287,7 +287,7 @@ func TestValidateReplanDoesNotImportOverChangedSpec(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	grWriteFile(t, root, spec, strings.Replace(string(data), "## Design Narrative\n", "## Design Narrative\n\nA new design statement.\n", 1))
+	grWriteFile(t, root, spec, strings.Replace(string(data), "Prose.", "A new design statement.", 1))
 
 	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
 	newRun := mustLoadRun(t, root, runID)

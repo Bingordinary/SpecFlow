@@ -13,7 +13,7 @@ import (
 // it never blocks promote, and a delta run carries it with its check's carried
 // judgment instead of re-raising it.
 func TestValidateNonBlockingAdvisory(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	main := grWriteSpec(t, root, "auth")
 	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--relationships", "none")
 	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
@@ -59,7 +59,7 @@ func TestValidateNonBlockingAdvisory(t *testing.T) {
 // sessions, and a finding that affects checks in two groups must still reach
 // the cache once. Counting it twice inflates p2_count and the advisory carry.
 func TestValidateReplanDeduplicatesCrossGroupFinding(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	main := grWriteSpec(t, root, "auth")
 	first := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--relationships", "none")
 
@@ -132,7 +132,7 @@ func grFindingAffects(runID, session string, n int) string {
 // TestValidateP3RequiresFactAnchor: a unit-validate P3 finding is reportable
 // only with a reproducible fact anchor (framework/severity_policy.md §10/§11.3).
 func TestValidateP3RequiresFactAnchor(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	main := grWriteSpec(t, root, "auth")
 	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--relationships", "none")
 	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{

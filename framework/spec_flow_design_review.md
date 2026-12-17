@@ -175,7 +175,7 @@ Rules:
    - baseline slice skeleton rows
    - score-state skeleton rows
    - input fingerprints
-   - structural validation
+   - structural validation, including the fixed finding block metadata (IDs, required fields, and severity-derived blocking consistency)
    - stale status changes caused by changed or missing input files
 4. deterministic tooling must not write or modify:
    - question scores
@@ -208,11 +208,12 @@ Design-review adoption rules:
 
 Structural validation rule:
 
-1. `review run-validate --flow spec_flow_design_review` checks file shape, `review_layout`, and all fixed status values, including closed statuses; it is not a reuse decision.
+1. `review run-validate --flow spec_flow_design_review` checks file shape, `review_layout`, all fixed status values including closed statuses, and the fixed finding block metadata; it is not a reuse decision.
 2. closed run-state files may be structurally valid, but they are not open and must not be reused by startup.
 3. freshness refresh applies only to an open run-state file.
 4. `review run-refresh --flow spec_flow_design_review` is the authoritative entry for updating `input_fingerprint` and marking stale slices.
 5. manual hashes, shell checksum output, editor display, temporary scripts, and conversation-derived values must not be written as `input_fingerprint` values or used to decide that a design-review slice remains fresh.
+6. the run-state file must contain a `## Findings` section whose content is `none` when no real finding exists or the retained real findings in the fixed report finding block format from `framework/severity_policy.md` §5.1; before the final conclusion run `specflowctl review findings-check --file meta/governance_review/spec_flow_design_review.md` and correct the file when the check rejects it.
 
 ### 5.2 Baseline Slice Catalog
 
@@ -303,7 +304,11 @@ If any in-scope file cannot be assigned to a review block, do not issue `pass`.
    - every real finding must use the fixed finding contract from Section 8.1
    - every non-blocking optimization must use the optimization contract from Section 8.2
    - before the final conclusion, validate every finding's severity per `framework/severity_policy.md` §9: read at least one impact-surface file beyond the slice that found it (the governance file governing the affected mechanism, or the consumer of the affected rule) and verify the §9.3 boundary holds. A grade found too low is raised; no confirmation record is written
-14. issue the final result only after baseline slices, dynamic risk slices, entry control chain check, hard-blocker review, routine-work path check when triggered, question scoring, group checks, weighted-score calculation, findings review, optimization review, and cross-block convergence are all complete
+14. record every retained real finding in the run-state file's `## Findings` section using the fixed report finding block format from `framework/severity_policy.md` §5.1, then run `specflowctl review findings-check --file meta/governance_review/spec_flow_design_review.md` before the final result
+   - the run-state `## Findings` section contains `none` or the fixed finding blocks; free-form finding text is not accepted
+   - a rejected check must be corrected before the final result; the command reports each finding's severity-derived blocking value, `blocking_findings`, and `any_blocking`
+   - the tool does not choose finding severity, judge evidence or finding truth, or decide the final conclusion; the pass gate requires `any_blocking: no` and remains owned by this procedure
+15. issue the final result only after baseline slices, dynamic risk slices, entry control chain check, hard-blocker review, routine-work path check when triggered, question scoring, group checks, weighted-score calculation, findings review, optimization review, and cross-block convergence are all complete
 
 ## 7. Scoring Model
 
@@ -640,7 +645,7 @@ If no hard blocker exists, passing still requires all of the following:
 3. `weighted_score` is at least `75`
 4. the `entry_control_chain_check` is complete and its result is reflected in the hard-blocker result, findings result, optimization result, and Question 6, 7, and 8 score bases
 5. when `routine_work_path_check` is triggered, the check is complete and its result is reflected in the hard-blocker result, findings result, optimization result, and Question 6, 7, and 8 score bases
-6. no finding carries `blocking: yes`
+6. no finding carries `blocking: yes`; `specflowctl review findings-check --file meta/governance_review/spec_flow_design_review.md` must report `any_blocking: no`
 
 When these pass-gate conditions hold:
 
@@ -690,6 +695,8 @@ The output must report at least:
 20. the findings result:
    - explicit `none` when no real finding exists
    - otherwise every finding must satisfy Section 8.1
+   - the run-state file's `## Findings` section must record `none` or every retained real finding in the fixed report finding block format from `framework/severity_policy.md` §5.1
+   - report the `blocking_findings` and `any_blocking` values produced by `specflowctl review findings-check --file meta/governance_review/spec_flow_design_review.md`; a rejected check leaves the review incomplete
 21. the optimization result:
    - explicit `none` when no non-blocking optimization exists
    - otherwise every optimization must satisfy Section 8.2
@@ -708,6 +715,7 @@ If the final conclusion is `pass-with-optimization` and the output omits Item 22
 When `spec_flow_design_review` reports a real finding, that finding must be written as one self-contained repairable unit.
 A finding is reserved for a blocking design problem or a design problem that changes hard-blocker, score, group-average, weighted-score, or pass-gate judgment.
 Non-blocking improvements must be reported under Section 8.2 instead of being mixed into findings.
+The finding is recorded in the run-state file's `## Findings` section using the fixed report finding block format from `framework/severity_policy.md` §5.1; free-form finding text is not accepted, and `specflowctl review findings-check --file meta/governance_review/spec_flow_design_review.md` must accept it before the final conclusion.
 
 The minimum required fields are:
 
@@ -727,12 +735,14 @@ The minimum required fields are:
 10. `blocking`
 11. `evidence`
 
+The fixed block heading is `## F-<id> (P0|P1|P2|P3, blocking: yes|no) — {one short problem label}` and the block includes exactly one `- blocking: yes|no` field, one non-empty `- evidence:` field, and one non-empty `- recommended fix:` field as required by `framework/severity_policy.md` §5.1.
+
 Additional rules:
 
 1. `severity` must satisfy the shared explanation baseline from `<framework-root>/severity_policy.md`
 2. `severity` explains design harm; it does not replace the fixed score model
-3. `score` explains current design quality; it does not replace explicit blocking judgment
-4. `P0` and `P1` are normally blocking; `P2` and `P3` are normally non-blocking unless the finding explains why the current review must stop
+3. `score` explains current design quality; it does not replace blocking, which is derived mechanically from severity
+4. `P0` and `P1` findings have `blocking: yes`; `P2` and `P3` findings have `blocking: no`; a finding does not set blocking independently of its severity
 5. `recommended fix` must be specific enough that later repair work can execute it without a second clarification round
 6. when a finding concerns avoidable rule weight or incorrect rule-consumption timing, `recommended fix` must state the smallest correct repair: keep as `action_before_hard_rule`, downgrade to `on_demand_rule_lookup`, convert to `post_action_check`, keep only as `example_or_wording`, merge or link as `duplicate_or_restatement`, or remove or narrow an `overweight_rule`
 7. when a finding comes from `routine_work_path_check`, `recommended fix` must state whether the minimal repair is a lighter B rule set, a narrower D action boundary, an E automatic impact check, or a hard pre-action stop that the current design failed to isolate

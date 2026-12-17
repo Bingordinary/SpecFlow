@@ -11,7 +11,7 @@ import (
 // read-only comparison copy. The comparison copy is not a promise dependency
 // pin: the current-layer promise remains the single dependency edge.
 func TestCandidateValidateCarriesProviderStableComparisonSpec(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src/auth", "")
 	writeUnit(t, repoRoot, "stable", "auth", "none", "none", "src/auth", "")
 	writeUnit(t, repoRoot, "candidate", "web", "auth", "none", "src/web", "")

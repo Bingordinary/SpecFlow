@@ -150,12 +150,9 @@ func parseQualitySessionReport(absRoot string, run *gaterun.Run, spec *gaterun.S
 		fileSpec := *spec
 		fileSpec.Kind = ck.Kind
 		fileSpec.CheckKeys = []string{block.Key}
-		token, line, _, err := extractVerdict(&fileSpec, block.Key, block.Text)
+		token, _, _, err := extractVerdict(run.TargetKind, &fileSpec, block.Key, block.Text)
 		if err != nil {
 			return nil, err
-		}
-		if needsReason(&fileSpec, token) && !hasReason(line, token) {
-			return nil, fmt.Errorf("check %q verdict %s carries no reason", block.Key, token)
 		}
 		if err := validateReviewBody(ck.Kind, block.Text); err != nil {
 			return nil, fmt.Errorf("file %q: %w", block.Key, err)

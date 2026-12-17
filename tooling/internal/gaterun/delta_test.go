@@ -109,7 +109,7 @@ func validateDeltaBaseline(t *testing.T, repoRoot string) validationcache.FileEn
 // localizable edit re-runs only the changed objects (see the evidence-scope
 // delta tests).
 func TestDeltaPlanWholeFileChangeCoversFullScope(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	validateDeltaBaseline(t, repoRoot)
 	appendToAuthSpec(t, repoRoot, "\n### New Requirements\n\nbrand new content\n")
 
@@ -135,7 +135,7 @@ func TestDeltaPlanWholeFileChangeCoversFullScope(t *testing.T) {
 // the unit's own spec is unchanged and an external ref (a bound rule) moved,
 // so only the external group re-runs.
 func TestDeltaPlanExternalChangeRunsExternalGroup(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	writeRule(t, repoRoot, "candidate", "b_rule_x")
 	writeUnit(t, repoRoot, "candidate", "auth", "none", "b_rule_x", "src", "")
 	authEntry := evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/unit_auth.md", mainCheckMarkers())
@@ -181,7 +181,7 @@ func TestDeltaPlanExternalChangeRunsExternalGroup(t *testing.T) {
 // group instead of reporting "no changes" against a cache that `fresh`
 // reports STALE, and instead of carrying check 8 over the changed rule.
 func TestDeltaPlanDerivedRuleChangeRunsExternalGroup(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	writeRule(t, repoRoot, "stable", "g_rule_x")
 	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
 	authEntry := evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/unit_auth.md", mainCheckMarkers())
@@ -230,7 +230,7 @@ func TestDeltaPlanDerivedRuleChangeRunsExternalGroup(t *testing.T) {
 // so the external group must re-run instead of carrying rule alignment over
 // a rule the baseline never judged.
 func TestDeltaPlanNewDerivedRuleRunsExternalGroup(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
 	authEntry := evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/unit_auth.md", mainCheckMarkers())
 	writeValidateBaseline(t, repoRoot, []validationcache.FileEntry{authEntry}, "pass", false, "full")
@@ -289,7 +289,7 @@ func TestDeltaPlanUnattributedBaselineInputCoversFullScope(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			repoRoot := newRepo(t)
+			repoRoot := newValidateRepo(t)
 			writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
 			writeFile(t, repoRoot, "notes/evidence.md", "version one\n")
 			mainEntry := evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/unit_auth.md", mainCheckMarkers())
@@ -322,7 +322,7 @@ func TestDeltaPlanUnattributedBaselineInputCoversFullScope(t *testing.T) {
 // design × constraints conclusion), not coverage_scope, which depends only on
 // the unit's own content.
 func TestDeltaPlanExternalChangeChecksAffectedRelationship(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	writeRule(t, repoRoot, "candidate", "b_rule_x")
 	writeUnit(t, repoRoot, "candidate", "auth", "none", "b_rule_x", "src", "")
 	authEntry := evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/unit_auth.md", mainCheckMarkers())
@@ -344,7 +344,7 @@ func TestDeltaPlanExternalChangeChecksAffectedRelationship(t *testing.T) {
 }
 
 func TestDeltaPlanFreshRefuses(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	validateDeltaBaseline(t, repoRoot)
 	if _, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeDelta, nil, nil, nil, time.Now()); err == nil || !strings.Contains(err.Error(), "fresh") {
 		t.Fatalf("expected the fresh refusal, got %v", err)
@@ -355,7 +355,7 @@ func TestDeltaPlanFreshRefuses(t *testing.T) {
 // baseline without the required chunk evidence cannot localize anything, so
 // revalidate covers the full scope instead of refusing.
 func TestDeltaPlanUnusableBaselineCoversFullScope(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	entry := validateDeltaBaseline(t, repoRoot)
 	entry.Chunks = nil
 	entry.Chunker = ""
@@ -381,7 +381,7 @@ func TestDeltaPlanUnusableBaselineCoversFullScope(t *testing.T) {
 // carry its judgments, so the plan covers the full scope instead of refusing
 // the run. Verify keeps its full-command refusal.
 func TestDeltaPlanInvalidBaselineCoversFullScope(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
 	dir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/auth")
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -413,7 +413,7 @@ func TestDeltaPlanInvalidBaselineCoversFullScope(t *testing.T) {
 // that contradicts itself (the whole-file hash disagrees with its own matching
 // chunk sequence) cannot localize a change, so the plan covers the full scope.
 func TestDeltaPlanContradictoryEvidenceCoversFullScope(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	entry := validateDeltaBaseline(t, repoRoot)
 	entry.Hash = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
 	writeValidateBaseline(t, repoRoot, []validationcache.FileEntry{entry}, "pass", false, "full")
@@ -445,7 +445,7 @@ func TestRuleDeltaRejected(t *testing.T) {
 // entry mode: the incremental entry is delta for both gates, and the verify
 // planner derives the repair from a failure-record or salvaged baseline.
 func TestRepairIsNotAnEntryMode(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	validateDeltaBaseline(t, repoRoot)
 	if _, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeRepair, nil, nil, nil, time.Now()); err == nil || !strings.Contains(err.Error(), "must be full or delta") {
 		t.Fatalf("expected the entry-mode refusal, got %v", err)
@@ -473,7 +473,7 @@ func writeLargeNarrativeSpec(t *testing.T, repoRoot string) string {
 		"## Design Narrative\n### Narrative\n\n" + narrative.String() + "\n" +
 		"## Promises\n\npromises:\n  - id: auth.core\n    summary: Core contract.\n    source: [Narrative]\n    contract: {invariants: [core]}\n\n" +
 		"## Acceptance Items\n\nacceptance_item_set:\n" +
-		"  - id: auth.core\n    promise: auth.core\n    source: [Narrative]\n    description: Core behavior.\n    verification_type: testable\n    verification_surface: api\n    implementation_surface: src\n    verification_method: test\n    pass_condition: Passes.\n    runnable: yes\n"
+		"  - id: auth.core\n    promise: auth.core\n    source: [Narrative]\n    description: Given a request, When invoked, Then it succeeds.\n    verification_type: testable\n    verification_surface: api\n    implementation_surface: src\n    verification_method: test\n    pass_condition: Passes.\n    runnable: yes\n"
 	if err := os.WriteFile(specPath, []byte(content), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -619,7 +619,7 @@ func TestDeltaPlanDesignChangeRerunsRuleObject(t *testing.T) {
 // rule reference. Its Keys-bound design section re-runs; the rule file is not
 // treated as the changed input.
 func TestDeltaPlanEvidenceRecordNamedRuleIsNotRuleChange(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	writeRule(t, repoRoot, "candidate", "b_rule_x")
 	extra := "    affects:\n      rules:\n        - b_rule_x\n"
 	writeUnit(t, repoRoot, "candidate", "auth_rule_notes", "none", "b_rule_x", "src", extra)
@@ -676,26 +676,26 @@ func TestValidateScopeRerunsReadSetChange(t *testing.T) {
 }
 
 // TestDeltaPlanDeclaredFilePresenceChangeRerunsAffects pins the file-existence
-// input: Check 6 requires every affects.files path to exist, so removing a
-// declared file must re-run the object that reads it. Content changes are not
-// a validate dependency; presence is.
+// input: a newly present declared file reopens Check 6. A missing file
+// must fail the mechanical precheck before planning.
 func TestDeltaPlanDeclaredFilePresenceChangeRerunsAffects(t *testing.T) {
 	repoRoot := newRepo(t)
-	writeFile(t, repoRoot, "src/main.go", "package main\n")
+	writeFile(t, repoRoot, "src/auth.go", "package auth\n")
 	extra := "    affects:\n      files:\n        - src/main.go\n"
 	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", extra)
 	specEntry := evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/unit_auth.md", mainCheckMarkers())
 	writeValidateBaseline(t, repoRoot, []validationcache.FileEntry{specEntry}, "pass", false, "full")
 
-	if err := os.Remove(filepath.Join(repoRoot, "src/main.go")); err != nil {
-		t.Fatal(err)
+	if _, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeDelta, nil, nil, nil, time.Now()); err == nil || !strings.Contains(err.Error(), "affects.files") {
+		t.Fatalf("removed file must reject a candidate plan: %v", err)
 	}
+	writeFile(t, repoRoot, "src/main.go", "package main\n")
 	run, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeDelta, nil, nil, nil, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !stringInSlice(coverageKeysOf(run), "external") {
-		t.Fatalf("a removed declared file must re-run the external affects judgment, got coverage %v (carried %v)", coverageKeysOf(run), run.CarriedKeys)
+		t.Fatalf("a newly present declared file must re-run the external affects judgment, got coverage %v (carried %v)", coverageKeysOf(run), run.CarriedKeys)
 	}
 }
 

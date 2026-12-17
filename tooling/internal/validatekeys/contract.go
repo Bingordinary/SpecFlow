@@ -12,8 +12,8 @@ import (
 
 // Contract is the machine-readable structure of the unit validate gate. The
 // judgment standard stays in framework/unit_validate_checklist.md; this type
-// only says which checks exist, how they group, and which objects and reads
-// each check produces.
+// says which checks exist, their allowed verdict tokens, how they group, and
+// which objects and reads each check produces.
 type Contract struct {
 	Version int     `yaml:"version"`
 	Groups  []Group `yaml:"groups"`
@@ -26,11 +26,13 @@ type Group struct {
 	Checks []string `yaml:"checks"`
 }
 
-// Check is one validate check and the object units it judges.
+// Check is one validate check, its allowed verdict tokens, and the object
+// units it judges.
 type Check struct {
-	ID    string `yaml:"id"`
-	Group string `yaml:"group"`
-	Units []Unit `yaml:"units"`
+	ID       string   `yaml:"id"`
+	Group    string   `yaml:"group"`
+	Verdicts []string `yaml:"verdicts"`
+	Units    []Unit   `yaml:"units"`
 }
 
 // Unit is one object-generating unit of a check. Kind selects the object
@@ -114,6 +116,9 @@ func LoadContract(data []byte) (*Contract, error) {
 		if got := checkGroup[check.ID]; got != "" && got != check.Group {
 			return nil, fmt.Errorf("check %q is declared in group %q and %q", check.ID, got, check.Group)
 		}
+		if err := validateVerdicts(check.ID, check.Verdicts); err != nil {
+			return nil, err
+		}
 		if len(check.Units) == 0 {
 			return nil, fmt.Errorf("check %q declares no object units", check.ID)
 		}
@@ -151,6 +156,44 @@ var validWhen = map[string]bool{
 	"": true, "has_promise": true,
 	"has_sources": true, "has_rules": true, "has_files": true,
 	"has_evidence_section": true,
+}
+
+var validCheckVerdicts = map[string]bool{"PASS": true, "WARNING": true, "FAIL": true}
+
+// validateVerdicts enforces the one authoritative verdict vocabulary for unit
+// validate checks. Order is declaration order and is rendered into missions.
+func validateVerdicts(checkID string, verdicts []string) error {
+	if len(verdicts) == 0 {
+		return fmt.Errorf("check %q declares no verdicts", checkID)
+	}
+	seen := map[string]bool{}
+	hasPass, hasFail := false, false
+	for _, verdict := range verdicts {
+		if !validCheckVerdicts[verdict] {
+			return fmt.Errorf("check %q declares unknown verdict %q", checkID, verdict)
+		}
+		if seen[verdict] {
+			return fmt.Errorf("check %q declares duplicate verdict %q", checkID, verdict)
+		}
+		seen[verdict] = true
+		hasPass = hasPass || verdict == "PASS"
+		hasFail = hasFail || verdict == "FAIL"
+	}
+	if !hasPass || !hasFail {
+		return fmt.Errorf("check %q verdicts must include PASS and FAIL", checkID)
+	}
+	return nil
+}
+
+// CheckVerdicts returns the allowed verdict tokens for one check id, in
+// declaration order. Unknown ids return nil.
+func (c *Contract) CheckVerdicts(checkID string) []string {
+	for _, check := range c.Checks {
+		if check.ID == checkID {
+			return append([]string(nil), check.Verdicts...)
+		}
+	}
+	return nil
 }
 
 func validateUnits(units []Unit) error {

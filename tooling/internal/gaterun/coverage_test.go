@@ -219,7 +219,7 @@ func coverageKeysOf(run *Run) []string {
 }
 
 func TestUnitValidateCoverageReadRefs(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	writeUnit(t, repoRoot, "candidate", "dep", "none", "none", "src/dep", "")
 	writeRule(t, repoRoot, "candidate", "b_rule_http")
 	writeUnit(t, repoRoot, "candidate", "auth", "dep", "b_rule_http", "src/auth", "")
@@ -295,7 +295,7 @@ func TestUnitValidateExcludesCodeSurface(t *testing.T) {
 // unrelated peers. Adding an unrelated unit in either layer must not change the
 // target's input surface or its session read refs (issue #68).
 func TestUnitValidateExcludesUnrelatedPeers(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	writeUnit(t, repoRoot, "candidate", "dep", "none", "none", "src/dep", "")
 	writeRule(t, repoRoot, "candidate", "b_rule_http")
 	writeUnit(t, repoRoot, "candidate", "auth", "dep", "b_rule_http", "src/auth", "")
@@ -345,20 +345,12 @@ func TestUnitValidateExcludesUnrelatedPeers(t *testing.T) {
 	}
 }
 
-func TestUnitValidateStructuralSessionCarriesUnresolvedReference(t *testing.T) {
-	repoRoot := newRepo(t)
-	writeUnit(t, repoRoot, "candidate", "auth", "none", "b_rule_missing", "src/auth", "")
-
-	run, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeFull, nil, nil, nil, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	spec, err := BuildSessionSpec(repoRoot, run, []string{"external"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !stringInSlice(spec.ReadRefs, "rule:b_rule_missing") {
-		t.Fatalf("the external session must expose the unresolved Check 6 reference, got %+v", spec.ReadRefs)
+func TestCandidateValidateRejectsUnresolvedRuleReference(t *testing.T) {
+	root := newRepo(t)
+	writeUnit(t, root, "candidate", "auth", "none", "b_rule_missing", "<pending>", "")
+	_, err := Plan(root, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeFull, nil, nil, nil, time.Now())
+	if err == nil || !strings.Contains(err.Error(), "b_rule_missing") {
+		t.Fatalf("missing rule must fail precheck: %v", err)
 	}
 }
 
@@ -467,7 +459,7 @@ func TestPlanCommandRendersRunnableTargets(t *testing.T) {
 // fully, unchanged pass checks carry, and the record's local P0/P1 finding is
 // injected. It also keeps the missing-baseline refusal intact.
 func TestDeltaPlanFailureRecordDerivesRepair(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
 
 	if _, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeDelta, nil, nil, nil, time.Now()); err == nil || !strings.Contains(err.Error(), "no baseline cache") {
@@ -529,7 +521,7 @@ func TestDeltaPlanFailureRecordDerivesRepair(t *testing.T) {
 // edit re-runs the objects that read that provider promise instead of
 // escalating to the full scope.
 func TestDeltaPlanRepairAttributesProviderByPromisePins(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	writeUnit(t, repoRoot, "candidate", "dep", "none", "none", "src/dep", "")
 	writeUnit(t, repoRoot, "stable", "dep", "none", "none", "src/dep", "")
 	writeUnit(t, repoRoot, "candidate", "auth", "dep", "none", "src/auth", "")
@@ -746,7 +738,7 @@ func TestDeltaPlanRepairEveryObjectRerunsCoversFullScope(t *testing.T) {
 // fail-closed status-map rule: a failure record whose per-check statuses are
 // absent cannot say which judgments failed, so the plan covers the full scope.
 func TestDeltaPlanRepairDefectiveStatusMapCoversFullScope(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
 	entry := evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/unit_auth.md", mainCheckMarkers())
 	writeValidateBaseline(t, repoRoot, []validationcache.FileEntry{entry}, "fail", true, "full")
@@ -799,7 +791,7 @@ func writeUnitItemsSpec(t *testing.T, repoRoot string, itemIDs ...string) string
 		"## Promises\n\npromises:\n  - id: auth.core\n    summary: Core contract.\n    source: [Narrative]\n    contract: {invariants: [core]}\n\n" +
 		"## Acceptance Items\n\nacceptance_item_set:\n"
 	for _, id := range itemIDs {
-		content += "  - id: " + id + "\n    promise: auth.core\n    source: [Narrative]\n    description: " + id + ".\n    verification_type: testable\n    verification_surface: api\n    implementation_surface: src\n    verification_method: test\n    pass_condition: Passes.\n    runnable: yes\n"
+		content += "  - id: " + id + "\n    promise: auth.core\n    source: [Narrative]\n    description: Given a caller, When invoked, Then it satisfies " + id + ".\n    verification_type: testable\n    verification_surface: api\n    implementation_surface: src\n    verification_method: test\n    pass_condition: Passes.\n    runnable: yes\n"
 	}
 	if err := os.WriteFile(specPath, []byte(content), 0644); err != nil {
 		t.Fatal(err)
@@ -1004,7 +996,7 @@ func TestBuildSessionSpecCoBatchesCodeAndDesign(t *testing.T) {
 }
 
 func TestValidateDeltaRerunsOnlyTheGroupWhoseStandardMoved(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	validateDeltaBaseline(t, repoRoot)
 	current := baselineStandards(t, repoRoot)
 
@@ -1047,7 +1039,7 @@ func TestValidateDeltaRerunsOnlyTheGroupWhoseStandardMoved(t *testing.T) {
 }
 
 func TestValidateDeltaMovedAllGroupStandardsCoversFullScope(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	validateDeltaBaseline(t, repoRoot)
 	current := baselineStandards(t, repoRoot)
 
@@ -1080,7 +1072,7 @@ func TestValidateDeltaMovedAllGroupStandardsCoversFullScope(t *testing.T) {
 }
 
 func TestValidateDeltaMovedSynthesisStandardRerunsSynthesisOnly(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
 	entry := evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/unit_auth.md", mainCheckMarkers())
 	writeValidateBaselineWithRelationships(t, repoRoot, []validationcache.FileEntry{entry}, []string{"coverage_scope"})
@@ -1125,7 +1117,7 @@ func TestValidateDeltaMovedSynthesisStandardRerunsSynthesisOnly(t *testing.T) {
 // moves again, the plan must re-run the synthesis alone instead of rejecting
 // the run as an empty coverage set.
 func TestValidateDeltaMovedSynthesisStandardWithoutRelationships(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
 	entry := evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/unit_auth.md", mainCheckMarkers())
 	writeValidateBaselineWithRelationships(t, repoRoot, []validationcache.FileEntry{entry}, nil)
@@ -1265,7 +1257,7 @@ func TestDeltaStableMissingBaselineMessage(t *testing.T) {
 // no structured judgment state cannot localize anything, so the plan covers
 // the full scope instead of refusing.
 func TestDeltaPlanUpgradesBaselineWithoutJudgments(t *testing.T) {
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
 
 	var decls []validationcache.CheckEntry
@@ -1315,8 +1307,9 @@ func TestDeltaPlanUpgradesBaselineWithoutJudgments(t *testing.T) {
 }
 
 // TestRuleChecklistMatchesPlannedCoverage verifies the semantic checklist's
-// rule-check headings and the generated coverage agree without another
-// independently maintained count.
+// rule-check headings and Body format verdict tokens agree with the generated
+// coverage and the declared verdict contract without another independently
+// maintained count.
 func TestRuleChecklistMatchesPlannedCoverage(t *testing.T) {
 	content, err := os.ReadFile(filepath.Join("..", "..", "..", "framework", "rule_validate_checklist.md"))
 	if err != nil {
@@ -1328,6 +1321,35 @@ func TestRuleChecklistMatchesPlannedCoverage(t *testing.T) {
 	}
 	if len(checklistKeys) == 0 {
 		t.Fatal("rule checklist has no semantic check headings")
+	}
+	bodyStart := strings.Index(string(content), "### Body format (rule validate)")
+	if bodyStart < 0 {
+		t.Fatal("rule checklist has no Body format (rule validate) section")
+	}
+	bodyFormat := string(content)[bodyStart:]
+	if end := strings.Index(bodyFormat, "\n## "); end >= 0 {
+		bodyFormat = bodyFormat[:end]
+	}
+	lineRe := regexp.MustCompile(`(?m)^(\d+)\.\s+[^\n]*?:\s+((?:PASS|WARNING|FAIL)(?:\s*\|\s*(?:PASS|WARNING|FAIL))*)\s+—\s+reason$`)
+	verdictsByCheck := map[string][]string{}
+	for _, match := range lineRe.FindAllStringSubmatch(bodyFormat, -1) {
+		var verdicts []string
+		for _, part := range strings.Split(match[2], "|") {
+			verdicts = append(verdicts, strings.TrimSpace(part))
+		}
+		verdictsByCheck[match[1]] = verdicts
+	}
+	if len(verdictsByCheck) != len(ruleValidateCheckDecls) {
+		t.Fatalf("rule checklist body format lists %d checks, declaration lists %d", len(verdictsByCheck), len(ruleValidateCheckDecls))
+	}
+	for _, decl := range ruleValidateCheckDecls {
+		want, ok := verdictsByCheck[decl.ID]
+		if !ok {
+			t.Fatalf("rule checklist body format has no verdict line for check %s", decl.ID)
+		}
+		if got := strings.Join(decl.Verdicts, "|"); got != strings.Join(want, "|") {
+			t.Fatalf("rule check %s declared verdicts = %q, checklist body format = %q", decl.ID, got, strings.Join(want, "|"))
+		}
 	}
 	repoRoot := newRepo(t)
 	writeRule(t, repoRoot, "candidate", "b_rule_http")
@@ -1387,7 +1409,7 @@ func TestSessionIDAndBatching(t *testing.T) {
 		t.Fatalf("batch session id must be order-independent and derived, got %q", batch)
 	}
 
-	repoRoot := newRepo(t)
+	repoRoot := newValidateRepo(t)
 	writeUnit(t, repoRoot, "candidate", "dep", "none", "none", "src", "")
 	writeUnit(t, repoRoot, "candidate", "auth", "dep", "none", "src", "")
 	run, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeFull, nil, nil, nil, time.Now())

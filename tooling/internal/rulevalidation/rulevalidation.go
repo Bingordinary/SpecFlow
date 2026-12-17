@@ -47,14 +47,19 @@ func ValidateRule(repoRoot, ruleID string) *RuleResult {
 	r.Checks = append(r.Checks, checkPromotionOwner(repoRoot, ruleID))
 	r.Checks = append(r.Checks, checkProhibitedFields(repoRoot, ruleID))
 
-	r.Passed = true
-	for _, c := range r.Checks {
-		if c.Status == Fail {
-			r.Passed = false
-			break
+	r.Passed = len(r.Failures()) == 0
+	return r
+}
+
+// Failures returns only the mechanical blockers used by planning and publication.
+func (r *RuleResult) Failures() []string {
+	var issues []string
+	for _, check := range r.Checks {
+		if check.Status == Fail {
+			issues = append(issues, check.Name+": "+check.Details)
 		}
 	}
-	return r
+	return issues
 }
 
 func FormatResult(r *RuleResult) string {
@@ -67,7 +72,7 @@ func FormatResult(r *RuleResult) string {
 	} else {
 		buf.WriteString("FAIL\n")
 	}
-	fmt.Fprintf(&buf, "Failed checks: %d\n\n", countFailed(r.Checks))
+	fmt.Fprintf(&buf, "Failed checks: %d\n\n", len(r.Failures()))
 
 	for _, c := range r.Checks {
 		fmt.Fprintf(&buf, "%s: %s", c.Name, c.Status)
@@ -83,14 +88,4 @@ func FormatResult(r *RuleResult) string {
 		buf.WriteString("\nGo-level checks passed. Agent should complete Check 6 (Rule Body Quality) before writing cache.\n")
 	}
 	return buf.String()
-}
-
-func countFailed(checks []CheckResult) int {
-	count := 0
-	for _, c := range checks {
-		if c.Status == Fail {
-			count++
-		}
-	}
-	return count
 }

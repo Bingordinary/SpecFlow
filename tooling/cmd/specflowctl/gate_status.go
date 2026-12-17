@@ -156,7 +156,7 @@ func writeRunStatus(stdout io.Writer, absRoot string, run *gaterun.Run) error {
 	fmt.Fprintf(stdout, "Mode: %s · status: %s · created: %s\n", run.Mode, run.Status, run.CreatedAt)
 	fmt.Fprintf(stdout, "Input snapshot: %d ref(s), %d surface path(s), %d file(s)\n", len(run.Refs), len(run.Surfaces), run.EntryCount())
 	if len(run.CarriedKeys) > 0 {
-		fmt.Fprintf(stdout, "Carried over: %s\n", strings.Join(run.CarriedKeys, ", "))
+		fmt.Fprintf(stdout, "Carried over: %s\n", displayGateList(run.CarriedKeys))
 	}
 	fmt.Fprintf(stdout, "Relationships to check: %s\n", strings.Join(run.Relationships, ", "))
 	for _, notice := range run.Notices {
@@ -168,7 +168,7 @@ func writeRunStatus(stdout io.Writer, absRoot string, run *gaterun.Run) error {
 	}
 	fmt.Fprintf(stdout, "Sessions (%d accepted, %d pending, %d rejected, %d over capacity):\n", accepted, pending, rejected, overCapacity)
 	for _, state := range states {
-		line := fmt.Sprintf("  %s | %s — keys: %s", state.Status, state.SessionID, strings.Join(state.Keys, ", "))
+		line := fmt.Sprintf("  %s | %s — keys: %s", state.Status, state.SessionID, displayGateList(state.Keys))
 		if state.ImportedFrom != "" {
 			line += " — imported from " + state.ImportedFrom
 		}
@@ -215,12 +215,12 @@ func gateNextStep(run *gaterun.Run, states []*gaterun.SessionState, uncovered []
 		if len(batches) > 0 {
 			commands := make([]string, 0, len(batches))
 			for _, batch := range batches {
-				commands = append(commands, fmt.Sprintf("`specflowctl gate-mission --run %s --keys %s --format prompt`", run.RunID, strings.Join(batch, ",")))
+				commands = append(commands, fmt.Sprintf("`specflowctl gate-mission --run %s --keys %s --format prompt`", run.RunID, gateShellArg(gateList(batch))))
 			}
 			hint = fmt.Sprintf("batch these uncovered keys into sessions: %s (the commands of one lens and kind may be joined into a single session — joining never widens the read surface); each reviewer writes its report and submits it with the mission's `gate-submit` command, and the coordinator verifies the accepted state with `specflowctl gate-status --run %s`", strings.Join(commands, "; "), run.RunID)
 		}
 		if len(splitKeys) > 0 {
-			split := fmt.Sprintf("split these keys into smaller sessions of the same lens and mission each — a session declared its assigned batch over capacity: %s", strings.Join(splitKeys, ", "))
+			split := fmt.Sprintf("split these keys into smaller sessions of the same lens and mission each — a session declared its assigned batch over capacity: %s", displayGateList(splitKeys))
 			if hint != "" {
 				return hint + " · " + split
 			}

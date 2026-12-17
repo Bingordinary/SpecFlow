@@ -80,6 +80,7 @@ func minimalUnitSpec(unit string, ruleRefs []string) string {
 
 func writeCandidateUnit(t *testing.T, repoRoot, unit string) {
 	t.Helper()
+	writePrerequisiteFile(t, repoRoot, "internal/demo/main.go", "package demo\n")
 	candDir := filepath.Join(repoRoot, "docs/specs/units/candidate")
 	evidenceDir := filepath.Join(candDir, "evidence")
 	if err := os.MkdirAll(evidenceDir, 0755); err != nil {
@@ -103,6 +104,8 @@ func writeCandidateUnit(t *testing.T, repoRoot, unit string) {
 // promote flow consumes a realistically shaped candidate cache set.
 func writeVerifyCache(t *testing.T, repoRoot, unit string) {
 	t.Helper()
+	initGitRepo(t, repoRoot)
+	writePrerequisiteFile(t, repoRoot, "internal/demo/main.go", "package demo\n")
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit", unit)
 	if err := os.MkdirAll(cacheDir, 0755); err != nil {
 		t.Fatal(err)
@@ -282,71 +285,75 @@ func TestPromoteRejectsUnknownDrop(t *testing.T) {
 	}
 }
 
-func TestPromoteUnitBodyRelativeLayerPathWarning(t *testing.T) {
-	repoRoot := t.TempDir()
-	candDir := filepath.Join(repoRoot, "docs/specs/units/candidate")
-	if err := os.MkdirAll(candDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	spec := "---\nid: demo\nrule_refs: none\n---\n\n# demo\n\nClaims structure: candidate/evidence/unit_demo.md\n\n## Design Narrative\n### Narrative\n\nProse.\n\n## Promises\n\npromises:\n  - id: demo.core\n    summary: Core contract.\n    source: [Narrative]\n    contract: {invariants: [core]}\n\n## Acceptance Items\n\nacceptance_item_set:\n  - id: demo.core\n    promise: demo.core\n    source: [Narrative]\n    description: Given a caller, When the behavior runs, Then it is accepted.\n    verification_type: testable\n    verification_surface: internal_flow\n    implementation_surface: internal/demo\n    verification_method: Go test\n    pass_condition: passes.\n    runnable: yes\n"
-	if err := os.WriteFile(filepath.Join(candDir, "unit_demo.md"), []byte(spec), 0644); err != nil {
-		t.Fatal(err)
-	}
-	writeVerifyCache(t, repoRoot, "demo")
-
-	result := Promote(repoRoot, "demo", false)
-	found := false
-	for _, a := range result.Actions {
-		if strings.Contains(a, "WARNING: body contains candidate-layer path references") && strings.Contains(a, "candidate/evidence/unit_demo.md") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("expected relative-form candidate-layer path WARNING, actions: %v", result.Actions)
-	}
-}
-
-func TestPromoteUnitBodyAbsoluteLayerPathWarning(t *testing.T) {
-	repoRoot := t.TempDir()
-	candDir := filepath.Join(repoRoot, "docs/specs/units/candidate")
-	if err := os.MkdirAll(candDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	spec := "---\nid: demo\nrule_refs: none\n---\n\n# demo\n\nSee docs/specs/units/candidate/unit_auth.md.\n\n## Design Narrative\n### Narrative\n\nProse.\n\n## Promises\n\npromises:\n  - id: demo.core\n    summary: Core contract.\n    source: [Narrative]\n    contract: {invariants: [core]}\n\n## Acceptance Items\n\nacceptance_item_set:\n  - id: demo.core\n    promise: demo.core\n    source: [Narrative]\n    description: Given a caller, When the behavior runs, Then it is accepted.\n    verification_type: testable\n    verification_surface: internal_flow\n    implementation_surface: internal/demo\n    verification_method: Go test\n    pass_condition: passes.\n    runnable: yes\n"
-	if err := os.WriteFile(filepath.Join(candDir, "unit_demo.md"), []byte(spec), 0644); err != nil {
-		t.Fatal(err)
-	}
-	writeVerifyCache(t, repoRoot, "demo")
-
-	result := Promote(repoRoot, "demo", false)
-	found := false
-	for _, a := range result.Actions {
-		if strings.Contains(a, "WARNING: body contains candidate-layer path references") && strings.Contains(a, "docs/specs/units/candidate/") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("expected absolute-form candidate-layer path WARNING, actions: %v", result.Actions)
+func TestPromoteRejectsCandidateLayerPaths(t *testing.T) {
+	for _, ref := range []string{"candidate/evidence/unit_demo.md", "docs/specs/units/candidate/unit_demo.md"} {
+		t.Run(ref, func(t *testing.T) {
+			root := t.TempDir()
+			initGitRepo(t, root)
+			writeCandidateUnit(t, root, "demo")
+			path := filepath.Join(root, "docs/specs/units/candidate/unit_demo.md")
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			content := strings.Replace(string(data), "Prose.", "See "+ref, 1)
+			if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+				t.Fatal(err)
+			}
+			writePromiseState(t, root, "demo", "candidate")
+			result := Promote(root, "demo", false)
+			if result.Passed || !strings.Contains(strings.Join(result.Issues, " "), "Body layer-path") {
+				t.Fatalf("expected path failure: %+v", result)
+			}
+			if got, err := os.ReadFile(path); err != nil || string(got) != content {
+				t.Fatal("changed candidate on failure")
+			}
+			if _, err := os.Stat(filepath.Join(root, "docs/specs/units/stable/unit_demo.md")); !os.IsNotExist(err) {
+				t.Fatal("published invalid unit")
+			}
+		})
 	}
 }
 
-func TestPromoteUnitBodyCodePathNoWarning(t *testing.T) {
+func TestPromoteRuleRejectsPrecheckFailureWithPassCache(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "docs/specs/rules/candidate")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte("---\nrule_id: b_rule_test\nrule_scope: global\n---\n")
+	path := filepath.Join(dir, "b_rule_test.md")
+	if err := os.WriteFile(path, data, 0644); err != nil {
+		t.Fatal(err)
+	}
+	writeRuleValidateCache(t, root, "b_rule_test")
+	result := PromoteRule(root, "b_rule_test")
+	if result.Passed || !strings.Contains(strings.Join(result.Issues, " "), "ID/Scope") {
+		t.Fatalf("expected ID/scope failure: %+v", result)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "docs/specs/rules/stable/b_rule_test.md")); !os.IsNotExist(err) {
+		t.Fatal("published invalid rule")
+	}
+}
+
+func TestPromoteUnitAllowsOrdinaryCandidateCodeDirectory(t *testing.T) {
 	repoRoot := t.TempDir()
 	candDir := filepath.Join(repoRoot, "docs/specs/units/candidate")
 	if err := os.MkdirAll(candDir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	spec := "---\nid: demo\nrule_refs: none\n---\n\n# demo\n\nThe handler lives at src/candidate/handler.go.\n\n## Design Narrative\n### Narrative\n\nProse.\n\n## Promises\n\npromises:\n  - id: demo.core\n    summary: Core contract.\n    source: [Narrative]\n    contract: {invariants: [core]}\n\n## Acceptance Items\n\nacceptance_item_set:\n  - id: demo.core\n    promise: demo.core\n    source: [Narrative]\n    description: Given a caller, When the behavior runs, Then it is accepted.\n    verification_type: testable\n    verification_surface: internal_flow\n    implementation_surface: internal/demo\n    verification_method: Go test\n    pass_condition: passes.\n    runnable: yes\n"
+	spec := "---\nid: demo\nrule_refs: none\n---\n\n# demo\n\n## Design Narrative\n### Narrative\n\nThe handler lives at src/candidate/handler.go.\n\n## Promises\n\npromises:\n  - id: demo.core\n    summary: Core contract.\n    source: [Narrative]\n    contract: {invariants: [core]}\n\n## Acceptance Items\n\nacceptance_item_set:\n  - id: demo.core\n    promise: demo.core\n    source: [Narrative]\n    description: Given a caller, When the behavior runs, Then it is accepted.\n    verification_type: testable\n    verification_surface: internal_flow\n    implementation_surface: internal/demo\n    verification_method: Go test\n    pass_condition: passes.\n    runnable: yes\n"
 	if err := os.WriteFile(filepath.Join(candDir, "unit_demo.md"), []byte(spec), 0644); err != nil {
 		t.Fatal(err)
 	}
 	writeVerifyCache(t, repoRoot, "demo")
 
 	result := Promote(repoRoot, "demo", false)
-	for _, a := range result.Actions {
-		if strings.Contains(a, "WARNING: body contains candidate-layer path references") {
-			t.Fatalf("unexpected layer-path WARNING for code path, actions: %v", result.Actions)
-		}
+	if !result.Passed {
+		t.Fatalf("ordinary code path rejected: %v", result.Issues)
 	}
 }
 
@@ -1192,7 +1199,7 @@ func TestPromoteRejectsUnpublishedProviderPromise(t *testing.T) {
 		Pins:       []validationcache.PromisePin{{ID: "auth.login_api", Fingerprint: promiseContractFP(t, providerCandidate, "auth.login_api")}},
 		SourcePins: sourcePinsForContent(t, webContent, "web.session_api"),
 	}
-	issues := checkPromiseStateForPromotion(repoRoot, "web", webContent, state)
+	_, issues := checkPromiseStateForPromotion(repoRoot, "web", webContent, state)
 	if len(issues) == 0 || !strings.Contains(strings.Join(issues, "; "), "unpublished candidate changes") {
 		t.Fatalf("expected unpublished-provider rejection, got %v", issues)
 	}
@@ -1200,7 +1207,7 @@ func TestPromoteRejectsUnpublishedProviderPromise(t *testing.T) {
 	// Publishing the provider contract makes the same consumer state valid.
 	providerStable := writePromiseSpecFile(t, repoRoot, "stable", "auth", "auth.login_api", "candidate login", "")
 	state.Pins[0].Fingerprint = promiseContractFP(t, providerStable, "auth.login_api")
-	issues = checkPromiseStateForPromotion(repoRoot, "web", webContent, state)
+	_, issues = checkPromiseStateForPromotion(repoRoot, "web", webContent, state)
 	if len(issues) > 0 {
 		t.Fatalf("expected promotion-ready state, got %v", issues)
 	}
@@ -1209,7 +1216,7 @@ func TestPromoteRejectsUnpublishedProviderPromise(t *testing.T) {
 	if err := os.Remove(filepath.Join(repoRoot, "docs/specs/units/stable/unit_auth.md")); err != nil {
 		t.Fatal(err)
 	}
-	issues = checkPromiseStateForPromotion(repoRoot, "web", webContent, state)
+	_, issues = checkPromiseStateForPromotion(repoRoot, "web", webContent, state)
 	if len(issues) == 0 || !strings.Contains(strings.Join(issues, "; "), "not in the stable layer") {
 		t.Fatalf("expected stable-provider rejection, got %v", issues)
 	}
@@ -1217,6 +1224,8 @@ func TestPromoteRejectsUnpublishedProviderPromise(t *testing.T) {
 
 func TestPromoteRejectsCandidateOnlyProvider(t *testing.T) {
 	repoRoot := t.TempDir()
+	initGitRepo(t, repoRoot)
+	writePrerequisiteFile(t, repoRoot, "src/web.go", "package web\n")
 	authCandidate := writePromiseSpecFile(t, repoRoot, "candidate", "auth", "auth.login_api", "candidate login", "")
 	webContent := writePromiseSpecFile(t, repoRoot, "candidate", "web", "web.session_api", "session", "auth.login_api")
 	path, err := validationcache.PromiseStatePath(repoRoot, "web", "candidate")
@@ -1260,7 +1269,7 @@ func TestPromoteRejectsChangedPromiseSource(t *testing.T) {
 	if changed == webContent {
 		t.Fatal("source edit did not apply")
 	}
-	issues := checkPromiseStateForPromotion(repoRoot, "web", changed, state)
+	_, issues := checkPromiseStateForPromotion(repoRoot, "web", changed, state)
 	if len(issues) == 0 || !strings.Contains(strings.Join(issues, "; "), "source block changed") {
 		t.Fatalf("expected a changed-source rejection, got %v", issues)
 	}

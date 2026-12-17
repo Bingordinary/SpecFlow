@@ -481,3 +481,115 @@ func TestPromiseStateMissingItemSourceIsOpen(t *testing.T) {
 		t.Fatalf("a missing item source must make the promise state OPEN, got %s: %v", report.Closure, report.ClosureReasons)
 	}
 }
+
+func TestPublishReportsPriorContractConsumers(t *testing.T) {
+	for _, contract := range []string{"login", "renewed"} {
+		t.Run(contract, func(t *testing.T) {
+			root := createCLITestRepo(t)
+			validate := func(name string) {
+				id := grPlan(t, root, "--gate", "validate", "--unit", name, "--target", "candidate")
+				grSubmitValidateSessions(t, root, id, specpaths.CandidateUnitSpecFileRef(name))
+				grFinalizeOK(t, root, id)
+			}
+			writeLayerPromiseUnit(t, root, "stable", "auth", "auth.login_api", "", "login")
+			grWriteFile(t, root, "src/auth.go", "package auth\n")
+			for _, name := range []string{"web", "app", "draft"} {
+				writeLayerPromiseUnit(t, root, "candidate", name, name+".session_api", "auth.login_api", "session")
+				grWriteFile(t, root, "src/"+name+".go", "package "+name+"\n")
+				if name != "draft" {
+					validate(name)
+				}
+			}
+			currentVerifyFixture(t, root, "web", "candidate", "")
+			writeLayerPromiseUnit(t, root, "candidate", "auth", "auth.login_api", "", contract)
+			replaceInFile(t, filepath.Join(root, specpaths.CandidateUnitSpecFileRef("auth")), "Narrative.", "Revised narrative.")
+			validate("auth")
+			currentVerifyFixture(t, root, "auth", "candidate", "")
+			out, err := publicationPromote(t, root, "unit", "auth")
+			if err != nil {
+				t.Fatalf("promote: %v\n%s", err, out)
+			}
+			for _, want := range []string{"web@candidate", "app@candidate", "auth.login_api", "impact_sync", "fresh --scope all"} {
+				if strings.Contains(out, want) != (contract == "renewed") {
+					t.Errorf("incorrect impact for %q:\n%s", want, out)
+				}
+			}
+			if strings.Contains(out, "draft@candidate") {
+				t.Fatalf("unpinned consumer reported as affected: %s", out)
+			}
+		})
+	}
+}
+
+func TestPublishReportsPriorContractConsumersInBothLayers(t *testing.T) {
+	root := createCLITestRepo(t)
+	grWriteFile(t, root, "src/auth.go", "package auth\n")
+	grWriteFile(t, root, "src/web.go", "package web\n")
+	writeLayerPromiseUnit(t, root, "stable", "auth", "auth.login_api", "", "login")
+	writeLayerPromiseUnit(t, root, "candidate", "auth", "auth.login_api", "", "login")
+	// The same consumer unit exists and pins auth.login_api in both layers.
+	oldAuthFP := promiseFingerprint(t, root, "auth", "auth.login_api")
+	for _, layer := range []string{"candidate", "stable"} {
+		writeLayerPromiseUnit(t, root, layer, "web", "web.session_api", "auth.login_api", "session")
+		statePath, err := validationcache.PromiseStatePath(root, "web", layer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := validationcache.WritePromiseStateFile(statePath, validationcache.PromiseStateFile{
+			Unit:  "web",
+			Layer: layer,
+			Pins:  []validationcache.PromisePin{{ID: "auth.login_api", Fingerprint: oldAuthFP}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeLayerPromiseUnit(t, root, "candidate", "auth", "auth.login_api", "", "renewed")
+	replaceInFile(t, filepath.Join(root, specpaths.CandidateUnitSpecFileRef("auth")), "Narrative.", "Revised narrative.")
+	id := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
+	grSubmitValidateSessions(t, root, id, specpaths.CandidateUnitSpecFileRef("auth"))
+	grFinalizeOK(t, root, id)
+	currentVerifyFixture(t, root, "auth", "candidate", "")
+	out, err := publicationPromote(t, root, "unit", "auth")
+	if err != nil {
+		t.Fatalf("promote: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"web@candidate pinned the prior contract of auth.login_api",
+		"web@stable pinned the prior contract of auth.login_api",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing layered impact %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestFreshDoesNotIgnoreScopeWithDetail(t *testing.T) {
+	root := createCLITestRepo(t)
+	for _, flag := range []string{"--unit", "--rule"} {
+		var out bytes.Buffer
+		err := runFresh([]string{"--repo-root", root, "--scope", "stable", flag, "auth"}, &out, &out)
+		if err == nil || !strings.Contains(err.Error(), "--scope") || strings.Contains(out.String(), "FRESHNESS REPORT") {
+			t.Errorf("detail ignored scope for %s: %v: %s", flag, err, out.String())
+		}
+	}
+}
+
+func TestFreshAllSeparatesSameNamedLayers(t *testing.T) {
+	root := createCLITestRepo(t)
+	grWriteFile(t, root, "src/auth.go", "package auth\n")
+	for _, layer := range []string{"stable", "candidate"} {
+		writeLayerPromiseUnit(t, root, layer, "auth", "auth.login_api", "", "login")
+	}
+	id := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
+	grSubmitValidateSessions(t, root, id, specpaths.CandidateUnitSpecFileRef("auth"))
+	grFinalizeOK(t, root, id)
+	currentVerifyFixture(t, root, "auth", "candidate", "")
+	var out bytes.Buffer
+	if err := runFresh([]string{"--repo-root", root, "--scope", "all"}, &out, &out); err != nil {
+		t.Fatal(err)
+	}
+	candidate, stable, found := strings.Cut(strings.Join(strings.Fields(out.String()), " "), "STABLE UNITS")
+	if !found || !strings.Contains(candidate, "auth validate: FRESH verify: FRESH") || !strings.Contains(stable, "auth validate: STALE verify: STALE") {
+		t.Fatalf("candidate evidence must not confirm stable:\n%s", out.String())
+	}
+}

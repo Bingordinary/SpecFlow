@@ -9,6 +9,7 @@ import (
 
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/gaterun"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/rulevalidation"
+	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validatekeys"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validationcache"
 )
 
@@ -76,7 +77,7 @@ func TestUnitMissionIncludesTargetLayerApplicability(t *testing.T) {
 		"  - id: " + name + ".core\n    promise: " + name + ".core\n    source: [Narrative]\n    description: Given a caller, When the behavior runs, Then it is accepted.\n    verification_type: testable\n    verification_surface: api\n    implementation_surface: src\n    verification_method: test\n    pass_condition: Passes.\n    runnable: yes\n"
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			root := createCLITestRepo(t)
+			root := createValidateRepo(t)
 			grEnableMissionLayout(t, root)
 			for layer, present := range map[string]bool{"candidate": tc.candidate, "stable": tc.stable} {
 				if present {
@@ -103,7 +104,7 @@ func TestUnitMissionIncludesTargetLayerApplicability(t *testing.T) {
 }
 
 func TestGateMissionPlanStatusAndPrompt(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	grEnableMissionLayout(t, root)
 	grWriteSpec(t, root, "auth")
 	var out, errOut bytes.Buffer
@@ -266,7 +267,7 @@ func TestGateMissionFailureLeavesNoMissionMarker(t *testing.T) {
 // documents that make up the rest of the standard are named so the reviewer
 // can read a rule the inlined text does not reproduce.
 func TestGateMissionPromptInlinesProtocol(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	grEnableMissionLayout(t, root)
 	grWriteSpec(t, root, "auth")
 	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
@@ -330,7 +331,7 @@ func TestGateMissionPromptInlinesProtocol(t *testing.T) {
 // verify carries neither addition (it re-verifies no extraction artifacts) —
 // never by mapping the `cross` key onto a checklist check.
 func TestGateMissionValidateFinalSynthesis(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	grEnableMissionLayout(t, root)
 	grWriteSpec(t, root, "auth")
 	main := "docs/specs/units/candidate/unit_auth.md"
@@ -374,7 +375,7 @@ func TestGateMissionValidateFinalSynthesis(t *testing.T) {
 // the same CoverageProgress source — so a zero-context reviewer never
 // receives a mission whose readiness claim is false.
 func TestGateMissionFinalRefusesUncoveredRun(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	grEnableMissionLayout(t, root)
 	grWriteSpec(t, root, "auth")
 	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
@@ -389,7 +390,7 @@ func TestGateMissionFinalRefusesUncoveredRun(t *testing.T) {
 }
 
 func TestGateMissionUsesInstalledFrameworkPath(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	grWriteFile(t, root, "specflow/tooling/manifest.tsv", "fixture\n")
 	grEnableMissionLayout(t, root)
 	grWriteSpec(t, root, "auth")
@@ -410,22 +411,25 @@ func TestGateMissionUsesInstalledFrameworkPath(t *testing.T) {
 	}
 }
 
-func missionJSON(t *testing.T, root, runID, sessionID string) gateMission {
+func missionJSON(t *testing.T, root, runID string, assignments ...string) gateMission {
 	t.Helper()
 	run, err := gaterun.Load(root, runID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys := grSessionKeys(run, sessionID)
+	var keys []string
+	for _, key := range assignments {
+		keys = append(keys, grSessionKeys(run, key)...)
+	}
 	var out, errOut bytes.Buffer
 	args := []string{"--repo-root", root, "--run", runID, "--format", "json"}
-	if sessionID == "cross" {
+	if len(keys) == 1 && keys[0] == "cross" {
 		args = append(args, "--final")
 	} else {
-		args = append(args, "--keys", strings.Join(keys, ","))
+		args = append(args, "--keys", gateList(keys))
 	}
 	if err := runGateMission(args, &out, &errOut); err != nil {
-		t.Fatalf("mission %s: %v (%s)", sessionID, err, errOut.String())
+		t.Fatalf("mission %s: %v (%s)", keys, err, errOut.String())
 	}
 	var mission gateMission
 	if err := json.Unmarshal(out.Bytes(), &mission); err != nil {
@@ -437,7 +441,7 @@ func missionJSON(t *testing.T, root, runID, sessionID string) gateMission {
 func TestGateMissionsCoverRuleVerifyAndCross(t *testing.T) {
 	root := createCLITestRepo(t)
 	grEnableMissionLayout(t, root)
-	grWriteFile(t, root, "docs/specs/rules/candidate/b_rule_http.md", "---\nid: b_rule_http\nscope: unit\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n")
+	grWriteFile(t, root, "docs/specs/rules/candidate/b_rule_http.md", "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n")
 	ruleRun := grPlan(t, root, "--gate", "validate", "--rule", "b_rule_http", "--target", "candidate")
 	rule := missionJSON(t, root, ruleRun, "checks")
 	if rule.Sessions[0].ProtocolRef != "framework/rule_validate_checklist.md" || len(rule.Sessions[0].ReportContract.Verdicts) != 6 {
@@ -482,6 +486,9 @@ func TestGateMissionsCoverRuleVerifyAndCross(t *testing.T) {
 	if len(cross.Sessions[0].Dependencies) != 5 || cross.Sessions[0].Dependencies[0].Digest == "" || len(cross.Sessions[0].Dependencies[0].Verdicts) == 0 ||
 		len(cross.Sessions[0].ProtocolInline) == 0 || !strings.Contains(cross.Sessions[0].ReportContract.Template, "Finding disposition:") || strings.Contains(cross.Sessions[0].ReportContract.Template, "Effective status:") {
 		t.Fatalf("wrong cross mission: %+v", cross.Sessions[0])
+	}
+	if !strings.Contains(strings.Join(cross.Constraints, "\n"), "double each embedded double quote (CSV)") {
+		t.Fatalf("cross mission lacks the CSV list encoding constraint: %v", cross.Constraints)
 	}
 }
 
@@ -711,7 +718,7 @@ func TestGateMissionReportLineFormsMatchValidator(t *testing.T) {
 			if tc.line != tc.key && strings.Contains(prompt, "- "+tc.key+": ") {
 				t.Fatalf("prompt still renders the logical key %q as a report line:\n%s", tc.key, prompt)
 			}
-			token, _, _, err := extractVerdict(session, tc.key, tc.sample)
+			token, _, _, err := extractVerdict(run.TargetKind, session, tc.key, tc.sample)
 			if err != nil || token != tc.token {
 				t.Fatalf("sample line %q does not parse as %s: token=%q err=%v", tc.sample, tc.token, token, err)
 			}
@@ -832,4 +839,81 @@ func TestFinalSynthesisMissionExcludesPublicObservations(t *testing.T) {
 
 	grSubmitOK(t, root, id, "cross", grCrossReport(main, "Description"))
 	grFinalizeOK(t, root, id)
+}
+
+func TestValidateVerdictsMatchChecklists(t *testing.T) {
+	contract, err := validatekeys.DefaultContract()
+	if err != nil {
+		t.Fatal(err)
+	}
+	unitOrder := make([]string, 0, len(contract.Checks))
+	unitAllowed := map[string][]string{}
+	for _, check := range contract.Checks {
+		unitOrder = append(unitOrder, check.ID)
+		unitAllowed[check.ID] = check.Verdicts
+	}
+	ruleAllowed := map[string][]string{}
+	for _, key := range gaterun.RuleValidateChecks() {
+		ruleAllowed[key] = gaterun.RuleValidateCheckVerdicts(key)
+	}
+	cases := []struct {
+		target  string
+		order   []string
+		allowed map[string][]string
+	}{
+		{gaterun.TargetKindUnit, unitOrder, unitAllowed},
+		{gaterun.TargetKindRule, gaterun.RuleValidateChecks(), ruleAllowed},
+	}
+	for _, tc := range cases {
+		run := &gaterun.Run{Gate: gaterun.GateValidate, TargetKind: tc.target}
+		for _, key := range tc.order {
+			allowed := tc.allowed[key]
+			if len(allowed) == 0 {
+				t.Fatalf("%s check %s has no declared verdicts", tc.target, key)
+			}
+			want := strings.Join(allowed, "|")
+			spec := &gaterun.SessionSpec{Kind: gaterun.SessionKindChecks, CheckKeys: []string{key}}
+			c := reportContractFor(run, spec)
+			if got := strings.Join(c.Verdicts[0].Allowed, "|"); got != want || !strings.Contains(c.Template, "<"+want+">") {
+				t.Errorf("%s check %s: allowed=%s want=%s template=%q", tc.target, key, got, want, c.Template)
+			}
+			for _, token := range []string{"PASS", "WARNING", "FAIL"} {
+				_, _, _, err := extractVerdict(tc.target, spec, key, key+". Check: "+token+" — reviewed")
+				if (err == nil) != stringInList(allowed, token) {
+					t.Errorf("%s check %s, %s: %v", tc.target, key, token, err)
+				}
+			}
+		}
+	}
+}
+
+func TestValidateCheckVerdictAllowsColonInCheckName(t *testing.T) {
+	spec := &gaterun.SessionSpec{Kind: gaterun.SessionKindChecks, CheckKeys: []string{"1"}}
+	token, _, _, err := extractVerdict("unit", spec, "1", "1. Structural integrity (scope: candidate): PASS — reviewed\n")
+	if err != nil || token != "PASS" {
+		t.Fatalf("valid colon check name rejected: token=%q err=%v", token, err)
+	}
+	_, _, _, err = extractVerdict("unit", spec, "1", "1. Structural integrity (scope: candidate): MAYBE — reviewed\n")
+	if err == nil || !strings.Contains(err.Error(), `verdict "MAYBE" must be one of`) {
+		t.Fatalf("invalid token diagnostic lost: %v", err)
+	}
+}
+
+func TestRuleAdvisoryAndSubmissionCounts(t *testing.T) {
+	root := createCLITestRepo(t)
+	grEnableMissionLayout(t, root)
+	grWriteFile(t, root, "docs/specs/rules/candidate/b_rule_http.md", "---\nrule_id: b_rule_http\nrule_scope: bound\npromotion_owner_unit: missing\n---\n\n# TLS\n")
+	id := grPlan(t, root, "--gate", "validate", "--rule", "b_rule_http", "--target", "candidate")
+	if err := grMission(t, root, id, "1,2,3,4,5,6"); err != nil {
+		t.Fatal(err)
+	}
+	report := "1. Header: PASS — checked\n2. Scope: PASS — consistent\n3. File: PASS — checked\n4. Owner: WARNING — missing\n5. Prohibited fields: PASS — checked\n6. Body: PASS — checked\n"
+	if _, err := grSubmitRaw(t, root, id, "checks", strings.Replace(report, "Scope: PASS", "Scope: WARNING", 1)); err == nil {
+		t.Fatal("accepted illegal scope warning")
+	}
+	out, err := grSubmitRaw(t, root, id, "checks", report)
+	if err != nil || !strings.Contains(out, "1 accepted, 0 pending, 0 rejected") {
+		t.Fatalf("accepted state should replace the previous attempt: %v %s", err, out)
+	}
+	grFinalizeOK(t, root, id, "--result", "pass")
 }

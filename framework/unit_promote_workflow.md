@@ -2,13 +2,13 @@
 
 ## Overview
 
-When an agent executes `promote@{unit}`, it follows the 3 steps defined here. The trigger route in `framework/concepts.md` loads this file at promote time, not proactively.
+When an agent executes `promote@{unit}`, it follows the 4 steps defined here. The trigger route in `framework/concepts.md` loads this file at promote time, not proactively.
 
 ## Execution Rules
 
 - **Subagent permissions before promote:** may inspect file content. Must NOT modify files before `specflowctl promote` runs.
 - **Subagent permissions after promote:** must NOT modify files.
-- Each step reports **PASS** or **FAIL** with a reason.
+- Steps 1-3 report **PASS** or **FAIL** with a reason; Step 4 reports the consumer-impact and freshness-review result defined in its output line and procedure.
 - Resolution types:
   - **actionable** — A concrete repair can be made.
   - **needs_decision** — Requires user input (unclear intent, external dependency). Stop and ask.
@@ -20,6 +20,7 @@ Promote result: PASS | FAIL
 1. Rule publication and agent pre-check: PASS | FAIL — reason
 2. Body path check: PASS | FAIL — reason
 3. specflowctl promote: PASS | FAIL — reason
+4. Consumer impact after PASS: affected units and layers, gate statuses and cleanup decisions, or none
 Summary: ...
 ```
 
@@ -99,12 +100,12 @@ Summary: ...
    b. Merged verify cache — reads `docs/specs/meta/validation/unit/{name}/verify_result.md`. Must exist, mode must be `full`, must record a check for every expected key of both lenses (`alignment` and `quality`), must not be `blocking: true`, and every conclusion's recorded evidence pins must still hold (verify freshness is conclusion-bound — see `framework/validation_cache.md` §Conclusion-bound verify freshness). If missing: "Verify not completed. Run `verify@{unit}` first." If mode is not `full`: "verify cache mode is %q, expected 'full' — run `verify@{unit}` before promoting." If the cache does not cover both lenses: "verify cache does not cover both lenses — missing key(s): ... Run `verify@{unit}` again." If invalid (missing the promise-pin format marker): "Verify cache lacks the promise-pin format marker — run the full `verify@{unit}`." If stale: "Verify cache is stale. Run `verify@{unit}` again." If blocking: "Verify found P0/P1 finding(s). Resolve before promoting." The `blocking` field follows `framework/validation_cache.md` §Format: a failure record must declare `blocking: true`; a pass cache may omit it (absent = not blocking) and must not declare `blocking: true`. A failure record missing `blocking`, an invalid `result` value, or a conflicting declaration fails closed and rejects promote. A pass cache with P2/P3 severity counts (non-blocking pending items) passes.
    c. Evidence cache — reads the validate cache and verifies the candidate evidence record, when present, is listed in the validate cache's file list. If the record is missing, rejects promote with guidance to re-run `validate@{unit}`.
    c2. Promise state — the unit must have a current `promise_state_candidate.yaml`; a missing, stale, or inconsistent record rejects promote with guidance to run `verify@{unit}`. Every pinned provider promise must already exist in the stable layer at the same fingerprint; a candidate-only or changed provider rejects with guidance to promote the provider first. Promote stages the stable record in the same publication transaction as the spec.
-   d. All required cache checks pass → format validation (frontmatter, required fields, and ref target check — `rule_refs` pointing only to candidate-layer files are rejected with "promote it first" guidance; `rule_refs` at a nonexistent rule (removed) are rejected with "does not exist in stable or candidate" guidance) + evidence-record destination ownership preflight + mirror the candidate file set into stable: copy the candidate main spec and evidence record and delete the stable-owned evidence record the candidate round dropped, then remove the candidate files. A dropped stable evidence record must be declared with `--drop-evidence`; an undeclared missing record, or a declaration that matches no missing record, fails closed before any write and lists the concrete file. Before any write, an existing evidence-record destination must declare this unit as its owner under the deterministic filename/frontmatter rule. A foreign owner or unreadable/missing/inconsistent ownership rejects the operation with the destination path; main specs, evidence records, candidates, caches and baselines remain unchanged.
+   d. All required cache checks pass → repeat the complete mechanical pre-pass from `specflowctl validate candidate --unit <name>` before any write (FAIL blocks publication, warnings are advisory) + reference publication check (`rule_refs` pointing only to candidate-layer files are rejected with "promote it first" guidance; `rule_refs` at a nonexistent rule (removed) are rejected with "does not exist in stable or candidate" guidance) + evidence-record destination ownership preflight + mirror the candidate file set into stable: copy the candidate main spec and evidence record and delete the stable-owned evidence record the candidate round dropped, then remove the candidate files. A dropped stable evidence record must be declared with `--drop-evidence`; an undeclared missing record, or a declaration that matches no missing record, fails closed before any write and lists the concrete file. Before any write, an existing evidence-record destination must declare this unit as its owner under the deterministic filename/frontmatter rule. A foreign owner or unreadable/missing/inconsistent ownership rejects the operation with the destination path; main specs, evidence records, candidates, caches and baselines remain unchanged.
 
 **Check scope:** publication plus steps a–d are artifact-level checks (published rule content, cache presence, freshness, format, coverage). The CLI does not verify who executed the validate or verify runs — execution shape (session independence, read-only capability) is a runtime property declared by the workflow, not observable from the cache (see `framework/verification_scope.md` §Guarantee Boundary).
 
 3. The CLI automatically:
-   - Copies candidate content to stable verbatim (the layer is encoded by the file path — no frontmatter field is transformed, so promoted content is byte-identical and content-addressed caches of dependent units stay fresh)
+   - Copies candidate content to stable verbatim (the layer is encoded by the file path — no frontmatter field is transformed, so promoted content is byte-identical and dependents that pinned the same contract retain that pin)
    - Deletes the stable-owned evidence record the candidate round no longer carries (declared with `--drop-evidence`), in the same transaction, so stable mirrors candidate; the deletion is reported as `Removed stale stable evidence record: ...`, and a commit failure rolls it back together with the copies
    - The evidence record keeps its deterministic name across layers
    - Rewrites the candidate-layer gate caches into stable confirmation caches (`target: candidate` → `target: stable`, physical paths rewritten from `docs/specs/units/candidate/` to `docs/specs/units/stable/`). The rewritten caches become the delta-recovery baseline: `fresh@stable` reports them, `re*` restores a stale one, and `fork` inherits them into the next round. See `framework/validation_cache.md` §Cache lifecycle.
@@ -112,8 +113,11 @@ Summary: ...
 **PASS:** `specflowctl promote --unit <name>` exits with code 0, stable mirrors candidate (copies committed and dropped stable evidence records removed) and candidate cleaned up
 **FAIL:** CLI returns non-zero exit — report the concrete prerequisite, gate, or format failure. For an unpublished rule, report which rule must be promoted first; for a cache gap, recommend only the applicable check. Do not prescribe a gate re-run for a rule publication blocker alone.
 
----
+## Step 4 — Check consumer impact after publication
 
+1. Read the CLI's promise impact report. The tool compares the promoted promises with their prior stable fingerprints. For each changed or removed promise it checks candidate and stable independently: each layer's consumers are selected from that layer's `depends_on` declarations, and that layer's validate `promise_pins` and verify promise state are checked for the prior fingerprint. The same consumer unit can appear in both layers. A first publication or a narrative-only change replaces no contract. The separate stable confirmation summary cannot establish whether a candidate is affected.
+2. For an affected consumer, run `framework/governance/impact_sync.md` under Trigger 1. If the CLI reports uncertain consumer impact, use Trigger 3. Check the declared edges with `specflowctl deps --unit <name>`. Report the affected candidate and stable sets and their reasons. If neither trigger applies and no unresolved boundary changed, report no consumer impact.
+3. When `freshness_review_required` is true, complete the caller's read-only Freshness Review with `specflowctl fresh --scope all`. Match by unit and layer. Report the gate blocking each affected layer or its cleanup allowance. Leave the publication result intact. Do not launch gates, edit consumers or delete their state.
 
 ---
 

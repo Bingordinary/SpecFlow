@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/judgments"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/rulerefs"
@@ -251,13 +252,41 @@ func unitValidateGroups() []validatekeys.Group {
 	return validatekeys.GroupsFor(unitValidateContract())
 }
 
-// ruleValidateChecks is the rule validate coverage key set (the 6 rule
-// checks).
-var ruleValidateChecks = []string{"1", "2", "3", "4", "5", "6"}
+// ruleValidateCheckDecls is the rule validate check contract: the coverage key
+// order and each check's allowed verdict tokens. Tests pin both against
+// framework/rule_validate_checklist.md.
+type ruleValidateCheckDecl struct {
+	ID       string
+	Verdicts []string
+}
+
+var ruleValidateCheckDecls = []ruleValidateCheckDecl{
+	{ID: "1", Verdicts: []string{"PASS", "FAIL"}},
+	{ID: "2", Verdicts: []string{"PASS", "FAIL"}},
+	{ID: "3", Verdicts: []string{"PASS", "FAIL"}},
+	{ID: "4", Verdicts: []string{"PASS", "WARNING"}},
+	{ID: "5", Verdicts: []string{"PASS", "FAIL"}},
+	{ID: "6", Verdicts: []string{"PASS", "WARNING", "FAIL"}},
+}
 
 // RuleValidateChecks returns the rule validate coverage key set.
 func RuleValidateChecks() []string {
-	return append([]string(nil), ruleValidateChecks...)
+	keys := make([]string, 0, len(ruleValidateCheckDecls))
+	for _, decl := range ruleValidateCheckDecls {
+		keys = append(keys, decl.ID)
+	}
+	return keys
+}
+
+// RuleValidateCheckVerdicts returns the allowed verdict tokens for one rule
+// validate check in declaration order. Unknown check ids return nil.
+func RuleValidateCheckVerdicts(check string) []string {
+	for _, decl := range ruleValidateCheckDecls {
+		if decl.ID == check {
+			return append([]string(nil), decl.Verdicts...)
+		}
+	}
+	return nil
 }
 
 // validateGroupForCheck maps a unit validate check key to its coverage group.
@@ -312,7 +341,7 @@ func (d *Derivation) computeCoverage(run *Run) ([]CoverageKey, error) {
 	switch classifyRun(run) {
 	case classRuleValidate:
 		var coverage []CoverageKey
-		for _, check := range ruleValidateChecks {
+		for _, check := range RuleValidateChecks() {
 			coverage = append(coverage, CoverageKey{Key: check, Kind: SessionKindChecks})
 		}
 		return coverage, nil
@@ -592,12 +621,12 @@ func requiredFiles(run *Run) []string {
 }
 
 // SessionID derives the stable id of the reviewer session assigned a key
-// batch. A single-key session keeps the key as its id; a batch gets a
-// deterministic `batch-<hash>` id so finding ids and session state files are
-// stable for the same assigned key set.
+// batch. Finding and observation identifiers include this id and must
+// remain single tokens. Use the batch digest for whitespace-bearing keys
+// as well as multi-key batches. The assigned keys themselves stay literal.
 func SessionID(keys []string) string {
 	sorted := dedupeSorted(keys)
-	if len(sorted) == 1 {
+	if len(sorted) == 1 && strings.IndexFunc(sorted[0], unicode.IsSpace) < 0 {
 		return sorted[0]
 	}
 	sum := sha256.Sum256([]byte(strings.Join(sorted, "\n")))
@@ -819,7 +848,7 @@ func BuildSessionSpec(repoRoot string, run *Run, keys []string) (*SessionSpec, e
 				// it depends on no other session for the file.
 				continue
 			}
-			dep := codeKey
+			dep := SessionID([]string{codeKey})
 			for _, state := range states {
 				if state.Status == SessionAccepted && stringInSlice(state.Keys, codeKey) {
 					dep = state.SessionID
@@ -1079,7 +1108,7 @@ func coverageKeysForRerun(run *Run, effective map[string]bool) []string {
 func (d *Derivation) currentGateKeys(run *Run) ([]string, error) {
 	switch classifyRun(run) {
 	case classRuleValidate:
-		return append([]string(nil), ruleValidateChecks...), nil
+		return RuleValidateChecks(), nil
 	case classUnitValidate:
 		seen := map[string]bool{}
 		var keys []string
@@ -1153,7 +1182,7 @@ func unitValidateGroupReadRefsFor(repoRoot string, run *Run, groupID string, inc
 }
 
 func isRuleValidateCheck(check string) bool {
-	for _, c := range ruleValidateChecks {
+	for _, c := range RuleValidateChecks() {
 		if c == check {
 			return true
 		}

@@ -14,7 +14,7 @@ import (
 // the label a blocking decision would land with an empty Resolution and fresh
 // would advise a repair instead of awaiting the user.
 func TestCrossNewFindingCarriesResolutionLabel(t *testing.T) {
-	root := createCLITestRepo(t)
+	root := createValidateRepo(t)
 	grEnableMissionLayout(t, root)
 	main := grWriteSpec(t, root, "auth")
 	desc := main + ": Description"

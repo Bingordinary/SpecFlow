@@ -1013,6 +1013,16 @@ func validateFilePresence(absRoot string, run *gaterun.Run) map[string]bool {
 
 func deriveGateOutcome(run *gaterun.Run, reports []reportRef) (*gateOutcome, error) {
 	out := &gateOutcome{Result: "pass", EffectiveStatus: map[string]string{}}
+	for _, rep := range reports {
+		if rep.spec.Kind != gaterun.SessionKindChecks {
+			continue
+		}
+		for key, verdict := range rep.result.Verdicts {
+			if !stringInList(verdictContractFor(run.TargetKind, rep.spec.Kind, key).Allowed, verdict) {
+				return nil, fmt.Errorf("invalid %s check %s verdict %q", run.TargetKind, key, verdict)
+			}
+		}
+	}
 	if run.TargetKind == gaterun.TargetKindRule {
 		if err := deriveRuleOutcome(run, reports, out); err != nil {
 			return nil, err

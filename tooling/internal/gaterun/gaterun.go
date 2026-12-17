@@ -42,6 +42,7 @@ import (
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/judgments"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/localstate"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/repopath"
+	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/rulevalidation"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/specpaths"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/specvalidation"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validatekeys"
@@ -967,7 +968,22 @@ func checkPromisePlanInputs(repoRoot, gate, targetKind, targetName, target strin
 }
 
 func planUnlocked(repoRoot, gate, targetKind, targetName, target, mode string, extraInputs, rerunKeys, relationships []string, now time.Time, opts PlanOptions) (*Run, error) {
-	if err := checkPromisePlanInputs(repoRoot, gate, targetKind, targetName, target); err != nil {
+	// Check the candidate before deriving delta work or replacing any open run.
+	if gate == GateValidate && target == TargetCandidate {
+		if err := validateTargetLayer(repoRoot, targetKind, targetName, target); err != nil {
+			return nil, err
+		}
+		var failures []string
+		switch targetKind {
+		case TargetKindUnit:
+			failures = specvalidation.ValidateCandidate(repoRoot, targetName).Failures()
+		case TargetKindRule:
+			failures = rulevalidation.ValidateRule(repoRoot, targetName).Failures()
+		}
+		if len(failures) > 0 {
+			return nil, fmt.Errorf("candidate precheck failed for %s: %s", targetName, strings.Join(failures, "; "))
+		}
+	} else if err := checkPromisePlanInputs(repoRoot, gate, targetKind, targetName, target); err != nil {
 		return nil, err
 	}
 	// The plan's reads all precede its writes, so one derivation resolves the

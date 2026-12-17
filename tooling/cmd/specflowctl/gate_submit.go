@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -28,7 +29,7 @@ func runGateSubmit(args []string, stdout, stderr io.Writer) error {
 	repoRootPtr := fs.String("repo-root", ".", "repository root")
 	runIDPtr := fs.String("run", "", "gate run id printed by gate-plan")
 	sessionIDPtr := fs.String("session", "", "session id (single key, or the derived batch id from gate-mission)")
-	keysPtr := fs.String("keys", "", "comma-separated coverage keys assigned to this session")
+	keysPtr := fs.String("keys", "", "CSV record of coverage keys assigned to this session")
 	reportPtr := fs.String("report", "", "path to the session report file")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -36,7 +37,10 @@ func runGateSubmit(args []string, stdout, stderr io.Writer) error {
 
 	runID := strings.TrimSpace(*runIDPtr)
 	sessionID := strings.TrimSpace(*sessionIDPtr)
-	keys := splitKeys(*keysPtr)
+	keys, err := parseGateList(*keysPtr)
+	if err != nil {
+		return fmt.Errorf("--keys: %w", err)
+	}
 	reportPath := strings.TrimSpace(*reportPtr)
 	if runID == "" || sessionID == "" || reportPath == "" {
 		writeGateSubmitUsage(stderr)
@@ -66,7 +70,7 @@ func submitGateSession(absRoot, runID, sessionID string, keys []string, reportPa
 		return err
 	}
 	if spec.SessionID != sessionID {
-		return fmt.Errorf("--session %q does not match the id derived from --keys %s (%q) — use the session id printed by gate-mission", sessionID, strings.Join(keys, ","), spec.SessionID)
+		return fmt.Errorf("--session %q does not match the id derived from --keys %s (%q) — use the session id printed by gate-mission", sessionID, gateList(keys), spec.SessionID)
 	}
 
 	states, err := gaterun.LoadSessionStates(absRoot, run)
@@ -105,7 +109,7 @@ func submitGateSession(absRoot, runID, sessionID string, keys []string, reportPa
 		return fmt.Errorf("session %q is not_required (terminal) — it accepts no submissions; plan a new run if the result must change", sessionID)
 	}
 	if state.Status == gaterun.SessionOverCapacity {
-		return fmt.Errorf("session %q is over_capacity (terminal) — its assigned batch must be split into smaller sessions of the same lens, not re-submitted: %s", sessionID, strings.Join(keys, ","))
+		return fmt.Errorf("session %q is over_capacity (terminal) — its assigned batch must be split into smaller sessions of the same lens, not re-submitted: %s", sessionID, gateList(keys))
 	}
 	// Only a live assignment may take the shared tasks: every terminal state
 	// above returns before this point, so a refused batch can never re-claim
@@ -119,7 +123,7 @@ func submitGateSession(absRoot, runID, sessionID string, keys []string, reportPa
 			return derr
 		}
 		if depState.Status != gaterun.SessionAccepted && depState.Status != gaterun.SessionNotRequired {
-			return fmt.Errorf("gate-submit rejected: dependency session %q is %s — submit it first: `specflowctl gate-submit --run %s --session %s --keys <keys> --report PATH`", dep, depState.Status, run.RunID, dep)
+			return fmt.Errorf("gate-submit rejected: dependency session %q is %s — submit it first: `specflowctl gate-submit --run %s --session %s --keys <keys> --report PATH`", dep, depState.Status, run.RunID, gateShellArg(dep))
 		}
 	}
 
@@ -188,7 +192,7 @@ func submitGateSession(absRoot, runID, sessionID string, keys []string, reportPa
 		if saveErr := gaterun.SaveSessionState(absRoot, run, state); saveErr != nil {
 			return saveErr
 		}
-		return fmt.Errorf("gate-submit: session %q declared it is over capacity (%s) — split these keys into smaller sessions of the same lens and mission each; this assignment is terminal: %s", sessionID, detail, strings.Join(keys, ","))
+		return fmt.Errorf("gate-submit: session %q declared it is over capacity (%s) — split these keys into smaller sessions of the same lens and mission each; this assignment is terminal: %s", sessionID, detail, gateList(keys))
 	}
 	parsed, perr := parseSessionReport(absRoot, run, spec, report)
 	if perr != nil {
@@ -226,13 +230,17 @@ func submitGateSession(absRoot, runID, sessionID string, keys []string, reportPa
 		return err
 	}
 
+	// A missioned or retried session already has a row in the pre-submit snapshot.
+	states = slices.DeleteFunc(states, func(previous *gaterun.SessionState) bool {
+		return previous.SessionID == sessionID
+	})
 	states = append(states, state)
 	_, uncovered, cerr := gaterun.CoverageProgress(run, states)
 	if cerr != nil {
 		return cerr
 	}
 	accepted, pending, rejected, overCapacity := sessionCounts(states)
-	fmt.Fprintf(stdout, "Session accepted: %s (keys %s, attempt %d, digest %s)\n", sessionID, strings.Join(keys, ", "), attempt, digest)
+	fmt.Fprintf(stdout, "Session accepted: %s (keys %s, attempt %d, digest %s)\n", sessionID, displayGateList(keys), attempt, digest)
 	fmt.Fprintf(stdout, "Coverage: %d/%d covered · sessions: %d accepted, %d pending, %d rejected, %d over capacity\n", len(run.Coverage)-len(uncovered), len(run.Coverage), accepted, pending, rejected, overCapacity)
 	fmt.Fprintf(stdout, "Next: %s\n", gateNextStep(run, states, uncovered))
 	return nil

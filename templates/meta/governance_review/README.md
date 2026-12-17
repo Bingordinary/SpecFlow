@@ -12,7 +12,7 @@ Rules:
    - `meta/governance_review/spec_flow_review.md`
 4. Every `spec_flow_design_review` uses:
    - `meta/governance_review/spec_flow_design_review.md`
-5. Scoped `spec_flow_review` and ordinary scoped governance reviews do not use full-scope run state by default.
+5. Scoped `spec_flow_review` and ordinary scoped governance reviews do not use full-scope run state by default. Their scoped review output file is `meta/governance_review/scoped_review_report.md`, which is an output report overwritten by each scoped review, not a run-state file.
 6. A run-state file records review progress, slice status, input fingerprints, findings, blocked reason, and resume position.
 7. A `spec_flow_design_review` run-state file may also record score-state progress, but it must not decide score correctness.
 8. A run-state file must not define review rules.

@@ -209,7 +209,7 @@ func TestAlignmentTemplateHasNoHeaderlessFragment(t *testing.T) {
 		"  Impact: <value>",
 		"  Suggested direction: <value>",
 	}
-	item := missionJSON(t, root, runID, "item:auth:auth.a,item:auth:auth.b").Sessions[0].ReportContract.Template
+	item := missionJSON(t, root, runID, "item:auth:auth.a", "item:auth:auth.b").Sessions[0].ReportContract.Template
 	if got := strings.Count(item, "item:auth:auth.a:"); got != 1 {
 		t.Fatalf("item template must render one block per key, got %d blocks for auth.a:\n%s", got, item)
 	}

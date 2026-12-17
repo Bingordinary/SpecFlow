@@ -12,7 +12,7 @@ import (
 // per-object catalog is recorded by the tool at finalize; the reviewer writes
 // no Object/Verdict/Read table.
 func TestGateValidateSessionRequiresNoObjectTable(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
+	repoRoot := createValidateRepo(t)
 	specPath := grWriteSpec(t, repoRoot, "auth")
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
 

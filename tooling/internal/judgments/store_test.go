@@ -193,7 +193,7 @@ func TestDamageCannotBeOverwritten(t *testing.T) {
 	}
 }
 
-func TestInstalledProtocolContentInvalidatesRecords(t *testing.T) {
+func TestProtocolInstalledContentInvalidatesRecords(t *testing.T) {
 	root, r := fixture(t)
 	p := filepath.Join(root, "specflow/tooling/manifest.tsv")
 	if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {

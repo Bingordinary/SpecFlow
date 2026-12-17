@@ -36,7 +36,7 @@ The CLI tool performs:
 
 1. **Check candidate exists** — `docs/specs/rules/candidate/{rule_id}.md`
 2. **Check validate cache freshness** — reads `docs/specs/meta/validation/rule/{id}/validate_result.md`. If missing or stale (recorded content changed), rejects promote with guidance to run `validate@{rule}` first.
-3. **Validate frontmatter** — `rule_id`, `rule_scope`
+3. **Repeat the candidate rule pre-pass** — enforce every mechanical check from `specflowctl validate rule --id <id>` before publication. A FAIL blocks the copy. An optional owner warning is advisory.
 4. **Copy candidate→stable** — pure copy (the layer is encoded by the file path — no frontmatter field is transformed)
 5. **Delete candidate** — removes the candidate rule file (the promoted rule's local gate-run state and unreferenced shared tasks are swept with it; see `framework/validation_cache.md` §Run lifecycle)
 6. **Rewrite the validate cache** into a stable confirmation cache (`target: candidate` → `target: stable`, physical path from `docs/specs/rules/candidate/` to `docs/specs/rules/stable/`) — consumed by `fresh@stable` as the rule's consistency confirmation state

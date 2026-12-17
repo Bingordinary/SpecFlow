@@ -1,8 +1,6 @@
 // Package promote validates candidate specs and archives them to stable.
-// The tooling validates only deterministic format constraints (frontmatter fields,
-// per-item acceptance schema, evidence record path). Semantic validation
-// (reference integrity, cross-unit consistency, acceptance completeness) is
-// delegated to the validate subagent and is outside the promote tooling scope.
+// Publication repeats the candidate's mechanical checks. Semantic judgments
+// belong to the independent validate and verify sessions.
 package promote
 
 import (
@@ -14,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/baseline"
+	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/rulevalidation"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/specpaths"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/specvalidation"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validationcache"
@@ -25,6 +24,9 @@ type Result struct {
 	Passed  bool
 	Issues  []string
 	Actions []string
+	// ReplacedPromises maps changed or removed promise IDs to their prior
+	// stable fingerprints. Only a successful publication triggers the handoff.
+	ReplacedPromises map[string]string
 }
 
 // stagedCopy is one file prepared for the atomic promote archive phase.
@@ -186,8 +188,8 @@ func restoreBackups(backups []backupEntry) error {
 //
 // Steps:
 //  1. Check candidate spec exists
-//  2. Validate frontmatter fields
-//  3. Validate acceptance items
+//  2. Repeat the candidate precheck
+//  3. Check promise state and rule publication
 //  4. Resolve the candidate evidence record
 //  5. Mirror candidate files into stable (copy additions/changes; delete
 //     stable-owned files the candidate no longer carries, declared)
@@ -205,48 +207,26 @@ func Promote(repoRoot, unitName string, dropEvidence bool) *Result {
 	}
 	r.Actions = append(r.Actions, fmt.Sprintf("Found candidate spec: docs/specs/units/candidate/unit_%s.md", unitName))
 
-	// Step 2: Read and validate frontmatter
+	// A cached pass is not permission to publish a mechanically invalid candidate.
+	if issues := specvalidation.ValidateCandidate(repoRoot, unitName).Failures(); len(issues) > 0 {
+		r.Issues = issues
+		return r
+	}
 	data, err := os.ReadFile(candidateSpec)
 	if err != nil {
 		r.Issues = append(r.Issues, fmt.Sprintf("Cannot read candidate spec: %v", err))
-		r.Passed = false
 		return r
 	}
 	content := string(data)
-
-	if header := specvalidation.CheckUnitFrontmatter(content, unitName); header.Status != specvalidation.Pass {
-		r.Issues = append(r.Issues, header.Details)
-		return r
-	}
-
-	// Step 3: Check the same per-item schema used by candidate validation.
-	if schema := specvalidation.CheckAcceptanceItemSchema(content); schema.Status != specvalidation.Pass {
-		r.Issues = append(r.Issues, schema.Details)
-	}
-
-	// Step 3a: A unit must satisfy the promise-model checks before
-	// publication. There is no second format.
-	if specvalidation.HasPromisesSection(content) {
-		for _, check := range specvalidation.CheckPromiseSpec(content, unitName) {
-			if check.Status == specvalidation.Fail {
-				r.Issues = append(r.Issues, check.Details)
-			}
-		}
-		if graph := specvalidation.CheckPromiseGraph(repoRoot, unitName); graph.Status == specvalidation.Fail {
-			r.Issues = append(r.Issues, graph.Details)
-		}
-		statePath, stateErr := validationcache.PromiseStatePath(repoRoot, unitName, "candidate")
-		if stateErr != nil {
-			r.Issues = append(r.Issues, fmt.Sprintf("Promise state path: %v", stateErr))
-		} else if state, readErr := validationcache.ReadPromiseStateFile(statePath); readErr != nil {
-			r.Issues = append(r.Issues, fmt.Sprintf("Promise state: %v", readErr))
-		} else if state == nil {
-			r.Issues = append(r.Issues, fmt.Sprintf("Promise state is missing — run `verify@%s` to record it before promoting", unitName))
-		} else {
-			r.Issues = append(r.Issues, checkPromiseStateForPromotion(repoRoot, unitName, content, state)...)
-		}
+	statePath, stateErr := validationcache.PromiseStatePath(repoRoot, unitName, "candidate")
+	if stateErr != nil {
+		r.Issues = append(r.Issues, fmt.Sprintf("Promise state path: %v", stateErr))
+	} else if state, readErr := validationcache.ReadPromiseStateFile(statePath); readErr != nil {
+		r.Issues = append(r.Issues, fmt.Sprintf("Promise state: %v", readErr))
+	} else if state == nil {
+		r.Issues = append(r.Issues, fmt.Sprintf("Promise state is missing — run `verify@%s` to record it before promoting", unitName))
 	} else {
-		r.Issues = append(r.Issues, "unit has no `## Promises` section: a unit spec follows the three-section promise model, so it cannot be promoted (see framework/core/promise_model.md)")
+		r.ReplacedPromises, r.Issues = checkPromiseStateForPromotion(repoRoot, unitName, content, state)
 	}
 
 	// Step 3b: Recheck rule publication before any write, including direct
@@ -261,14 +241,6 @@ func Promote(repoRoot, unitName string, dropEvidence bool) *Result {
 	}
 	if len(rulePrerequisites.Blockers) > 0 {
 		return r
-	}
-
-	// Step 3c: Scan body for candidate-layer path references
-	_, body, _ := specpaths.ParseFrontmatterFields(content)
-	if body != "" {
-		if refs := specvalidation.FindCandidateLayerPathRefs(body); len(refs) > 0 {
-			r.Actions = append(r.Actions, fmt.Sprintf("WARNING: body contains candidate-layer path references (%s) — verify they are correct after promote", strings.Join(refs, ", ")))
-		}
 	}
 
 	if len(r.Issues) > 0 {
@@ -352,28 +324,26 @@ func Promote(repoRoot, unitName string, dropEvidence bool) *Result {
 	// The promise state is part of the same publication transaction as the
 	// spec and baseline. A state write failure aborts before any accepted
 	// truth changes instead of leaving a published unit without its record.
-	if specvalidation.HasPromisesSection(content) {
-		stateStablePath, stateData, stateCandidatePath, stateOK, stateErr := validationcache.PreparePromiseStateStable(repoRoot, unitName)
-		if stateErr != nil {
-			cleanupStaged(staged)
-			r.Issues = append(r.Issues, fmt.Sprintf("Failed to prepare promise state: %v", stateErr))
-			return r
-		}
-		if !stateOK {
-			cleanupStaged(staged)
-			r.Issues = append(r.Issues, fmt.Sprintf("Promise state disappeared before publication — run `verify@%s` again", unitName))
-			return r
-		}
-		tmpState, stateStageErr := stageContent(stateData, stateStablePath, 0644)
-		if stateStageErr != nil {
-			cleanupStaged(staged)
-			r.Issues = append(r.Issues, fmt.Sprintf("Failed to stage promise state: %v", stateStageErr))
-			return r
-		}
-		staged = append(staged, stagedCopy{tmp: tmpState, dst: stateStablePath})
-		removals = append(removals, stateCandidatePath)
-		publicationActions = append(publicationActions, "Promoted promise state to stable")
+	stateStablePath, stateData, stateCandidatePath, stateOK, stateErr := validationcache.PreparePromiseStateStable(repoRoot, unitName)
+	if stateErr != nil {
+		cleanupStaged(staged)
+		r.Issues = append(r.Issues, fmt.Sprintf("Failed to prepare promise state: %v", stateErr))
+		return r
 	}
+	if !stateOK {
+		cleanupStaged(staged)
+		r.Issues = append(r.Issues, fmt.Sprintf("Promise state disappeared before publication — run `verify@%s` again", unitName))
+		return r
+	}
+	tmpState, stateStageErr := stageContent(stateData, stateStablePath, 0644)
+	if stateStageErr != nil {
+		cleanupStaged(staged)
+		r.Issues = append(r.Issues, fmt.Sprintf("Failed to stage promise state: %v", stateStageErr))
+		return r
+	}
+	staged = append(staged, stagedCopy{tmp: tmpState, dst: stateStablePath})
+	removals = append(removals, stateCandidatePath)
+	publicationActions = append(publicationActions, "Promoted promise state to stable")
 
 	// A stable-owned evidence record the candidate round no longer carries is
 	// removed in the same commit, so stable mirrors candidate.
@@ -421,7 +391,7 @@ func Promote(repoRoot, unitName string, dropEvidence bool) *Result {
 // same contract. A consumer must not be published against an unpublished
 // provider contract: that would make the stable layer depend on candidate
 // truth the provider may never promote.
-func checkPromiseStateForPromotion(repoRoot, unitName, content string, state *validationcache.PromiseStateFile) []string {
+func checkPromiseStateForPromotion(repoRoot, unitName, content string, state *validationcache.PromiseStateFile) (map[string]string, []string) {
 	var issues []string
 	for _, issue := range validationcache.CheckPromiseStateIdentity(state, unitName, "candidate") {
 		issues = append(issues, issue+" — run verify@"+unitName)
@@ -429,13 +399,13 @@ func checkPromiseStateForPromotion(repoRoot, unitName, content string, state *va
 
 	promises, parseIssues := specvalidation.ParsePromises(content)
 	if len(parseIssues) > 0 {
-		return append(issues, parseIssues...)
+		return nil, append(issues, parseIssues...)
 	}
 	own := map[string]string{}
 	for _, promise := range promises {
 		fingerprint, err := specvalidation.PromiseFingerprint(promise)
 		if err != nil {
-			return append(issues, err.Error())
+			return nil, append(issues, err.Error())
 		}
 		own[promise.ID] = fingerprint
 	}
@@ -491,7 +461,13 @@ func checkPromiseStateForPromotion(repoRoot, unitName, content string, state *va
 			issues = append(issues, fmt.Sprintf("promise state records dependency %q that the spec no longer declares — run verify@%s", dep, unitName))
 		}
 	}
-	return issues
+	replaced := make(map[string]string)
+	for id, prior := range stable {
+		if specvalidation.PromiseProvider(id) == unitName && own[id] != prior {
+			replaced[id] = prior
+		}
+	}
+	return replaced, issues
 }
 
 func compareRecordedPins(label string, pins []validationcache.PromisePin, expected map[string]string, unitName string) []string {
@@ -548,7 +524,7 @@ type RuleResult struct {
 // Steps:
 //  1. Check candidate rule file exists
 //  2. Check validate cache freshness
-//  3. Validate frontmatter fields (rule_id, rule_scope)
+//  3. Repeat the candidate rule precheck
 //  4. Copy candidate to stable (pure copy)
 //  5. Delete candidate rule file
 func PromoteRule(repoRoot, ruleID string) *RuleResult {
@@ -579,32 +555,8 @@ func PromoteRule(repoRoot, ruleID string) *RuleResult {
 	}
 	r.Actions = append(r.Actions, fmt.Sprintf("Validate cache: %s", cacheResult.Reason))
 
-	// Step 3: Read and validate frontmatter
-	data, err := os.ReadFile(candidateRule)
-	if err != nil {
-		r.Issues = append(r.Issues, fmt.Sprintf("Cannot read candidate rule: %v", err))
-		r.Passed = false
-		return r
-	}
-
-	fm := parseFrontmatter(string(data))
-
-	requiredFields := []struct {
-		field string
-		value string
-	}{
-		{"rule_id", fm["rule_id"]},
-		{"rule_scope", fm["rule_scope"]},
-	}
-
-	for _, f := range requiredFields {
-		if f.value == "" {
-			r.Issues = append(r.Issues, fmt.Sprintf("Missing required field: %s", f.field))
-		}
-	}
-
-	if len(r.Issues) > 0 {
-		r.Passed = false
+	if issues := rulevalidation.ValidateRule(repoRoot, ruleID).Failures(); len(issues) > 0 {
+		r.Issues = issues
 		return r
 	}
 

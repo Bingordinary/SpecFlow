@@ -44,7 +44,11 @@ func runGateExtend(args []string, stdout, stderr io.Writer) error {
 	absRoot := mustAbs(*repoRootPtr)
 	var inputs []string
 	if strings.TrimSpace(*pathsPtr) != "" {
-		inputs = append(inputs, splitKeys(*pathsPtr)...)
+		paths, err := parseGateList(*pathsPtr)
+		if err != nil {
+			return fmt.Errorf("--paths: %w", err)
+		}
+		inputs = append(inputs, paths...)
 	}
 	if inputsFileSet {
 		loaded, err := loadInputsManifest(absRoot, inputsFile)

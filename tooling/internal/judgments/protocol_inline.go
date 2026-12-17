@@ -131,14 +131,20 @@ func verifyStepSection(step string) ProtocolSection {
 
 // InlineProtocol renders the requested framework sections as mission chunks,
 // in mapping order. It reads the deployed framework documents — the same
-// files the former protocol pointer named — so the inlined text cannot drift
-// from the judging standard the run is bound to, and it reuses the framework
-// document section parser the protocol fingerprint uses. A missing or
+// files used to compute the judging standard. A mission also needs the
+// operational instructions that are excluded from the standard. A missing or
 // ambiguous section is an error: the framework documents and this mapping
 // must stay aligned, and a silent fallback to a pointer would hide the drift.
 // Source names the deployed document path relative to the repository root,
 // the same provenance the mission's protocol_ref carries.
 func InlineProtocol(root, frameworkRoot string, sections []ProtocolSection) ([]ProtocolChunk, error) {
+	return protocolChunks(root, frameworkRoot, sections, false)
+}
+
+// Filter the complete document before extracting any judging sections. An
+// inlined parent must not add back an excluded report or lifecycle subtree.
+// Resolving the full exclusion list also detects missing or duplicate headings.
+func protocolChunks(root, frameworkRoot string, sections []ProtocolSection, judgingOnly bool) ([]ProtocolChunk, error) {
 	documents := map[string]string{}
 	var chunks []ProtocolChunk
 	for _, ref := range sections {
@@ -149,6 +155,12 @@ func InlineProtocol(root, frameworkRoot string, sections []ProtocolSection) ([]P
 				return nil, fmt.Errorf("read protocol document %s: %w", ref.File, err)
 			}
 			content = string(raw)
+			if judgingOnly {
+				content, err = withoutMechanismSections(content, mechanismSections[ref.File])
+				if err != nil {
+					return nil, fmt.Errorf("framework/%s: %w", ref.File, err)
+				}
+			}
 			documents[ref.File] = content
 		}
 		body, err := ExtractSection(content, ref.Level, ref.Heading)
@@ -161,7 +173,7 @@ func InlineProtocol(root, frameworkRoot string, sections []ProtocolSection) ([]P
 	return chunks, nil
 }
 
-// ProtocolSectionFingerprint hashes the exact text the given protocol sections
+// ProtocolSectionFingerprint hashes the judging text the given protocol sections
 // contribute to a standard. Gate-finalize uses it for the unit validate final
 // synthesis; a coverage group adds its check sections to the shared baseline
 // before fingerprinting.
@@ -174,7 +186,7 @@ func ProtocolSectionFingerprint(root string, sections []ProtocolSection) (string
 		// missing section is a broken install and fails closed.
 		return Digest([]byte(ProtocolSectionVersion)), nil
 	}
-	chunks, err := InlineProtocol(root, layout.FrameworkRoot, sections)
+	chunks, err := protocolChunks(root, layout.FrameworkRoot, sections, true)
 	if err != nil {
 		return "", err
 	}
@@ -233,7 +245,7 @@ func verifyClassSections() map[string][]ProtocolSection {
 // VerifySessionFingerprint hashes one verify session class's judging standard:
 // the shared verify baseline — every verify protocol document's judging text
 // minus the mechanism sections and minus the sections that belong to one
-// session class — plus the sections that class's mission inlines. A shared
+// session class — plus the judging text of the sections that class's mission inlines. A shared
 // document edit re-runs every class; a Step edit re-runs the item and unit
 // sessions that line it in; a Quality Lens Standard edit re-runs the quality
 // sessions; a final-synthesis section edit re-runs the synthesis.
@@ -273,7 +285,7 @@ func VerifySessionFingerprint(root, kind string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	kindChunks, err := InlineProtocol(root, layout.FrameworkRoot, sections)
+	kindChunks, err := protocolChunks(root, layout.FrameworkRoot, sections, true)
 	if err != nil {
 		return "", err
 	}
@@ -402,7 +414,7 @@ func unitValidateCheckChunks(root, frameworkRoot string, checks []string) ([]Pro
 			File: "unit_validate_checklist.md", Level: 2, Heading: "Check " + check,
 		})
 	}
-	return InlineProtocol(root, frameworkRoot, sections)
+	return protocolChunks(root, frameworkRoot, sections, true)
 }
 
 // ProtocolSectionVersion names the fingerprint format. Bump it when the
