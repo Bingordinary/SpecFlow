@@ -33,9 +33,14 @@ func TestDepsUsageWithoutFlags(t *testing.T) {
 		t.Fatalf("deps failed: %v\nstderr=%s", err, stderr.String())
 	}
 	output := stdout.String()
-	for _, want := range []string{"DEPENDENCY GRAPH", "Rule refs", "UNIT DEPENDENCY CYCLES", "CYCLES (PUBLICATION)", "Dependency order"} {
+	for _, want := range []string{"DEPENDENCY GRAPH", "Dependency order"} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("expected %q in output:\n%s", want, output)
+		}
+	}
+	for _, unwanted := range []string{"Rule refs", "Promise edges", "UNIT DEPENDENCY CYCLES", "CYCLES (PUBLICATION)"} {
+		if strings.Contains(output, unwanted) {
+			t.Fatalf("default deps report must print only the dependency order, found %q in output:\n%s", unwanted, output)
 		}
 	}
 }
@@ -51,21 +56,17 @@ func TestDepsReportsCycleAndOrder(t *testing.T) {
 		t.Fatalf("deps failed: %v\nstderr=%s", err, stderr.String())
 	}
 	output := stdout.String()
-	if !strings.Contains(output, "UNIT DEPENDENCY CYCLES (INVALID) (1)") {
-		t.Fatalf("expected one unit dependency cycle, got:\n%s", output)
-	}
-	if !strings.Contains(output, "auth, payment") {
-		t.Fatalf("expected cycle member listing, got:\n%s", output)
-	}
-	if !strings.Contains(output, "CYCLES (PUBLICATION) (1)") {
-		t.Fatalf("expected one publication cycle, got:\n%s", output)
+	for _, unwanted := range []string{"UNIT DEPENDENCY CYCLES", "CYCLES (PUBLICATION)", "see above"} {
+		if strings.Contains(output, unwanted) {
+			t.Fatalf("default deps report must print only the dependency order, found %q in output:\n%s", unwanted, output)
+		}
 	}
 	// auth and payment are mutually dependent, so they form one invalid group;
 	// session follows them. No unit is dropped from the order.
 	if !strings.Contains(output, "Dependency order (structural, dependencies first; 3 unit(s), 2 group(s), 3 candidate unit(s))") {
 		t.Fatalf("expected a complete grouped dependency order, got:\n%s", output)
 	}
-	if !strings.Contains(output, "1. auth + payment  (unit dependency cycle — invalid; see above)") {
+	if !strings.Contains(output, "1. auth + payment  (unit dependency cycle — invalid)") {
 		t.Fatalf("expected the mutually dependent units as one invalid group, got:\n%s", output)
 	}
 	if !strings.Contains(output, "2. session") {
@@ -105,8 +106,8 @@ func TestDepsPublishedProviderStillConstrainsStructuralOrder(t *testing.T) {
 		t.Fatalf("deps failed: %v\nstderr=%s", err, stderr.String())
 	}
 	output := stdout.String()
-	if strings.Contains(output, "provider.api  [wait]") {
-		t.Fatalf("a provider published at the same contract must not be marked [wait], got:\n%s", output)
+	if strings.Contains(output, "Promise edges") || strings.Contains(output, "[wait]") {
+		t.Fatalf("default deps report must not print the promise edge annotation, got:\n%s", output)
 	}
 	// Publication state is an annotation: the published provider still comes
 	// first in the structural dependency order.
@@ -166,16 +167,16 @@ func TestDepsUnitCycleIsReportedAsViolation(t *testing.T) {
 	}
 	output := stdout.String()
 	for _, want := range []string{
-		"-> b.q1  [wait]",
-		"-> a.p2\n",
-		"UNIT DEPENDENCY CYCLES (INVALID) (1)",
-		"a, b",
-		"CYCLES (PUBLICATION): none",
 		"Dependency order (structural, dependencies first; 2 unit(s), 1 group(s), 2 candidate unit(s))",
-		"1. a + b  (unit dependency cycle — invalid; see above)",
+		"1. a + b  (unit dependency cycle — invalid)",
 	} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("expected %q in output:\n%s", want, output)
+		}
+	}
+	for _, unwanted := range []string{"Promise edges", "UNIT DEPENDENCY CYCLES", "CYCLES (PUBLICATION)", "[wait]", "see above"} {
+		if strings.Contains(output, unwanted) {
+			t.Fatalf("default deps report must print only the dependency order, found %q in output:\n%s", unwanted, output)
 		}
 	}
 
@@ -215,13 +216,16 @@ func TestDepsCycleMemberSetIncludesCrossEdgeClosure(t *testing.T) {
 	}
 	output := stdout.String()
 	for _, want := range []string{
-		"UNIT DEPENDENCY CYCLES (INVALID) (1)",
-		"a, b, c, d",
-		"CYCLES (PUBLICATION) (1)",
-		"1. a + b + c + d  (unit dependency cycle — invalid; see above)",
+		"Dependency order (structural, dependencies first; 4 unit(s), 1 group(s), 4 candidate unit(s))",
+		"1. a + b + c + d  (unit dependency cycle — invalid)",
 	} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("expected %q in output:\n%s", want, output)
+		}
+	}
+	for _, unwanted := range []string{"UNIT DEPENDENCY CYCLES", "CYCLES (PUBLICATION)", "see above"} {
+		if strings.Contains(output, unwanted) {
+			t.Fatalf("default deps report must print only the dependency order, found %q in output:\n%s", unwanted, output)
 		}
 	}
 
@@ -351,7 +355,36 @@ func TestDepsScopeCandidate(t *testing.T) {
 	}
 }
 
-func TestDepsReportsPromiseEdges(t *testing.T) {
+func TestDepsReportsPromiseGraphIssues(t *testing.T) {
+	repoRoot := createCLITestRepo(t)
+	writePromiseDepsUnit(t, repoRoot, "candidate", "provider", "provider.api", "", "none")
+	writeUnitSpecRefs(t, repoRoot, "candidate", "broken", "none")
+
+	var stdout, stderr bytes.Buffer
+	if err := runDeps([]string{"--repo-root", repoRoot}, &stdout, &stderr); err != nil {
+		t.Fatalf("deps failed: %v\nstderr=%s", err, stderr.String())
+	}
+	output := stdout.String()
+	for _, want := range []string{"WARNING:", "unit_broken.md", "Dependency order"} {
+		if !strings.Contains(output, want) {
+			t.Fatalf("expected %q in default deps output:\n%s", want, output)
+		}
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if err := runDeps([]string{"--unit", "provider", "--repo-root", repoRoot}, &stdout, &stderr); err != nil {
+		t.Fatalf("deps --unit failed: %v\nstderr=%s", err, stderr.String())
+	}
+	unitOutput := stdout.String()
+	for _, want := range []string{"WARNING:", "unit_broken.md", "DEPENDENCIES — provider"} {
+		if !strings.Contains(unitOutput, want) {
+			t.Fatalf("expected %q in unit deps output:\n%s", want, unitOutput)
+		}
+	}
+}
+
+func TestDepsDefaultOmitsPromiseEdgesAndUnitViewKeepsProviders(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
 	writePromiseStateUnit(t, repoRoot, "auth", "auth.login_api", "", "login")
 	writePromiseStateUnit(t, repoRoot, "web", "web.session_api", "auth.login_api", "session")
@@ -361,8 +394,25 @@ func TestDepsReportsPromiseEdges(t *testing.T) {
 		t.Fatalf("deps failed: %v\nstderr=%s", err, stderr.String())
 	}
 	output := stdout.String()
-	if !strings.Contains(output, "Promise edges") || !strings.Contains(output, "web.session_api") || !strings.Contains(output, "auth.login_api") {
-		t.Fatalf("expected promise edge in output:\n%s", output)
+	if strings.Contains(output, "Promise edges") || strings.Contains(output, "web.session_api") || strings.Contains(output, "auth.login_api") {
+		t.Fatalf("default deps must print only the dependency order, got:\n%s", output)
+	}
+	authAt := strings.Index(output, "1. auth")
+	webAt := strings.Index(output, "2. web")
+	if authAt < 0 || webAt < 0 || authAt > webAt {
+		t.Fatalf("expected auth before web in the dependency order, got:\n%s", output)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if err := runDeps([]string{"--unit", "web", "--repo-root", repoRoot}, &stdout, &stderr); err != nil {
+		t.Fatalf("deps --unit failed: %v\nstderr=%s", err, stderr.String())
+	}
+	unitOutput := stdout.String()
+	for _, want := range []string{"Promise provider refs (depends on):", "  - auth"} {
+		if !strings.Contains(unitOutput, want) {
+			t.Fatalf("expected %q in unit view:\n%s", want, unitOutput)
+		}
 	}
 }
 
@@ -461,16 +511,16 @@ func TestDepsPromiseEdgesOrderCyclesAndScope(t *testing.T) {
 		t.Fatalf("promise provider must be ordered before its consumer:\n%s", output)
 	}
 
-	// Mutating the candidate edge into a cycle must be reported by the same
-	// cycle section that owns dependency cycles.
+	// Mutating the candidate edge into a cycle must mark the group invalid
+	// inline in the order.
 	writePromiseDepsUnit(t, repoRoot, "candidate", "zzz", "zzz.model", "aaa.view", "none")
 	stdout.Reset()
 	stderr.Reset()
 	if err := runDeps([]string{"--repo-root", repoRoot}, &stdout, &stderr); err != nil {
 		t.Fatalf("deps failed: %v\nstderr=%s", err, stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "CYCLES") {
-		t.Fatalf("promise cycle must be reported in CYCLES:\n%s", stdout.String())
+	if !strings.Contains(stdout.String(), "aaa + zzz  (unit dependency cycle — invalid)") {
+		t.Fatalf("unit dependency cycle must be marked inline in the order:\n%s", stdout.String())
 	}
 
 	stdout.Reset()
@@ -479,8 +529,13 @@ func TestDepsPromiseEdgesOrderCyclesAndScope(t *testing.T) {
 		t.Fatalf("deps --scope stable failed: %v\nstderr=%s", err, stderr.String())
 	}
 	stableOutput := stdout.String()
-	if !strings.Contains(stableOutput, "stable_consumer.view") || strings.Contains(stableOutput, "aaa.view") {
-		t.Fatalf("promise edge report must honor --scope stable:\n%s", stableOutput)
+	for _, want := range []string{"1. stable_provider (stable)", "2. stable_consumer (stable)"} {
+		if !strings.Contains(stableOutput, want) {
+			t.Fatalf("expected %q in stable-scope order:\n%s", want, stableOutput)
+		}
+	}
+	if strings.Contains(stableOutput, "aaa") || strings.Contains(stableOutput, "zzz") {
+		t.Fatalf("stable scope must not list candidate units:\n%s", stableOutput)
 	}
 	_ = stderr
 }

@@ -1092,16 +1092,21 @@ func stableUnitNames(repoRoot string) ([]string, error) {
 	return unitNamesInLayer(repoRoot, "stable")
 }
 
+// unitNamesInLayer returns the layer's units in the structural dependency
+// order reported by `specflowctl deps` (dependencies first), flattened across
+// its groups. Units on a unit dependency cycle share one group; its members
+// stay in name order, matching deps.
 func unitNamesInLayer(repoRoot, layer string) ([]string, error) {
-	matches, err := filepath.Glob(filepath.Join(repoRoot, "docs/specs/units/"+layer+"/unit_*.md"))
+	// The fresh summary reports each unit's own promise-model status, so the
+	// ordering ignores the graph issue list here.
+	graph, _, _, err := buildDependencyGraph(repoRoot, layer)
 	if err != nil {
 		return nil, err
 	}
-	var names []string
-	for _, m := range matches {
-		names = append(names, strings.TrimSuffix(strings.TrimPrefix(filepath.Base(m), "unit_"), ".md"))
+	names := make([]string, 0, len(graph.Nodes()))
+	for _, group := range graph.TopoOrder() {
+		names = append(names, group...)
 	}
-	sort.Strings(names)
 	return names, nil
 }
 

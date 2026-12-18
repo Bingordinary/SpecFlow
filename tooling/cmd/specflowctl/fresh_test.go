@@ -508,6 +508,48 @@ func TestFreshAllMixed(t *testing.T) {
 	}
 }
 
+// TestFreshSummaryOrdersUnitsByDependency verifies the summary lists units in
+// the same structural dependency order as `specflowctl deps`: providers before
+// their consumers, not alphabetically by name. The candidate and stable
+// sections each order their own layer's units.
+func TestFreshSummaryOrdersUnitsByDependency(t *testing.T) {
+	assertOrdered := func(t *testing.T, output, provider, consumer string) {
+		t.Helper()
+		providerAt := strings.Index(output, "\n  "+provider)
+		consumerAt := strings.Index(output, "\n  "+consumer)
+		if providerAt < 0 || consumerAt < 0 {
+			t.Fatalf("expected both %s and %s in output:\n%s", provider, consumer, output)
+		}
+		if providerAt > consumerAt {
+			t.Fatalf("%s depends on %s, so %s must be listed first:\n%s", consumer, provider, provider, output)
+		}
+	}
+
+	t.Run("candidate", func(t *testing.T) {
+		repoRoot := createCLITestRepo(t)
+		writePromiseDepsUnit(t, repoRoot, "candidate", "aaa", "aaa.view", "zzz.model", "none")
+		writePromiseDepsUnit(t, repoRoot, "candidate", "zzz", "zzz.model", "", "none")
+
+		out, err := freshRun(t, repoRoot)
+		if err != nil {
+			t.Fatalf("fresh failed: %v\n%s", err, out)
+		}
+		assertOrdered(t, out, "zzz", "aaa")
+	})
+
+	t.Run("stable", func(t *testing.T) {
+		repoRoot := createCLITestRepo(t)
+		writePromiseDepsUnit(t, repoRoot, "stable", "aaa", "aaa.view", "zzz.model", "none")
+		writePromiseDepsUnit(t, repoRoot, "stable", "zzz", "zzz.model", "", "none")
+
+		out, err := freshRun(t, repoRoot, "--scope", "stable")
+		if err != nil {
+			t.Fatalf("fresh --scope stable failed: %v\n%s", err, out)
+		}
+		assertOrdered(t, out, "zzz", "aaa")
+	})
+}
+
 func TestFreshAllNoCandidates(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
 	output, err := freshRun(t, repoRoot)

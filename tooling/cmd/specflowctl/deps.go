@@ -44,134 +44,93 @@ func runDeps(args []string, stdout, stderr io.Writer) error {
 		return errors.New("--unit and --rule are mutually exclusive")
 	}
 
-	graph, err := unitgraph.Build(absRoot, scope)
+	if ruleID != "" {
+		graph, err := unitgraph.Build(absRoot, scope)
+		if err != nil {
+			return err
+		}
+		return writeRuleDeps(stdout, graph, absRoot, ruleID)
+	}
+
+	graph, edges, issues, err := buildDependencyGraph(absRoot, scope)
 	if err != nil {
 		return err
 	}
-	promiseEdges, promiseIssues := specvalidation.PromiseEdges(absRoot, scope)
-	// Publication state answers whether a consumer must wait for a provider's
-	// contract to be published stable at the same fingerprint. It is an edge
-	// annotation: the structural dependency order is computed over every
-	// dependency edge.
+	if unitName != "" {
+		annotateUnpublishedDependencies(graph, absRoot, scope, edges)
+		return writeUnitDeps(stdout, graph, issues, unitName)
+	}
+	return writeAllDeps(stdout, graph, issues)
+}
+
+// buildDependencyGraph builds the unit graph for scope and adds every promise
+// dependency edge between in-scope units as a structural dependency. The
+// returned edge list lets the single-unit view annotate publication blockers
+// without loading the promise graph twice; publication state never changes the
+// structural ordering. The returned issue list is the promise graph's
+// diagnostic output (repository-wide failures and unit parse issues), surfaced
+// by the report so a malformed unit cannot silently contribute zero edges.
+func buildDependencyGraph(repoRoot, scope string) (*unitgraph.Graph, []specvalidation.PromiseEdge, []string, error) {
+	graph, err := unitgraph.Build(repoRoot, scope)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	edges, issues := specvalidation.PromiseEdges(repoRoot, scope)
+	for _, edge := range edges {
+		provider := specvalidation.PromiseProvider(edge.To)
+		if provider != "" && provider != edge.Unit {
+			graph.AddPromiseDependency(edge.Unit, provider)
+		}
+	}
+	return graph, edges, issues, nil
+}
+
+// annotateUnpublishedDependencies records the candidate consumer edges whose
+// provider contract is not yet published stable at the same fingerprint. Every
+// edge already constrains the structural order; this annotation feeds the
+// single-unit view's publication blockers and publication-cycle state.
+func annotateUnpublishedDependencies(graph *unitgraph.Graph, repoRoot, scope string, edges []specvalidation.PromiseEdge) {
 	// A candidate consumer resolves providers in the current layer (candidate
 	// preferred, stable fallback), so the current map uses the candidate
 	// layer's promise scope even when the report scope is `candidate`.
-	current, currentIssues := specvalidation.PromiseFingerprintsForScope(absRoot, specvalidation.PromiseScopeForLayer(scope))
-	stable, stableIssues := specvalidation.PromiseFingerprintsForScope(absRoot, specvalidation.PromiseScopeStable)
-	promiseIssues = append(promiseIssues, currentIssues...)
-	promiseIssues = append(promiseIssues, stableIssues...)
-	annotatedEdges := make([]depsEdge, 0, len(promiseEdges))
-	for _, edge := range promiseEdges {
-		blocking := false
+	current, _ := specvalidation.PromiseFingerprintsForScope(repoRoot, specvalidation.PromiseScopeForLayer(scope))
+	stable, _ := specvalidation.PromiseFingerprintsForScope(repoRoot, specvalidation.PromiseScopeStable)
+	for _, edge := range edges {
 		provider := specvalidation.PromiseProvider(edge.To)
-		if provider != "" && provider != edge.Unit {
-			// Only a candidate consumer can be blocked on a promotion. A stable
-			// unit's edge is display/consumer information; it is not a pending
-			// publication.
-			fromNode := graph.Node(edge.Unit)
-			blocking = fromNode != nil && fromNode.Layer == "candidate"
-			if blocking {
-				if currentFingerprint, ok := current[edge.To]; ok {
-					if stableFingerprint, published := stable[edge.To]; published && stableFingerprint == currentFingerprint {
-						blocking = false
-					}
+		if provider == "" || provider == edge.Unit {
+			continue
+		}
+		// Only a candidate consumer can be blocked on a promotion. A stable
+		// unit's edge is display/consumer information; it is not a pending
+		// publication.
+		fromNode := graph.Node(edge.Unit)
+		blocking := fromNode != nil && fromNode.Layer == "candidate"
+		if blocking {
+			if currentFingerprint, ok := current[edge.To]; ok {
+				if stableFingerprint, published := stable[edge.To]; published && stableFingerprint == currentFingerprint {
+					blocking = false
 				}
 			}
-			if blocking {
-				graph.AddUnpublishedPromiseDependency(edge.Unit, provider)
-			} else {
-				graph.AddPromiseDependency(edge.Unit, provider)
-			}
 		}
-		annotatedEdges = append(annotatedEdges, depsEdge{edge: edge, blocking: blocking})
-	}
-
-	switch {
-	case unitName != "":
-		return writeUnitDeps(stdout, graph, unitName)
-	case ruleID != "":
-		return writeRuleDeps(stdout, graph, absRoot, ruleID)
-	default:
-		return writeAllDeps(stdout, graph, annotatedEdges, promiseIssues)
+		if blocking {
+			graph.AddUnpublishedPromiseDependency(edge.Unit, provider)
+		}
 	}
 }
 
-// depsEdge is one printed promise edge plus its publication annotation.
-type depsEdge struct {
-	edge     specvalidation.PromiseEdge
-	blocking bool // the consumer must wait for the provider contract's publication
-}
-
-func writeAllDeps(stdout io.Writer, graph *unitgraph.Graph, edges []depsEdge, promiseIssues []string) error {
+// writeAllDeps prints the structural dependency order, preceded by any
+// promise-graph issue warnings. A group of mutually dependent units is marked
+// invalid inline; per-unit edges, publication blockers, and cycle diagnostics
+// belong to the --unit view.
+func writeAllDeps(stdout io.Writer, graph *unitgraph.Graph, issues []string) error {
 	nodes := graph.Nodes()
 	fmt.Fprintf(stdout, "DEPENDENCY GRAPH (scope: %s, %d unit(s))\n", graph.Scope(), len(nodes))
 	fmt.Fprintln(stdout)
+	writeDependencyIssues(stdout, issues)
 
 	if len(nodes) == 0 {
 		fmt.Fprintln(stdout, "No units found.")
 		return nil
-	}
-
-	fmt.Fprintln(stdout, "Rule refs (unit -> rule_refs):")
-	for _, node := range nodes {
-		if len(node.RuleRefs) == 0 {
-			continue
-		}
-		fmt.Fprintf(stdout, "  %-24s -> %s\n", node.Name, strings.Join(node.RuleRefs, ", "))
-	}
-	if allRuleRefsEmpty(nodes) {
-		fmt.Fprintln(stdout, "  (none)")
-	}
-	fmt.Fprintln(stdout)
-
-	edgeIssues := promiseIssues
-	if len(edges) > 0 || len(edgeIssues) > 0 {
-		fmt.Fprintln(stdout, "Promise edges (promise -> depends_on; [wait] = provider contract not yet published stable):")
-		for _, e := range edges {
-			wait := ""
-			if e.blocking {
-				wait = "  [wait]"
-			}
-			fmt.Fprintf(stdout, "  %-32s -> %s%s\n", e.edge.From, e.edge.To, wait)
-		}
-		if len(edges) == 0 {
-			fmt.Fprintln(stdout, "  (none)")
-		}
-		for _, issue := range edgeIssues {
-			fmt.Fprintf(stdout, "  WARNING: %s\n", issue)
-		}
-		fmt.Fprintln(stdout)
-	}
-
-	unitCycles := graph.UnitCycles()
-	if len(unitCycles) > 0 {
-		fmt.Fprintf(stdout, "UNIT DEPENDENCY CYCLES (INVALID) (%d):\n", len(unitCycles))
-		for _, cycle := range unitCycles {
-			fmt.Fprintf(stdout, "  %s\n", strings.Join(cycle, ", "))
-		}
-		fmt.Fprintln(stdout, "  These units are mutually dependent: each has a promise that depends on")
-		fmt.Fprintln(stdout, "  a promise of the other, so the units have no order and validate fails")
-		fmt.Fprintln(stdout, "  them. Split the shared contract into a rule or redraw unit boundaries.")
-		fmt.Fprintln(stdout)
-	} else {
-		fmt.Fprintln(stdout, "UNIT DEPENDENCY CYCLES: none")
-		fmt.Fprintln(stdout)
-	}
-
-	cycles := graph.Cycles()
-	if len(cycles) > 0 {
-		fmt.Fprintf(stdout, "CYCLES (PUBLICATION) (%d):\n", len(cycles))
-		for _, cycle := range cycles {
-			fmt.Fprintf(stdout, "  %s\n", strings.Join(cycle, ", "))
-		}
-		fmt.Fprintln(stdout, "  A publication deadlock: every member waits for another member's unpublished")
-		fmt.Fprintln(stdout, "  provider contract, so none can be promoted first. The members are on the")
-		fmt.Fprintln(stdout, "  unit dependency cycle reported above, which validate fails; split the")
-		fmt.Fprintln(stdout, "  dependency or redraw unit boundaries.")
-		fmt.Fprintln(stdout)
-	} else {
-		fmt.Fprintln(stdout, "CYCLES (PUBLICATION): none")
-		fmt.Fprintln(stdout)
 	}
 
 	order := graph.TopoOrder()
@@ -185,7 +144,7 @@ func writeAllDeps(stdout io.Writer, graph *unitgraph.Graph, edges []depsEdge, pr
 	for i, group := range order {
 		fmt.Fprintf(stdout, "  %d. %s", i+1, groupLabel(graph, group))
 		if len(group) > 1 {
-			fmt.Fprint(stdout, "  (unit dependency cycle — invalid; see above)")
+			fmt.Fprint(stdout, "  (unit dependency cycle — invalid)")
 		}
 		fmt.Fprintln(stdout)
 	}
@@ -205,16 +164,19 @@ func groupLabel(graph *unitgraph.Graph, group []string) string {
 	return strings.Join(parts, " + ")
 }
 
-func allRuleRefsEmpty(nodes []*unitgraph.Node) bool {
-	for _, node := range nodes {
-		if len(node.RuleRefs) > 0 {
-			return false
-		}
+// writeDependencyIssues prints promise-graph diagnostics so a malformed unit
+// stays visible instead of silently dropping its dependency edges.
+func writeDependencyIssues(w io.Writer, issues []string) {
+	if len(issues) == 0 {
+		return
 	}
-	return true
+	for _, issue := range issues {
+		fmt.Fprintf(w, "WARNING: %s\n", issue)
+	}
+	fmt.Fprintln(w)
 }
 
-func writeUnitDeps(stdout io.Writer, graph *unitgraph.Graph, unitName string) error {
+func writeUnitDeps(stdout io.Writer, graph *unitgraph.Graph, issues []string, unitName string) error {
 	node := graph.Node(unitName)
 	if node == nil {
 		return fmt.Errorf("unit %q not found in scope %s", unitName, graph.Scope())
@@ -222,6 +184,7 @@ func writeUnitDeps(stdout io.Writer, graph *unitgraph.Graph, unitName string) er
 
 	fmt.Fprintf(stdout, "DEPENDENCIES — %s (unit, %s layer)\n", unitName, node.Layer)
 	fmt.Fprintln(stdout)
+	writeDependencyIssues(stdout, issues)
 
 	if len(node.PromiseRefs) > 0 {
 		fmt.Fprintln(stdout, "Promise provider refs (depends on):")
@@ -331,12 +294,14 @@ func writeDepsUsage(w io.Writer) {
 	fmt.Fprintln(w, "  specflowctl deps --unit UNIT [--scope ...] [--repo-root PATH]")
 	fmt.Fprintln(w, "  specflowctl deps --rule RULE_ID [--scope ...] [--repo-root PATH]")
 	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "Builds the directed dependency graph from all in-scope units' promise")
-	fmt.Fprintln(w, "depends_on edges and reports edges, unit dependency cycles, publication-")
-	fmt.Fprintln(w, "order cycles, and a structural dependency order. Every dependency edge")
-	fmt.Fprintln(w, "constrains that order; publication state is an annotation. A unit")
-	fmt.Fprintln(w, "dependency cycle (two units mutually dependent through different promises)")
-	fmt.Fprintln(w, "is a violation: validate fails the units on it. Promise contract cycles are")
+	fmt.Fprintln(w, "Builds the structural dependency order from all in-scope units' promise")
+	fmt.Fprintln(w, "depends_on edges (dependencies first). Mutually dependent units form one")
+	fmt.Fprintln(w, "group marked invalid — validate fails every unit on a unit dependency cycle.")
+	fmt.Fprintln(w, "Promise-graph issues are printed as WARNING lines above the report.")
+	fmt.Fprintln(w, "The default report prints only that order, plus WARNING lines above it when")
+	fmt.Fprintln(w, "the promise graph has issues; --unit adds one unit's")
+	fmt.Fprintln(w, "promise provider refs, publication blockers, cycle state, bound rules, and")
+	fmt.Fprintln(w, "consumers; --rule reports a rule's consumers. Promise contract cycles are")
 	fmt.Fprintln(w, "reported by validate.")
 	fmt.Fprintln(w, "Pure mechanical computation — no inference, no judgment, no file writes.")
 	fmt.Fprintln(w, "")

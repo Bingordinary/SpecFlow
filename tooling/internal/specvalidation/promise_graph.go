@@ -352,9 +352,8 @@ func (g *PromiseGraph) CurrentFingerprints() (map[string]string, []string) {
 
 // Edges returns every promise dependency edge, sorted by source then target.
 // Its issue list is diagnostic: it includes repository-wide failures and every
-// unit-scoped parse issue so `deps` can report the malformed unit. Gate and
-// freshness callers use Check or CurrentFingerprints, which keep unit issues
-// scoped to their owner.
+// unit-scoped parse issue. Gate and freshness callers use Check or
+// CurrentFingerprints, which keep unit issues scoped to their owner.
 func (g *PromiseGraph) Edges() ([]PromiseEdge, []string) {
 	var edges []PromiseEdge
 	for _, node := range g.nodes {
