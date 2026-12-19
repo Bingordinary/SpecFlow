@@ -8,11 +8,10 @@ import (
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/gaterun"
 )
 
-// TestCrossNewFindingCarriesResolutionLabel pins the final synthesis half of
-// the needs_decision stop rule: a new cross finding is a normal gate-driving
-// finding, so it carries the same (actionable|needs_decision) label. Without
-// the label a blocking decision would land with an empty Resolution and fresh
-// would advise a repair instead of awaiting the user.
+// TestCrossNewFindingCarriesResolutionLabel pins that a new cross finding is
+// a normal gate-driving finding and carries the same (actionable|needs_decision)
+// label. Without the label a user-decision finding would lose its classification
+// before recovery can re-judge and re-report it.
 func TestCrossNewFindingCarriesResolutionLabel(t *testing.T) {
 	root := createValidateRepo(t)
 	grEnableMissionLayout(t, root)
@@ -75,7 +74,10 @@ Cross item finding: cross_unit_cohesion = %s
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "awaiting user decision") {
-		t.Fatalf("a blocking cross needs_decision finding must stop the repair advice, got:\n%s", out)
+	if strings.Contains(out, "awaiting user decision") {
+		t.Fatalf("a needs_decision failure record must not report a tooling wait state, got:\n%s", out)
+	}
+	if !strings.Contains(out, "revalidate@auth (repair recovery from the failure record)") {
+		t.Fatalf("expected the normal repair advice for a failure record, got:\n%s", out)
 	}
 }

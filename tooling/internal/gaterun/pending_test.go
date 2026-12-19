@@ -1,31 +1,6 @@
 package gaterun
 
-import (
-	"encoding/json"
-	"testing"
-
-	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validationcache"
-)
-
-func TestBlockingDecisionFindingsOnlyBlocksP0P1(t *testing.T) {
-	state := JudgmentBaseline{Findings: []Finding{
-		{ID: "p1-decision", Severity: "P1", Resolution: "needs_decision"},
-		{ID: "p0-decision", Severity: "P0", Resolution: "needs_decision"},
-		{ID: "p2-decision", Severity: "P2", Resolution: "needs_decision"},
-		{ID: "p1-actionable", Severity: "P1", Resolution: "actionable"},
-	}}
-	data, err := json.Marshal(state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := BlockingDecisionFindings(&validationcache.GateBaseline{Judgments: string(data)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 2 || got[0].ID != "p0-decision" || got[1].ID != "p1-decision" {
-		t.Fatalf("blocking decision findings = %+v, want exactly the P0/P1 needs_decision findings", got)
-	}
-}
+import "testing"
 
 func TestExplicitRerunKey(t *testing.T) {
 	validateRun := &Run{
