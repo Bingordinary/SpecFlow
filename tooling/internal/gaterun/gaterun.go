@@ -515,6 +515,12 @@ type Run struct {
 	// Notices records plan-time disclosures (delta scope derivation, carried
 	// checks, conservative degradations) for gate-status and the plan output.
 	Notices []string `json:"notices,omitempty"`
+	// DecisionAnswers records the blocking needs_decision finding ids from the
+	// baseline failure record that the user answered before this run was
+	// planned. The planner refuses a plan over a failure record with unanswered
+	// blocking decisions; this is the audit record of the explicit release
+	// (framework/verification_scope.md §Delta Runs → Failure recovery).
+	DecisionAnswers []string `json:"decision_answers,omitempty"`
 }
 
 // IsPartial reports whether this run re-executes a derived subset of the
@@ -661,6 +667,12 @@ type PlanOptions struct {
 	// canonical judgment is already durable in the judgment store and never
 	// blocks replacement.
 	ReplaceOpen bool
+	// DecisionAnswers names the blocking needs_decision findings from the
+	// baseline failure record whose decisions the user has answered. Every
+	// blocking needs_decision finding in the failure record must be covered;
+	// missing, unknown, or unmatched ids reject the plan before any run state
+	// is created or replaced.
+	DecisionAnswers []string
 }
 
 // Plan resolves the run's input surface, applies the agent-declared extra
@@ -986,6 +998,13 @@ func planUnlocked(repoRoot, gate, targetKind, targetName, target, mode string, e
 	} else if err := checkPromisePlanInputs(repoRoot, gate, targetKind, targetName, target); err != nil {
 		return nil, err
 	}
+	// A blocking P0/P1 needs_decision finding in the baseline failure record
+	// stops the plan before any derivation or write. The user's answer is the
+	// only release: every blocking decision must be named explicitly.
+	decisionAnswers, err := resolveBlockingDecisionAnswers(repoRoot, gate, targetKind, targetName, opts.DecisionAnswers)
+	if err != nil {
+		return nil, err
+	}
 	// The plan's reads all precede its writes, so one derivation resolves the
 	// run and builds the coverage plan with shared expansions and audit.
 	derivation, err := NewDerivation(repoRoot)
@@ -1043,15 +1062,7 @@ func planUnlocked(repoRoot, gate, targetKind, targetName, target, mode string, e
 	}
 	run.RequiredFiles = required
 	run.Notices = notices
-	if baseline, berr := validationcache.ReadGateBaseline(repoRoot, targetKind, targetName, gate); berr == nil && baseline.Exists {
-		if decisions, derr := BlockingDecisionFindings(baseline); derr == nil && len(decisions) > 0 {
-			ids := make([]string, 0, len(decisions))
-			for _, finding := range decisions {
-				ids = append(ids, finding.ID)
-			}
-			run.Notices = append(run.Notices, "blocking needs_decision finding(s) from the failure record: "+strings.Join(ids, ", ")+" — present the decision and its options to the user and do not execute this repair until the user answers")
-		}
-	}
+	run.DecisionAnswers = decisionAnswers
 
 	// A verify run consumes the unit's pending deferrals: findings another
 	// unit's verify synthesis routed here by recorded ownership. Loading

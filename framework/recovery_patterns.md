@@ -23,7 +23,7 @@ The implementation no longer matches recorded stable truth:
 ## 4. Validate fails repeatedly
 
 1. Check whether the issue is `actionable` (concrete repair possible in the candidate) or `needs_decision` (requires user input)
-2. If a blocking P0/P1 needs_decision: stop and present the question to the user; a P2/P3 needs_decision is a non-blocking advisory presented with the findings.
+2. If a blocking P0/P1 needs_decision: stop and present the question to the user; `gate-plan` refuses the repair until the user's answer is recorded with `--decision-answered <finding-id>` for every blocking decision; a P2/P3 needs_decision is a non-blocking advisory presented with the findings.
 
 ## 5. User disagrees with divergence suggestion
 

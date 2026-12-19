@@ -225,6 +225,24 @@ func grPlan(t *testing.T, repoRoot string, args ...string) string {
 
 var grFixtureUnits sync.Map
 
+// grGateRunIDs returns the sorted run-directory names under meta/gate_runs.
+func grGateRunIDs(t *testing.T, repoRoot string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(repoRoot, "meta", "gate_runs"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		t.Fatal(err)
+	}
+	ids := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		ids = append(ids, entry.Name())
+	}
+	sort.Strings(ids)
+	return ids
+}
+
 // grPlanRaw runs gate-plan and returns the run id or an error.
 func grPlanRaw(repoRoot string, args ...string) (string, error) {
 	var stdout, stderr bytes.Buffer
@@ -986,6 +1004,14 @@ func grVerifyAnalysisFields(item string, severity ...string) string {
 // and the spec + code scope lines.
 func grVerifyMismatchReport(item, specPath, codeFile, severity string) string {
 	return grVerifyItemBody(item, "MISMATCH (acceptance)", codeFile+":1") + grVerifyAnalysisFields(item, severity) +
+		fmt.Sprintf("%s: %s: acceptance_item:%s\n%s: %s: all\n", item, specPath, item, item, codeFile)
+}
+
+// grVerifyDecisionMismatchReport builds a MISMATCH report whose suggested
+// direction needs_design makes the finding a needs_decision finding.
+func grVerifyDecisionMismatchReport(item, specPath, codeFile, severity string) string {
+	return grVerifyItemBody(item, "MISMATCH (acceptance)", codeFile+":1") +
+		fmt.Sprintf("  Problem: the declared behavior disagrees with the implementation for %s\n  Evidence:\n    - spec: declared behavior — acceptance item %s\n    - code: implemented behavior\n  Impact: the acceptance surface cannot be satisfied as declared\n  Decision: choose which behavior is authoritative\n  Options:\n    - align the implementation with the declared behavior\n    - update the declared behavior\n  Root cause: incomplete\n  Suggested direction: needs_design\n  Severity: %s\n  Confidence: high\n", item, item, severity) +
 		fmt.Sprintf("%s: %s: acceptance_item:%s\n%s: %s: all\n", item, specPath, item, item, codeFile)
 }
 
@@ -4653,8 +4679,9 @@ func TestGateRunRuleValidateCandidateFailWritesFailureRecord(t *testing.T) {
 	for c := 1; c <= 6; c++ {
 		fmt.Fprintf(&b, "check-%d: %s: Constraint\n", c, rulePath)
 	}
+	findingID := grRunFindingID(runID, gaterun.SessionID(grSessionKeys(mustLoadRun(t, repoRoot, runID), "checks")), 1)
 	fmt.Fprintf(&b, "[P0] %s:5 — rule body contradicts the declared constraint (needs_decision)\n", rulePath)
-	fmt.Fprintf(&b, "Finding affects: %s = 6\n", grRunFindingID(runID, gaterun.SessionID(grSessionKeys(mustLoadRun(t, repoRoot, runID), "checks")), 1))
+	fmt.Fprintf(&b, "Finding affects: %s = 6\n", findingID)
 	grSubmitOK(t, repoRoot, runID, "checks", b.String())
 	out := grFinalizeOK(t, repoRoot, runID, "--result", "fail", "--p0-count", "0", "--p1-count", "1")
 	if !strings.Contains(out, "Self-check: BLOCKED") {
@@ -4670,8 +4697,11 @@ func TestGateRunRuleValidateCandidateFailWritesFailureRecord(t *testing.T) {
 	if _, err := grPlanRaw(repoRoot, "--gate", "validate", "--rule", "b_rule_http", "--target", "candidate", "--mode", "repair"); err == nil || !strings.Contains(err.Error(), "must be full or delta") {
 		t.Fatalf("expected the repair value to be rejected, got %v", err)
 	}
-	if _, err := grPlanRaw(repoRoot, "--gate", "validate", "--rule", "b_rule_http", "--target", "candidate", "--mode", "full"); err != nil {
-		t.Fatalf("expected the failure record to support the full recovery run, got %v", err)
+	if _, err := grPlanRaw(repoRoot, "--gate", "validate", "--rule", "b_rule_http", "--target", "candidate", "--mode", "full"); err == nil || !strings.Contains(err.Error(), findingID) || !strings.Contains(err.Error(), "decision:") || !strings.Contains(err.Error(), "options:") {
+		t.Fatalf("expected the unanswered blocking decision to refuse the plan with the decision and options, got %v", err)
+	}
+	if _, err := grPlanRaw(repoRoot, "--gate", "validate", "--rule", "b_rule_http", "--target", "candidate", "--mode", "full", "--decision-answered", findingID); err != nil {
+		t.Fatalf("expected the answered failure record to support the full recovery run, got %v", err)
 	}
 }
 
@@ -4709,6 +4739,270 @@ func TestFreshBlockingNeedsDecisionStopsRepair(t *testing.T) {
 	}
 	if strings.Contains(freshOut, "resolve P0/P1") {
 		t.Fatalf("a needs_decision finding must not be advised as an ordinary P0/P1 repair, got:\n%s", freshOut)
+	}
+}
+
+// TestGatePlanRefusesUnansweredBlockingDecisions pins the blocking-decision
+// stop boundary at plan time for a unit validate failure record: a blocking
+// P1 needs_decision finding refuses both delta and full plans before any run
+// state is created or replaced, prints each decision with its options, and
+// requires --decision-answered for every blocking decision. A P2 needs_decision
+// finding is a non-blocking advisory. The answered plan records the answer and
+// proceeds to finalize the repair against the updated candidate.
+func TestGatePlanRefusesUnansweredBlockingDecisions(t *testing.T) {
+	repoRoot := createValidateRepo(t)
+	specPath := grWriteSpec(t, repoRoot, "auth")
+	main := "docs/specs/units/candidate/unit_auth.md"
+
+	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
+	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+		"1":                  {main + ": Description"},
+		gaterun.ClarityCheck: {main + ": all"},
+	}))
+	decisionOne := grRunFindingID(runID, "design", 1)
+	decisionTwo := grRunFindingID(runID, "design", 2)
+	advisoryDecision := grRunFindingID(runID, "design", 3)
+	designReport := "2. Design soundness: FAIL — two blocking decisions and one advisory decision\n" +
+		"3. Scope integrity: PASS — checked\n" +
+		"4. Evidence-driven vs design-driven consistency: PASS — ok\n\n" +
+		"[P1] design — first decision (needs_decision)\n" +
+		"Finding affects: " + decisionOne + " = 2\n" +
+		"[P1] design — second decision (needs_decision)\n" +
+		"Finding affects: " + decisionTwo + " = 2\n" +
+		"[P2] design — advisory decision (needs_decision)\n" +
+		"Finding affects: " + advisoryDecision + " = 2\n\n" +
+		"check-2: " + main + ": Description\n" +
+		"check-4: " + main + ": Description\n"
+	grSubmitOK(t, repoRoot, runID, "design", designReport)
+	grSubmitOK(t, repoRoot, runID, "acceptance", grValidateReport([]string{"5"}, map[string][]string{
+		"5": {main + ": Acceptance Items"},
+	}))
+	grSubmitOK(t, repoRoot, runID, "external", grDependenciesReport(map[string][]string{
+		"7": {main + ": Description"},
+		"8": {main + ": Description"},
+	}))
+	grSubmitClarity(t, repoRoot, runID, main)
+	grSubmitOK(t, repoRoot, runID, "cross", grCrossReport(main, "Description"))
+	grFinalizeOK(t, repoRoot, runID, "--result", "fail", "--p1-count", "2")
+
+	failureRecordPath := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/auth/validate_result.md")
+	failureBefore, err := os.ReadFile(failureRecordPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baselineFindings := grReadJudgmentBaseline(t, repoRoot, "unit", "auth", "validate").Findings
+	blockingIDs := map[string]bool{decisionOne: true, decisionTwo: true}
+	advisorySeen := false
+	for _, finding := range baselineFindings {
+		if finding.ID == advisoryDecision {
+			advisorySeen = true
+			if finding.Resolution != "needs_decision" {
+				t.Fatalf("the advisory finding lost its needs_decision label: %+v", finding)
+			}
+		}
+		if blockingIDs[finding.ID] && finding.Resolution != "needs_decision" {
+			t.Fatalf("the blocking finding %s lost its needs_decision label: %+v", finding.ID, finding)
+		}
+	}
+	if !advisorySeen {
+		t.Fatalf("expected the P2 needs_decision advisory in the failure record, got %+v", baselineFindings)
+	}
+	runsBefore := grGateRunIDs(t, repoRoot)
+
+	for _, mode := range []string{"delta", "full"} {
+		_, err := grPlanRaw(repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--mode", mode)
+		if err == nil {
+			t.Fatalf("%s: expected the unanswered blocking decisions to refuse the plan", mode)
+		}
+		for _, want := range []string{decisionOne, decisionTwo, "decision:", "options:", "--decision-answered", "missing: " + decisionOne + ", " + decisionTwo} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("%s: expected %q in the refusal, got %v", mode, want, err)
+			}
+		}
+		if strings.Contains(err.Error(), advisoryDecision) {
+			t.Fatalf("%s: a P2 needs_decision finding must not block the plan, got %v", mode, err)
+		}
+	}
+	_, err = grPlanRaw(repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--mode", "delta", "--decision-answered", decisionOne)
+	if err == nil || !strings.Contains(err.Error(), "missing: "+decisionTwo) || strings.Contains(err.Error(), "missing: "+decisionOne) {
+		t.Fatalf("expected a partial answer to be rejected for the remaining decision, got %v", err)
+	}
+	_, err = grPlanRaw(repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--mode", "delta", "--decision-answered", "unknown/finding")
+	if err == nil || !strings.Contains(err.Error(), "does not match a blocking needs_decision finding") {
+		t.Fatalf("expected an unknown decision id to be rejected, got %v", err)
+	}
+	if got := grGateRunIDs(t, repoRoot); !reflect.DeepEqual(got, runsBefore) {
+		t.Fatalf("refused plans must not create or replace run state: got %v, want %v", got, runsBefore)
+	}
+	if after, err := os.ReadFile(failureRecordPath); err != nil || !bytes.Equal(after, failureBefore) {
+		t.Fatalf("refused plans must leave the failure record untouched (err=%v)", err)
+	}
+
+	// The user's answer resolves the decisions by updating the candidate; the
+	// plan is then released only by naming every blocking decision.
+	data, err := os.ReadFile(specPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(string(data), "Prose.", "Prose. Chosen decision applied.", 1)
+	if edited == string(data) {
+		t.Fatal("candidate edit did not apply — fixture assumption broken")
+	}
+	if err := os.WriteFile(specPath, []byte(edited), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	err = runGatePlan([]string{"--repo-root", repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--relationships", "none", "--mode", "delta", "--decision-answered", decisionOne, "--decision-answered", decisionTwo}, &stdout, &stderr)
+	if err != nil {
+		t.Fatalf("expected the answered plan to succeed, got %v (stderr=%s)", err, strings.TrimSpace(stderr.String()))
+	}
+	if !strings.Contains(stdout.String(), "Decisions answered:") || !strings.Contains(stdout.String(), decisionOne) || !strings.Contains(stdout.String(), decisionTwo) {
+		t.Fatalf("expected the plan output to record the answered decisions, got:\n%s", stdout.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	err = runGatePlan([]string{"--repo-root", repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--relationships", "none", "--mode", "delta", "--decision-answered", decisionOne, "--decision-answered", decisionTwo, "--format", "json"}, &stdout, &stderr)
+	if err != nil {
+		t.Fatalf("expected the answered JSON plan to succeed, got %v (stderr=%s)", err, strings.TrimSpace(stderr.String()))
+	}
+	var view gateRunView
+	if err := json.Unmarshal(stdout.Bytes(), &view); err != nil {
+		t.Fatalf("decode plan JSON: %v\n%s", err, stdout.String())
+	}
+	if !reflect.DeepEqual(view.DecisionAnswers, []string{decisionOne, decisionTwo}) {
+		t.Fatalf("JSON plan decision_answers = %v, want %v", view.DecisionAnswers, []string{decisionOne, decisionTwo})
+	}
+	planRunID := view.RunID
+	run := mustLoadRun(t, repoRoot, planRunID)
+	if !reflect.DeepEqual(run.DecisionAnswers, []string{decisionOne, decisionTwo}) {
+		t.Fatalf("run decision_answers = %v, want %v", run.DecisionAnswers, []string{decisionOne, decisionTwo})
+	}
+
+	// An open run stays untouched when a refused plan has no decision answer.
+	openStatePath := filepath.Join(repoRoot, "meta", "gate_runs", planRunID, "run.json")
+	openStateBefore, err := os.ReadFile(openStatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runsBefore = grGateRunIDs(t, repoRoot)
+	if _, err := grPlanRaw(repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--mode", "delta"); err == nil {
+		t.Fatal("expected the repeated plan without decision answers to be refused")
+	}
+	if got := grGateRunIDs(t, repoRoot); !reflect.DeepEqual(got, runsBefore) {
+		t.Fatalf("a refused plan must leave the open run set untouched: got %v, want %v", got, runsBefore)
+	}
+	if after, err := os.ReadFile(openStatePath); err != nil || !bytes.Equal(after, openStateBefore) {
+		t.Fatalf("a refused plan must leave the existing open run untouched (err=%v)", err)
+	}
+	if after, err := os.ReadFile(failureRecordPath); err != nil || !bytes.Equal(after, failureBefore) {
+		t.Fatalf("a refused plan must leave the failure record untouched (err=%v)", err)
+	}
+
+	// The released plan proceeds as the derived repair against the updated
+	// candidate: dispose the injected blocking findings and finalize a pass.
+	desc := main + ": Description"
+	accept := main + ": Acceptance Items"
+	front := main + ": frontmatter"
+	reports := map[string]string{
+		"document": grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+			"1":                  {front, desc},
+			gaterun.ClarityCheck: {main + ": all"},
+		}),
+		"design": grValidateReport([]string{"2", "3", "4"}, map[string][]string{
+			"2": {desc},
+			"3": {accept},
+			"4": {desc},
+		}) + grBaselineLines(t, repoRoot, planRunID, "design"),
+		"acceptance": grValidateReport([]string{"5"}, map[string][]string{
+			"5": {accept},
+		}),
+		"external": grDependenciesReport(map[string][]string{
+			"6": {accept},
+			"7": {desc},
+			"8": {desc},
+		}),
+	}
+	for _, ck := range run.Coverage {
+		report, ok := reports[ck.Key]
+		if !ok {
+			t.Fatalf("unexpected coverage key %q", ck.Key)
+		}
+		grSubmitOK(t, repoRoot, planRunID, ck.Key, report)
+	}
+	states, err := gaterun.LoadSessionStates(repoRoot, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, uncovered, err := gaterun.CoverageProgress(run, states)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gateNextAction(run, states, uncovered) == "synthesize" {
+		grSubmitOK(t, repoRoot, planRunID, "cross", grCrossReport(main, "Description"))
+	}
+	grFinalizeOK(t, repoRoot, planRunID, "--result", "pass")
+	res, err := validationcache.CheckValidate(repoRoot, "auth")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Fresh {
+		t.Fatalf("expected the post-answer repair to finalize a fresh validate cache, got: %s", res.Reason)
+	}
+}
+
+// TestGatePlanRefusesUnansweredVerifyDecision pins the same stop boundary for
+// a verify failure record: a blocking needs_decision mismatch finding refuses
+// planning until the answer is recorded, and the answered id is persisted in
+// the run state.
+func TestGatePlanRefusesUnansweredVerifyDecision(t *testing.T) {
+	repoRoot := createCLITestRepo(t)
+	grWriteSpec(t, repoRoot, "auth")
+	main := "docs/specs/units/candidate/unit_auth.md"
+	grWriteFile(t, repoRoot, "src/auth.go", "package auth\n")
+
+	runID := grPlan(t, repoRoot, "--gate", "verify", "--unit", "auth", "--target", "candidate")
+	grSubmitOK(t, repoRoot, runID, "auth.core", grVerifyDecisionMismatchReport("auth.core", main, "src/auth.go", "P1"))
+	grSubmitOK(t, repoRoot, runID, "cross", grCrossReport(main, "Description"))
+	grFinalizeOK(t, repoRoot, runID, "--result", "fail", "--p1-count", "1")
+
+	baselineFindings := grReadJudgmentBaseline(t, repoRoot, "unit", "auth", "verify").Findings
+	if len(baselineFindings) == 0 || baselineFindings[0].Resolution != "needs_decision" {
+		t.Fatalf("expected a blocking needs_decision verify finding in the failure record, got %+v", baselineFindings)
+	}
+	findingID := baselineFindings[0].ID
+	failureRecordPath := "docs/specs/meta/validation/unit/auth/verify_result.md"
+	failureBefore := grReadCache(t, repoRoot, failureRecordPath)
+	runsBefore := grGateRunIDs(t, repoRoot)
+
+	for _, mode := range []string{"delta", "full"} {
+		_, err := grPlanRaw(repoRoot, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--mode", mode)
+		if err == nil {
+			t.Fatalf("%s: expected the unanswered verify decision to refuse the plan", mode)
+		}
+		for _, want := range []string{findingID, "decision:", "options:", "--decision-answered"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("%s: expected %q in the refusal, got %v", mode, want, err)
+			}
+		}
+	}
+	if got := grGateRunIDs(t, repoRoot); !reflect.DeepEqual(got, runsBefore) {
+		t.Fatalf("refused verify plans must not persist run state: got %v, want %v", got, runsBefore)
+	}
+	if after := grReadCache(t, repoRoot, failureRecordPath); after != failureBefore {
+		t.Fatalf("refused verify plans must leave the failure record untouched, got:\n%s", after)
+	}
+
+	releasedID, err := grPlanRaw(repoRoot, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--mode", "delta", "--decision-answered", findingID)
+	if err != nil {
+		t.Fatalf("expected the answered verify plan to succeed, got %v", err)
+	}
+	released := mustLoadRun(t, repoRoot, releasedID)
+	if !reflect.DeepEqual(released.DecisionAnswers, []string{findingID}) {
+		t.Fatalf("verify run decision_answers = %v, want [%s]", released.DecisionAnswers, findingID)
+	}
+	if released.Mode != gaterun.ModeRepair {
+		t.Fatalf("expected the answered verify failure record to derive a repair, got mode %q", released.Mode)
 	}
 }
 

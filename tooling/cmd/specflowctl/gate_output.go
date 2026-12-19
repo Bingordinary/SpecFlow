@@ -45,6 +45,7 @@ type gateRunView struct {
 	Relationships     []string                  `json:"relationships"`
 	DeferredFindings  []gaterun.DeferredFinding `json:"deferred_findings"`
 	Notices           []string                  `json:"notices"`
+	DecisionAnswers   []string                  `json:"decision_answers,omitempty"`
 }
 
 func writeGateJSON(w io.Writer, value any) error {
@@ -73,6 +74,7 @@ func gateRunSnapshot(root string, run *gaterun.Run) (gateRunView, error) {
 		Relationships:     append([]string{}, run.Relationships...),
 		DeferredFindings:  append([]gaterun.DeferredFinding{}, run.DeferredFindings...),
 		Notices:           append([]string{}, run.Notices...),
+		DecisionAnswers:   append([]string{}, run.DecisionAnswers...),
 	}
 	for _, ck := range run.Coverage {
 		view.Coverage = append(view.Coverage, gateCoverageView{

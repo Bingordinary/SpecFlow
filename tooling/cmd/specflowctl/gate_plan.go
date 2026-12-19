@@ -49,6 +49,8 @@ func runGatePlan(args []string, stdout, stderr io.Writer) error {
 	})
 	rerunPtr := repeatedString{}
 	fs.Var(&rerunPtr, "rerun", "force the named check/key to execute instead of importing a pending judgment (repeatable; applies to full and delta; an explicit unit-scan key re-judges the whole row catalog)")
+	decisionAnsweredPtr := repeatedString{}
+	fs.Var(&decisionAnsweredPtr, "decision-answered", "record that the user answered the named blocking needs_decision finding id from the failure record (repeatable; required for every blocking decision before the plan is released)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -110,7 +112,10 @@ func runGatePlan(args []string, stdout, stderr io.Writer) error {
 		}
 		extraInputs = loaded
 	}
-	run, err := gaterun.PlanWithOptions(absRoot, gate, targetKind, targetName, target, mode, extraInputs, rerunPtr, relationships, time.Now().UTC(), gaterun.PlanOptions{ReplaceOpen: *replaceOpenPtr})
+	run, err := gaterun.PlanWithOptions(absRoot, gate, targetKind, targetName, target, mode, extraInputs, rerunPtr, relationships, time.Now().UTC(), gaterun.PlanOptions{
+		ReplaceOpen:     *replaceOpenPtr,
+		DecisionAnswers: decisionAnsweredPtr,
+	})
 	if err != nil {
 		return err
 	}
@@ -124,6 +129,9 @@ func runGatePlan(args []string, stdout, stderr io.Writer) error {
 
 	fmt.Fprintf(stdout, "Gate run planned: %s\n", run.RunID)
 	fmt.Fprintf(stdout, "Gate: %s@%s · %s · mode %s\n", run.Gate, run.TargetName, run.Target, run.Mode)
+	if len(run.DecisionAnswers) > 0 {
+		fmt.Fprintf(stdout, "Decisions answered: %s\n", displayGateList(run.DecisionAnswers))
+	}
 	fmt.Fprintf(stdout, "Input snapshot: %d ref(s), %d surface path(s), %d file(s)\n", len(run.Refs), len(run.Surfaces), run.EntryCount())
 	fmt.Fprintf(stdout, "Coverage (%d key(s)):\n", len(run.Coverage))
 	for _, ck := range run.Coverage {
@@ -195,7 +203,7 @@ func requireGateTarget(gate, unitName, ruleID, target string, stderr io.Writer) 
 
 func writeGatePlanUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage:")
-	fmt.Fprintln(w, "  specflowctl gate-plan --gate validate|verify (--unit NAME | --rule ID) --target candidate|stable [--relationships NAMES|none] [--mode full|delta] [--inputs-file PATH] [--rerun CHECK_KEY]... [--replace-open] [--format text|json] [--repo-root PATH]")
+	fmt.Fprintln(w, "  specflowctl gate-plan --gate validate|verify (--unit NAME | --rule ID) --target candidate|stable [--relationships NAMES|none] [--mode full|delta] [--inputs-file PATH] [--rerun CHECK_KEY]... [--decision-answered FINDING_ID]... [--replace-open] [--format text|json] [--repo-root PATH]")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Fixes the immutable input snapshot and computes the coverage set for a")
 	fmt.Fprintln(w, "quality-gate run before any executor reads input. The tooling resolves the")
@@ -210,6 +218,13 @@ func writeGatePlanUsage(w io.Writer) {
 	fmt.Fprintln(w, "is passed explicitly; an accepted session's judgments are preserved in the pending")
 	fmt.Fprintln(w, "store and imported by the replacement run, while a reused canonical judgment stays")
 	fmt.Fprintln(w, "durable in the judgment store and never blocks replacement.")
+	fmt.Fprintln(w, "")
+	fmt.Fprintln(w, "A baseline failure record carrying any blocking P0/P1 needs_decision finding")
+	fmt.Fprintln(w, "stops planning before any derivation or run-state write: the command exits")
+	fmt.Fprintln(w, "non-zero, creates or replaces no run, and prints each finding's id, decision:,")
+	fmt.Fprintln(w, "and options:. After the user answers, pass --decision-answered FINDING_ID for")
+	fmt.Fprintln(w, "every blocking decision; the answered ids are recorded in the run state and")
+	fmt.Fprintln(w, "printed with the plan. P2/P3 needs_decision findings are non-blocking advisories.")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Every file a run records as evidence — and every path a report cites")
 	fmt.Fprintln(w, "(ownership evidence) — must be inside the snapshot. The derived surface")

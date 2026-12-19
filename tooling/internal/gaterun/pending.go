@@ -285,6 +285,82 @@ func BlockingDecisionFindings(baseline *validationcache.GateBaseline) ([]Finding
 	return out, nil
 }
 
+// resolveBlockingDecisionAnswers enforces the blocking-decision stop boundary
+// at plan time. The baseline failure record's blocking P0/P1 needs_decision
+// findings stop the plan until the user has answered every one of them, each
+// named through --decision-answered. It returns the sorted answered finding
+// ids to record in the run state.
+func resolveBlockingDecisionAnswers(repoRoot, gate, targetKind, targetName string, answered []string) ([]string, error) {
+	baseline, err := validationcache.ReadGateBaseline(repoRoot, targetKind, targetName, gate)
+	if err != nil {
+		return nil, err
+	}
+	var decisions []Finding
+	if baseline != nil && baseline.Exists {
+		decisions, err = BlockingDecisionFindings(baseline)
+		if err != nil {
+			return nil, err
+		}
+	}
+	wanted := make(map[string]bool, len(decisions))
+	for _, finding := range decisions {
+		wanted[finding.ID] = true
+	}
+	seen := map[string]bool{}
+	var answeredIDs []string
+	for _, raw := range answered {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			return nil, fmt.Errorf("--decision-answered requires a non-empty finding id")
+		}
+		if !wanted[id] {
+			return nil, fmt.Errorf("--decision-answered %q does not match a blocking needs_decision finding in the failure record", id)
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		answeredIDs = append(answeredIDs, id)
+	}
+	if len(decisions) == 0 {
+		return nil, nil
+	}
+	sort.Strings(answeredIDs)
+	var missing []Finding
+	for _, finding := range decisions {
+		if !seen[finding.ID] {
+			missing = append(missing, finding)
+		}
+	}
+	if len(missing) > 0 {
+		return nil, blockingDecisionPlanError(decisions, missing)
+	}
+	return answeredIDs, nil
+}
+
+// blockingDecisionPlanError renders every blocking decision from the failure
+// record with its decision and options lines so the coordinator can present
+// them to the user, and names the ids still missing --decision-answered.
+func blockingDecisionPlanError(decisions, missing []Finding) error {
+	var b strings.Builder
+	b.WriteString("blocking needs_decision finding(s) in the failure record require the user's answer before planning:")
+	for _, finding := range decisions {
+		fmt.Fprintf(&b, "\n  - %s [%s] %s", finding.ID, finding.Severity, finding.Text)
+		for _, line := range strings.Split(strings.TrimSpace(finding.Detail), "\n") {
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+			fmt.Fprintf(&b, "\n      %s", line)
+		}
+	}
+	ids := make([]string, 0, len(missing))
+	for _, finding := range missing {
+		ids = append(ids, finding.ID)
+	}
+	fmt.Fprintf(&b, "\nPresent the decision and its options to the user; after the user answers, pass `--decision-answered <finding-id>` for every blocking decision (missing: %s).", strings.Join(ids, ", "))
+	return fmt.Errorf("%s", b.String())
+}
+
 // ImportPending turns every pending result whose evidence pins still hold into
 // an accepted session state for the new run. A key is imported independently:
 // a changed group re-runs while an unchanged group carries. A key the plan
