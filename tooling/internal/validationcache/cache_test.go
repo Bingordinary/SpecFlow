@@ -1198,6 +1198,35 @@ func TestReadCacheSummaryBasisDefault(t *testing.T) {
 	}
 }
 
+func TestResolutionCountsRoundTrip(t *testing.T) {
+	frontmatter, err := renderCacheFrontmatter(CacheWrite{
+		Command:            "validate",
+		Mode:               "full",
+		Basis:              "full",
+		Result:             "fail",
+		Target:             "candidate",
+		Blocking:           true,
+		P1Count:            2,
+		ActionableCount:    1,
+		NeedsDecisionCount: 1,
+		Timestamp:          "2026-06-30T10:00:00Z",
+	}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(frontmatter, "actionable_count: 1\n") || !strings.Contains(frontmatter, "needs_decision_count: 1\n") {
+		t.Fatalf("frontmatter must render both resolution counts, got:\n%s", frontmatter)
+	}
+	cache, err := parseCache([]byte(frontmatter + "\nbody\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cache.ActionableCount != 1 || cache.NeedsDecisionCount != 1 {
+		t.Fatalf("expected resolution counts to round-trip, got actionable=%d needs_decision=%d",
+			cache.ActionableCount, cache.NeedsDecisionCount)
+	}
+}
+
 func TestCheckVerify(t *testing.T) {
 	repoRoot := t.TempDir()
 

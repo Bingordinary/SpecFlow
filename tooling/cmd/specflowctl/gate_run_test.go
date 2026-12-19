@@ -3536,7 +3536,7 @@ func TestRuleOutcomeRejectsCarriedRerunOverlap(t *testing.T) {
 }
 
 func TestRuleOutcomeDeduplicatesCarriedFindings(t *testing.T) {
-	shared := gaterun.Finding{ID: "checks/F1", Severity: "P1", Text: "shared", SourceKey: "1", AffectedKeys: []string{"2"}}
+	shared := gaterun.Finding{ID: "checks/F1", Severity: "P1", Resolution: "actionable", Text: "shared", SourceKey: "1", AffectedKeys: []string{"2"}}
 	run := &gaterun.Run{TargetKind: gaterun.TargetKindRule}
 	for i := 1; i <= 5; i++ {
 		key := fmt.Sprint(i)
@@ -3564,6 +3564,10 @@ func TestRuleOutcomeDeduplicatesCarriedFindings(t *testing.T) {
 	}
 	if len(outcome.Findings) != 1 || outcome.Counts[1] != 1 || len(outcome.EffectiveStatus) != 6 || outcome.SynthesisDigest == "" {
 		t.Fatalf("expected one canonical carried finding and a complete outcome, got %+v", outcome)
+	}
+	if outcome.ActionableCount != 1 || outcome.NeedsDecisionCount != 0 {
+		t.Fatalf("expected the carried actionable finding to be reflected in the resolution counts, got actionable=%d needs_decision=%d",
+			outcome.ActionableCount, outcome.NeedsDecisionCount)
 	}
 }
 

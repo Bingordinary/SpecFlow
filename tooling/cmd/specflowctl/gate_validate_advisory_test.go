@@ -52,6 +52,55 @@ func TestValidateNonBlockingAdvisory(t *testing.T) {
 	if !strings.Contains(cache, "result: pass") {
 		t.Fatalf("a P2 advisory must not block the gate, got:\n%s", cache)
 	}
+	if !strings.Contains(cache, "actionable_count: 1") || !strings.Contains(cache, "needs_decision_count: 0") {
+		t.Fatalf("expected the cache to record the actionable resolution count, got:\n%s", cache)
+	}
+}
+
+// TestValidateResolutionCountsMix pins that the finalized cache partitions the
+// retained non-deferred findings into actionable_count and needs_decision_count,
+// including non-blocking advisories.
+func TestValidateResolutionCountsMix(t *testing.T) {
+	root := createValidateRepo(t)
+	main := grWriteSpec(t, root, "auth")
+	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--relationships", "none")
+	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+		"1": {main + ": Description"},
+		"3": {main + ": Acceptance Items"},
+		"6": {main + ": Acceptance Items"},
+	}))
+	actionable := "[P2] " + main + ": Description — the same statement is carried twice (actionable)\n" +
+		"  problem: the same invariant is stated in two places\n" +
+		"  evidence: \"invariants: [core]\" — Promises\n" +
+		"  impact: a future edit must land in two places or reopen a contradiction\n" +
+		"  fix: keep the statement once, in the promise\n"
+	decision := "[P2] " + main + ": Description — the duplicate statement has no declared owner (needs_decision)\n" +
+		"  problem: the duplicate statement does not say which copy is authoritative\n" +
+		"  evidence: \"invariants: [core]\" — Promises\n" +
+		"  impact: a future edit cannot tell which statement to keep\n" +
+		"  decision: which copy is authoritative?\n" +
+		"  options:\n" +
+		"    - keep the promise statement\n" +
+		"    - keep the narrative statement\n"
+	report := "2. Design soundness: PASS — ok\n3. Scope integrity: PASS — checked\n4. Evidence-driven vs design-driven consistency: PASS — ok\n\n" +
+		actionable + decision +
+		"check-2: " + main + ": Description\ncheck-4: " + main + ": Description\n" + grFindingAffects(runID, "design", 1) + "\n" +
+		"Finding affects: " + grRunFindingID(runID, "design", 2) + " = 2,4\n"
+	grSubmitOK(t, root, runID, "design", report)
+	grSubmitOK(t, root, runID, "acceptance", grValidateReport([]string{"5"}, map[string][]string{"5": {main + ": Acceptance Items"}}))
+	grSubmitOK(t, root, runID, "external", grDependenciesReport(map[string][]string{
+		"7": {main + ": Description"},
+		"8": {main + ": Description"},
+	}))
+	grSubmitClarity(t, root, runID, main)
+	grFinalizeOK(t, root, runID)
+	cache := grReadCache(t, root, "docs/specs/meta/validation/unit/auth/validate_result.md")
+	if !strings.Contains(cache, "p2_count: 2") || !strings.Contains(cache, "actionable_count: 1") || !strings.Contains(cache, "needs_decision_count: 1") {
+		t.Fatalf("expected the cache to record both resolution counts, got:\n%s", cache)
+	}
+	if !strings.Contains(cache, "result: pass") || !strings.Contains(cache, "blocking: false") {
+		t.Fatalf("both P2 findings are non-blocking advisories, got:\n%s", cache)
+	}
 }
 
 // TestValidateReplanDeduplicatesCrossGroupFinding pins the import invariant:

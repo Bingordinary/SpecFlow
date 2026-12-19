@@ -35,6 +35,8 @@ p0_count: 0                  # (both gates) severity counts; P2/P3 pending items
 p1_count: 0
 p2_count: 1
 p3_count: 0
+actionable_count: 1          # retained non-deferred findings labeled (actionable)
+needs_decision_count: 0      # retained non-deferred findings labeled (needs_decision)
 timestamp: "2026-06-30T10:00:00Z"
 gate_run: 20260916-120000-3f9a1c   # audit: the gate run whose input snapshot this cache was finalized against (see §Write Rules → Tooled writes); never gated
 standard: 9f1c...     # rule validate caches only: the judging standard this conclusion was made under (see §Standard binding)
@@ -76,6 +78,8 @@ files:
 GATE_JUDGMENTS_END -->
 Generated human-readable summary of the result.
 ```
+
+`actionable_count` and `needs_decision_count` partition the cache's retained non-deferred findings by their report resolution label (`actionable` / `needs_decision`); deferred findings are excluded from both fields, as they are from `p0_count`–`p3_count` and `GATE_JUDGMENTS.findings`. Together they equal the sum of the severity counts.
 
 ### Promise-pin format
 
@@ -592,6 +596,8 @@ p0_count: 0
 p1_count: 0
 p2_count: 1
 p3_count: 0
+actionable_count: 1
+needs_decision_count: 0
 blocking: false             # required on a failure record (true); optional on a pass cache (absent = not blocking)
 target: candidate           # candidate | stable
 timestamp: "2026-06-30T10:00:00Z"
@@ -793,7 +799,7 @@ Each row of the Write Rules table below is assembled with `gate-finalize` from t
 | `validate` full FAIL / needs_decision (candidate target) | Write a failure record (`result: fail` + `blocking: true`, `mode: full`, `basis: full`, and the per-check `status` map — `pass`/`fail` for every executed check; full runs re-execute local checks and may carry unchanged relationship judgments) — the failure-recovery baseline. Promote must not proceed. After the findings are resolved, a unit's `revalidate@{unit}` derives a repair: the failed checks and persisted invalidations re-run, the record's local P0/P1 findings are injected into the re-run sessions for disposition, and unchanged pass checks carry (`framework/verification_scope.md` §Delta Runs → Failure recovery). A rule target re-runs the full `validate@{rule}` confirmation. See §Failure handling by gate role and `framework/verification_scope.md` §Delta Runs → Failure recovery |
 | `validate` full FAIL / needs_decision (stable-only target) | Write a failure record (`result: fail` + `blocking: true`, `mode: full`, `basis: full`, and the per-check `status` map — `pass`/`fail` for every executed check; full runs re-execute local checks and may carry unchanged relationship judgments); recommend forking the unit/rule to reconcile the stable content with the changed dependency or rule. The record keeps the confirmation state visible as BLOCKED and is the failure-recovery baseline (a unit validate derives a repair when the findings are resolved; a rule recovers with the full confirmation run) |
 | `verify@{unit}` full PASS (all aligned and every declared code file passing) | Write `verify_result.md` with `result: pass`, severity counts at 0, `mode: full`, `target: candidate`, `blocking: false`, whole-file hash + chunk evidence per input-surface file, and the merged `alignment` + `quality` markers |
-| `verify@{unit}` full PASS (P2/P3 non-blocking findings) | Write `verify_result.md` with `result: pass`, `blocking: false`, severity counts (`p0_count`...`p3_count`), `mode: full`, `target: candidate`, whole-file hash + chunk evidence, and the merged `alignment` + `quality` markers. Promote may proceed |
+| `verify@{unit}` full PASS (P2/P3 non-blocking findings) | Write `verify_result.md` with `result: pass`, `blocking: false`, severity counts (`p0_count`...`p3_count`) and resolution counts (`actionable_count`, `needs_decision_count`), `mode: full`, `target: candidate`, whole-file hash + chunk evidence, and the merged `alignment` + `quality` markers. Promote may proceed |
 | `verify@{unit}` full PASS (stable-only target) | Write `verify_result.md` with `target: stable` — the drift confirmation cache (VERIFIED state), consumed by `fresh@stable` only |
 | `verify` full FAIL (any P0/P1 findings, candidate target) | Write a failure record (`result: fail` + `blocking: true`, `mode: full`, `basis: full`, and the per-key `status` map — `pass`/`fail` for every acceptance item and declared code file; full runs re-execute local checks and may carry unchanged relationship judgments) — the failure-recovery baseline. Agent must stop, not proceed to promote. After the findings are resolved, repair re-checks the failed keys, persisted invalidated keys, newly affected keys, current keys the baseline never declared, and explicit `--rerun` overrides, then carries the remaining `pass` keys over (see §Failure handling by gate role and `framework/verification_scope.md` §Delta Runs → Failure recovery) |
 | `verify` full FAIL (any P0/P1 findings, stable-only target) | Write a failure record (`result: fail` + `blocking: true`, `mode: full`, `basis: full`, and the per-key `status` map — `pass`/`fail` for every acceptance item and declared code file; full runs re-execute local checks and may carry unchanged relationship judgments); report the drift and recommend forking (do not enter divergence resolution — see `framework/unit_verify_checklist.md` §Stable-only mode) |

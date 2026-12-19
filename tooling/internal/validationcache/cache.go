@@ -110,7 +110,12 @@ type cacheFile struct {
 	P1Count      int    `yaml:"p1_count"`
 	P2Count      int    `yaml:"p2_count"`
 	P3Count      int    `yaml:"p3_count"`
-	Timestamp    string `yaml:"timestamp"`
+	// ActionableCount and NeedsDecisionCount partition the retained
+	// non-deferred findings by their report resolution label; deferred
+	// findings are excluded from both counts.
+	ActionableCount    int    `yaml:"actionable_count"`
+	NeedsDecisionCount int    `yaml:"needs_decision_count"`
+	Timestamp          string `yaml:"timestamp"`
 	// GateRun is the audit id of the gate run whose input snapshot this cache
 	// was finalized against (see framework/validation_cache.md §Format → Gate
 	// run binding). It is audit metadata only — freshness checks never read
@@ -622,18 +627,22 @@ type CheckEntry struct {
 // whole-file hash and ordered chunk sequence recorded for each Entries file
 // from the run's input surface.
 type CacheWrite struct {
-	Command   string
-	Unit      string
-	Mode      string
-	Basis     string
-	Result    string
-	Target    string
-	Blocking  bool
-	P0Count   int
-	P1Count   int
-	P2Count   int
-	P3Count   int
-	Timestamp string
+	Command  string
+	Unit     string
+	Mode     string
+	Basis    string
+	Result   string
+	Target   string
+	Blocking bool
+	P0Count  int
+	P1Count  int
+	P2Count  int
+	P3Count  int
+	// ActionableCount and NeedsDecisionCount partition the retained
+	// non-deferred findings by their resolution label.
+	ActionableCount    int
+	NeedsDecisionCount int
+	Timestamp          string
 	// GateRun is the audit id of the gate run that bracketed this write
 	// (printed by gate-plan, verified by gate-finalize). Rendering is
 	// audit-only — see cacheFile.GateRun.
@@ -874,6 +883,8 @@ func renderCacheFrontmatter(w CacheWrite, targetName string) (string, error) {
 	fmt.Fprintf(&b, "p1_count: %d\n", w.P1Count)
 	fmt.Fprintf(&b, "p2_count: %d\n", w.P2Count)
 	fmt.Fprintf(&b, "p3_count: %d\n", w.P3Count)
+	fmt.Fprintf(&b, "actionable_count: %d\n", w.ActionableCount)
+	fmt.Fprintf(&b, "needs_decision_count: %d\n", w.NeedsDecisionCount)
 	fmt.Fprintf(&b, "timestamp: %q\n", w.Timestamp)
 	if w.GateRun != "" {
 		fmt.Fprintf(&b, "gate_run: %s\n", w.GateRun)
@@ -951,19 +962,23 @@ func renderCacheFrontmatter(w CacheWrite, targetName string) (string, error) {
 // CacheSummary is a read-only summary of a cache file's frontmatter,
 // used by freshness reporting. It does not perform any freshness check.
 type CacheSummary struct {
-	Command   string
-	Unit      string
-	Mode      string
-	Basis     string
-	Result    string
-	Target    string
-	Blocking  bool
-	P0Count   int
-	P1Count   int
-	P2Count   int
-	P3Count   int
-	Timestamp string
-	FileCount int
+	Command  string
+	Unit     string
+	Mode     string
+	Basis    string
+	Result   string
+	Target   string
+	Blocking bool
+	P0Count  int
+	P1Count  int
+	P2Count  int
+	P3Count  int
+	// ActionableCount and NeedsDecisionCount partition the retained
+	// non-deferred findings by their resolution label.
+	ActionableCount    int
+	NeedsDecisionCount int
+	Timestamp          string
+	FileCount          int
 }
 
 // ReadCacheSummary parses the given cache file (fileName is e.g.
@@ -979,19 +994,21 @@ func ReadCacheSummary(repoRoot, targetKind, targetName, fileName string) (*Cache
 		return nil, err
 	}
 	return &CacheSummary{
-		Command:   cache.Command,
-		Unit:      cache.Unit,
-		Mode:      cache.Mode,
-		Basis:     cache.Basis,
-		Result:    cache.Result,
-		Target:    cache.Target,
-		Blocking:  cache.Blocking,
-		P0Count:   cache.P0Count,
-		P1Count:   cache.P1Count,
-		P2Count:   cache.P2Count,
-		P3Count:   cache.P3Count,
-		Timestamp: cache.Timestamp,
-		FileCount: len(cache.Files),
+		Command:            cache.Command,
+		Unit:               cache.Unit,
+		Mode:               cache.Mode,
+		Basis:              cache.Basis,
+		Result:             cache.Result,
+		Target:             cache.Target,
+		Blocking:           cache.Blocking,
+		P0Count:            cache.P0Count,
+		P1Count:            cache.P1Count,
+		P2Count:            cache.P2Count,
+		P3Count:            cache.P3Count,
+		ActionableCount:    cache.ActionableCount,
+		NeedsDecisionCount: cache.NeedsDecisionCount,
+		Timestamp:          cache.Timestamp,
+		FileCount:          len(cache.Files),
 	}, nil
 }
 
@@ -2070,6 +2087,10 @@ func parseCache(data []byte) (*cacheFile, error) {
 					cache.P2Count, _ = strconv.Atoi(value)
 				case "p3_count":
 					cache.P3Count, _ = strconv.Atoi(value)
+				case "actionable_count":
+					cache.ActionableCount, _ = strconv.Atoi(value)
+				case "needs_decision_count":
+					cache.NeedsDecisionCount, _ = strconv.Atoi(value)
 				case "timestamp":
 					cache.Timestamp = value
 				case "gate_run":
@@ -2335,6 +2356,7 @@ func projectRuleConfirmation(content string, cache *cacheFile, ruleID string) (s
 		Result: cache.Result, Target: "stable", Blocking: cache.Blocking,
 		P0Count: cache.P0Count, P1Count: cache.P1Count,
 		P2Count: cache.P2Count, P3Count: cache.P3Count,
+		ActionableCount: cache.ActionableCount, NeedsDecisionCount: cache.NeedsDecisionCount,
 		Timestamp: cache.Timestamp, GateRun: cache.GateRun,
 		Standard:          cache.Standard,
 		Standards:         copyStandards(cache.Standards),

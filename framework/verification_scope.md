@@ -244,7 +244,7 @@ Each session report is the key-batch-scoped fragment of the gate's report. `gate
 - a unit validate check session whose run recovers a failure record also disposes every baseline finding the mission's `Baseline findings` section lists for it, one fixed line each: `Baseline finding: {baseline_finding_id} = fixed | not fixed | superseded — {evidence}`. `fixed` means the current content no longer has the defect; `superseded` means the specific claim no longer applies; `not fixed` means the defect is present — the finding keeps its baseline grade and the owning check reports FAIL. A `not fixed` finding bypasses the final synthesis: `gate-finalize` retains it verbatim with its baseline grade, and the failure record carries it under its original id so the next recovery plan re-injects it (see §Delta Runs → Failure recovery);
 - a verify `alignment` MISMATCH finding identifies its report key (its acceptance item, or `unit:<unit>` for the unit-level scan) and carries its own finding block (`Problem:`, `Evidence:` with at least one spec-side and one code-side sub-line (each present side quoted verbatim; when a side is absent, its sub-line states the absence and the searched scope), `Impact:`, and exactly one of `Fix:` / `Decision:` matching the suggested direction, with at least one `Options:` entry for `Decision:`), plus root cause, suggested direction, severity, and confidence. One MISMATCH verdict carries one such block per retained mismatch, in report order.
 
-The main agent presents the unified report generated from the accepted artifacts. `gate-finalize` derives the run-level header (`Result`, `Blocking promote`, `Key counts`) and cache body; the main agent does not supply or recompute those values.
+The main agent presents the unified report generated from the accepted artifacts. `gate-finalize` derives the run-level header (`Result`, `Blocking promote`, `Key counts`, `Resolution counts`) and cache body; the main agent does not supply or recompute those values.
 
 **Verify alignment report fields:** one set per retained mismatch finding block — `Problem: ...`, `Evidence:` followed by at least one spec-side and one code-side sub-line, `Impact: ...`, exactly one of `Fix: ...` (spec_gap / code_gap) or `Decision: ...` (needs_design / blocked) with at least one `Options:` entry, `Root cause: ...`, `Suggested direction: ...`, `Severity: P0|P1|P2|P3`, and `Confidence: high|medium|low`. Root cause and direction values are the Step 7 vocabulary in `framework/unit_verify_checklist.md`. `gate-submit` renders the finding block into the finding's detail lines: the entry line plus `problem:` / `evidence:` / `impact:` / `fix:` or `decision:` / `options:` / `root_cause:` / `direction:` / `confidence:`.
 
@@ -551,6 +551,7 @@ verify@user_auth · full · candidate
 Result: PASS
 Blocking promote: no
 Key counts: Findings: 0 (P0: 0 | P1: 0 | P2: 0 | P3: 0)
+Resolution counts: Actionable: 0 | Needs decision: 0
 ────────────────────────────────────────────
 Findings: none
 ────────────────────────────────────────────
@@ -574,6 +575,7 @@ verify@user_auth · targeted (user requested: login) · candidate
 Result: PASS
 Blocking promote: no
 Key counts: Findings: 0 (P0: 0 | P1: 0 | P2: 0 | P3: 0)
+Resolution counts: Actionable: 0 | Needs decision: 0
 ────────────────────────────────────────────
 Findings: none
 ────────────────────────────────────────────
@@ -598,6 +600,7 @@ validate@user_auth · full · candidate
 Result: PASS
 Blocking promote: no
 Key counts: Findings: 0 (P0: 0 | P1: 0 | P2: 0 | P3: 0)
+Resolution counts: Actionable: 0 | Needs decision: 0
 ────────────────────────────────────────────
 Findings: none
 ────────────────────────────────────────────
@@ -620,6 +623,7 @@ validate@user_auth · full · candidate
 Result: FAIL
 Blocking promote: yes
 Key counts: Findings: 1 (P0: 0 | P1: 1 | P2: 0 | P3: 0)
+Resolution counts: Actionable: 0 | Needs decision: 1
 ────────────────────────────────────────────
 Findings:
   Decision group (1 item) — need confirmation:
@@ -652,6 +656,7 @@ validate@user_auth · targeted (user requested: check-3 — scope integrity) · 
 Result: PASS
 Blocking promote: no
 Key counts: Findings: 0 (P0: 0 | P1: 0 | P2: 0 | P3: 0)
+Resolution counts: Actionable: 0 | Needs decision: 0
 ────────────────────────────────────────────
 Findings: none
 ────────────────────────────────────────────
@@ -677,6 +682,7 @@ revalidate@user_auth · delta · candidate
 Result: PASS
 Blocking promote: no
 Key counts: Findings: 0 (P0: 0 | P1: 0 | P2: 0 | P3: 0)
+Resolution counts: Actionable: 0 | Needs decision: 0
 ────────────────────────────────────────────
 Findings: none
 ────────────────────────────────────────────
@@ -725,7 +731,7 @@ File-specific format and details:
 | `validate@{target}` full FAIL (candidate) | Write a failure record (`result: fail` + `blocking: true`, per-check `status` map — derived mechanically by `gate-finalize` from the accepted session verdicts) — the failure-recovery baseline. A unit recovers with `revalidate@{unit}`, whose plan derives a repair (`basis: repair`); a rule recovers with the full `validate@{rule}`. Promote must not proceed (see §Failure handling by gate role in `framework/validation_cache.md`) |
 | `validate@{target}` full FAIL (stable-only) | Write a failure record (`result: fail` + `blocking: true`) and recommend forking (see §Stable-only Targets) |
 | `verify@{unit}` full PASS (all aligned and every declared code file passing) | Write `verify_result.md` with `result: pass`, `mode: full`, `blocking: false`, `hash` + chunk evidence, and the merged `alignment` + `quality` sections |
-| `verify@{unit}` full PASS (P2/P3 non-blocking findings) | Write `verify_result.md` with `result: pass`, `mode: full`, `blocking: false`, severity counts (`p0_count`...`p3_count`), `hash` + chunk evidence, and the merged `alignment` + `quality` sections. Promote may proceed |
+| `verify@{unit}` full PASS (P2/P3 non-blocking findings) | Write `verify_result.md` with `result: pass`, `mode: full`, `blocking: false`, severity counts (`p0_count`...`p3_count`) and resolution counts (`actionable_count`, `needs_decision_count`), `hash` + chunk evidence, and the merged `alignment` + `quality` sections. Promote may proceed |
 | `verify` full FAIL (any P0/P1 findings, candidate) | Write a failure record (`result: fail` + `blocking: true`, per-key `status` map — derived mechanically by `gate-finalize` from the accepted session verdicts) — the `reverify@{unit}` failure-recovery baseline. Agent must stop, not proceed to promote. (Anchored to the validated spec, so `pass` keys with unchanged evidence may be carried over — see §Failure handling by gate role) |
 | `verify` full FAIL (stable-only) | Write a failure record; report the drift and recommend forking |
 | `revalidate@{unit}` delta/repair PASS | Rewrite the gate's cache with `mode: full`, `basis: delta` (a subset of objects re-ran from a pass baseline), `basis: repair` (a failure-record repair), or `basis: full` (full-scope plan), a complete files list, and `hash` + chunk evidence for the recorded input surface (see §Delta Runs) |

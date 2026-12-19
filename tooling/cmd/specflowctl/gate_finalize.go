@@ -32,6 +32,8 @@ type reportRef struct {
 type gateOutcome struct {
 	Result             string
 	Counts             [4]int
+	ActionableCount    int
+	NeedsDecisionCount int
 	Findings           []gaterun.Finding
 	DeferredFindings   []gaterun.Finding
 	Ownerships         []gaterun.FindingOwnership
@@ -321,25 +323,27 @@ func finalizeGateRun(absRoot, runID, now string, stdout io.Writer) error {
 	}
 
 	write := validationcache.CacheWrite{
-		Command:        run.Gate,
-		Unit:           run.TargetName,
-		Mode:           "full",
-		Basis:          run.Mode,
-		Result:         result,
-		Target:         run.Target,
-		Blocking:       result == "fail",
-		P0Count:        counts[0],
-		P1Count:        counts[1],
-		P2Count:        counts[2],
-		P3Count:        counts[3],
-		Timestamp:      now,
-		GateRun:        run.RunID,
-		Judgments:      string(judgmentData),
-		Body:           body.String(),
-		PinFormat:      pinFormat,
-		PromisePins:    promisePins,
-		PromisePinsSet: pinsSet,
-		Entries:        entries,
+		Command:            run.Gate,
+		Unit:               run.TargetName,
+		Mode:               "full",
+		Basis:              run.Mode,
+		Result:             result,
+		Target:             run.Target,
+		Blocking:           result == "fail",
+		P0Count:            counts[0],
+		P1Count:            counts[1],
+		P2Count:            counts[2],
+		P3Count:            counts[3],
+		ActionableCount:    outcome.ActionableCount,
+		NeedsDecisionCount: outcome.NeedsDecisionCount,
+		Timestamp:          now,
+		GateRun:            run.RunID,
+		Judgments:          string(judgmentData),
+		Body:               body.String(),
+		PinFormat:          pinFormat,
+		PromisePins:        promisePins,
+		PromisePinsSet:     pinsSet,
+		Entries:            entries,
 	}
 	// A validate conclusion has no judgment record to bind its judging
 	// standard, so the cache itself records it. Verify binds each judgment
@@ -1109,6 +1113,14 @@ func deriveGateOutcome(run *gaterun.Run, reports []reportRef) (*gateOutcome, err
 			out.Counts[3]++
 		default:
 			return nil, fmt.Errorf("finding %q has invalid severity %q", finding.ID, finding.Severity)
+		}
+		switch finding.Resolution {
+		case "actionable":
+			out.ActionableCount++
+		case "needs_decision":
+			out.NeedsDecisionCount++
+		default:
+			return nil, fmt.Errorf("finding %q has invalid resolution %q", finding.ID, finding.Resolution)
 		}
 	}
 	if out.Counts[0]+out.Counts[1] > 0 {
