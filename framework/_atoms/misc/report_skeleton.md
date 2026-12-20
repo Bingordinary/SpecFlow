@@ -1,9 +1,5 @@
 ## Unified Report Skeleton
 
-### Finding severity ownership
-
-Each finding's `[{severity}]` is assigned by the session that raises the finding. When the final synthesis (`framework/verification_scope.md` §Final synthesis) retains or merges findings, it may raise a retained finding's canonical severity conservatively, and it may lower a retained finding's grade only through the evidence-backed regrade of `framework/severity_policy.md` §9.4; counts and blocking derive from the canonical severities (see `framework/severity_policy.md`).
-
 ### Report skeleton and field definitions
 
 All quality-gate reports (validate and verify) share the same report skeleton below. The header lines (`Result`, `Blocking promote`, `Key counts`, `Resolution counts`), the Findings block fields, and the `Next step` line are identical across gates; only the body content and the gate-specific extra lines inside each finding block are gate-specific and defined in each checklist file. The Findings section follows the header because on FAIL it is the decision surface — the body is its audit and evidence.

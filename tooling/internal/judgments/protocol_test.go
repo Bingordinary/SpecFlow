@@ -175,10 +175,13 @@ func TestProtocolExcludesMechanismUpdates(t *testing.T) {
 	}{
 		{
 			// #84: a pure-mechanism framework update must not invalidate every
-			// recorded conclusion.
+			// recorded conclusion. #129 completes the mechanism boundary for the
+			// report skeleton; the verify report body format is mechanism-only.
 			document: "unit_verify_checklist.md",
 			mechanism: []string{
 				"{gate}@{target} · {mode} · {layer}",
+				"## Unified Report Skeleton",
+				"### Body format (verify)",
 			},
 			judging: []string{
 				"## Step 1 — Structural alignment",
@@ -190,14 +193,23 @@ func TestProtocolExcludesMechanismUpdates(t *testing.T) {
 				"#### P3 Reportability Gate",
 				"### Direction table",
 				"## Step 5 — Implementation integrity & surplus detection",
+				"## Finding severity ownership",
+				"The `[P0|P1|P2|P3]` on MISMATCH lines is the severity assigned by the session that raises the finding",
 			},
 		},
 		{
 			// #84: a pure-mechanism framework update must not invalidate every
-			// recorded conclusion.
+			// recorded conclusion. #129 excludes the contract/report process
+			// headings while keeping moved judging rules in the standard.
 			document: "verification_scope.md",
 			mechanism: []string{
 				"**Delta and repair scope is derived.**",
+				"### Durable acceptance and replanning",
+				"A pending judgment is **not** a gate result",
+				"### Session report contract",
+				"- every assigned check key appears exactly once with a verdict token",
+				"## Delta Runs",
+				"A delta run (`revalidate@{unit}`) restores a stale or failed unit validate cache.",
 			},
 			judging: []string{
 				"## Coverage Model",
@@ -206,6 +218,8 @@ func TestProtocolExcludesMechanismUpdates(t *testing.T) {
 				"#### Verify synthesis items",
 				"### Deferred findings",
 				"## Principles",
+				"Public facts preserve potential observations",
+				"Every validate FAIL key must have its own P0/P1 finding",
 			},
 		},
 		{
@@ -232,12 +246,24 @@ func TestProtocolExcludesMechanismUpdates(t *testing.T) {
 		{
 			// The validate checks and the extraction re-verification criteria
 			// judge; the report skeleton and the cache-writing mechanics do not.
+			// Body format (validate) mixes report format with grading rules, so
+			// it stays in the fingerprint (§2.17 item 4).
 			document: "unit_validate_checklist.md",
 			mechanism: []string{
 				"{gate}@{target} · {mode} · {layer}",
 				"`gate-finalize` creates `docs/specs/meta/validation/unit/{name}/` as needed",
+				"## Unified Report Skeleton",
+				"## Per-object catalog (unit validate)",
+				"The tool derives and records a **per-object catalog**",
 			},
 			judging: []string{
+				"## Finding severity ownership",
+				"Each finding's `[{severity}]` is assigned by the session that raises the finding.",
+				"## Body format (validate)",
+				"One line per check, numbered as in this file:",
+				"`WARNING` on a check line means the check raised only non-blocking material",
+				"The merged entry's severity is the highest among its violated rules",
+				"A PASS with no reference means the check did not run",
 				"## Check 1 — Structural integrity",
 				"## Check 5 — Acceptance coverage & correctness",
 				"## Target-layer applicability",
@@ -249,15 +275,24 @@ func TestProtocolExcludesMechanismUpdates(t *testing.T) {
 			},
 		},
 		{
+			// Body format (rule validate) carries the rule grading/counting rules,
+			// so it stays in the fingerprint (§2.17 item 4).
 			document: "rule_validate_checklist.md",
 			mechanism: []string{
 				"{gate}@{target} · {mode} · {layer}",
 				"the coverage run writes `docs/specs/meta/validation/rule/{id}/validate_result.md`",
+				"## Unified Report Skeleton",
 			},
 			judging: []string{
+				"## Finding severity ownership",
+				"Each finding's `[{severity}]` is assigned by the session that raises the finding.",
+				"## Body format (rule validate)",
+				"1. Frontmatter completeness: PASS | FAIL — reason",
+				"rule validate grades findings P0/P1 only",
+				"WARNING findings (Check 4 / Check 6 step 3)",
 				"### Check 1 — Frontmatter Completeness",
 				"### Check 6 — Rule Body Quality",
-				"### Severity handling",
+				"## Severity handling",
 				"## Target-layer applicability",
 			},
 		},
@@ -344,5 +379,285 @@ func TestProtocolBindsEachGateToItsOwnStandard(t *testing.T) {
 	ruleValidate := MustProtocol(root, "validate", "rule")
 	if verify == unitValidate || verify == ruleValidate || unitValidate == ruleValidate {
 		t.Fatal("two gate standards share one fingerprint")
+	}
+}
+
+// copyProtocolDocsRoot materializes a temporary deployed layout containing the
+// real protocol documents, so tests can edit sections and compare fingerprints
+// without touching the source repository's working tree.
+func copyProtocolDocsRoot(t *testing.T) string {
+	t.Helper()
+	source := sourceRepoRoot(t)
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "tooling"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "tooling", "manifest.tsv"), []byte("fixture"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, key := range sortedStandardKeys() {
+		for _, document := range protocolStandards[key] {
+			if seen[document] {
+				continue
+			}
+			seen[document] = true
+			data, err := os.ReadFile(filepath.Join(source, "framework", filepath.FromSlash(document)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(root, "framework", filepath.FromSlash(document))
+			if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, data, 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return root
+}
+
+// protocolFingerprintSnapshot captures every standard fingerprint a deployed
+// project computes for the protocol documents.
+func protocolFingerprintSnapshot(t *testing.T, root string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	groups := []struct {
+		name   string
+		checks []string
+	}{
+		{"unit-validate-group:document", []string{"1", "10"}},
+		{"unit-validate-group:design", []string{"2", "3", "4"}},
+		{"unit-validate-group:acceptance", []string{"5"}},
+		{"unit-validate-group:external", []string{"6", "7", "8", "9"}},
+	}
+	for _, group := range groups {
+		fingerprint, err := UnitValidateGroupFingerprint(root, group.checks)
+		if err != nil {
+			t.Fatalf("%s: %v", group.name, err)
+		}
+		out[group.name] = fingerprint
+	}
+	for _, pair := range []struct{ gate, target string }{
+		{"validate", "unit"},
+		{"validate", "rule"},
+		{"verify", "unit"},
+	} {
+		fingerprint, err := Protocol(root, pair.gate, pair.target)
+		if err != nil {
+			t.Fatalf("protocol %s/%s: %v", pair.gate, pair.target, err)
+		}
+		out["protocol:"+pair.gate+"/"+pair.target] = fingerprint
+	}
+	for _, kind := range VerifySessionKinds {
+		fingerprint, err := VerifySessionFingerprint(root, kind)
+		if err != nil {
+			t.Fatalf("verify session %s: %v", kind, err)
+		}
+		out["verify:"+kind] = fingerprint
+	}
+	return out
+}
+
+// insertAfterSectionHeading inserts one line directly below the exact heading
+// line and returns a restore function.
+func insertAfterSectionHeading(t *testing.T, path, heading, text string) func() {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(data), "\n")
+	match := -1
+	for i, line := range lines {
+		if line != heading {
+			continue
+		}
+		if match >= 0 {
+			t.Fatalf("%s: heading %q matches more than once", path, heading)
+		}
+		match = i
+	}
+	if match < 0 {
+		t.Fatalf("%s: heading %q not found", path, heading)
+	}
+	edited := make([]string, 0, len(lines)+2)
+	edited = append(edited, lines[:match+1]...)
+	edited = append(edited, "", text)
+	edited = append(edited, lines[match+1:]...)
+	if err := os.WriteFile(path, []byte(strings.Join(edited, "\n")), 0644); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if err := os.WriteFile(path, data, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func assertFingerprintsEqual(t *testing.T, before, after map[string]string) {
+	t.Helper()
+	for key, want := range before {
+		if got := after[key]; got != want {
+			t.Errorf("%s fingerprint moved after a mechanism-only edit: %s -> %s", key, want, got)
+		}
+	}
+}
+
+// TestProtocolMechanismEditsKeepFingerprints covers issue #129: edits confined
+// to report, contract, or process sections (including the headings changed by
+// 2d42027 and 922e099) must leave every judging standard fingerprint unchanged.
+func TestProtocolMechanismEditsKeepFingerprints(t *testing.T) {
+	root := copyProtocolDocsRoot(t)
+	before := protocolFingerprintSnapshot(t, root)
+	cases := []struct{ doc, heading string }{
+		{"verification_scope.md", "### Durable acceptance and replanning"},
+		{"verification_scope.md", "### Session report contract"},
+		{"verification_scope.md", "## Delta Runs"},
+		{"verification_scope.md", "## Output Format"},
+		{"unit_validate_checklist.md", "## Unified Report Skeleton"},
+		{"unit_validate_checklist.md", "## Per-object catalog (unit validate)"},
+		{"unit_verify_checklist.md", "## Unified Report Skeleton"},
+		{"unit_verify_checklist.md", "### Body format (verify)"},
+		{"rule_validate_checklist.md", "## Unified Report Skeleton"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.doc+"/"+tc.heading, func(t *testing.T) {
+			path := filepath.Join(root, "framework", filepath.FromSlash(tc.doc))
+			restore := insertAfterSectionHeading(t, path, tc.heading, "Edited report or mechanism text.")
+			defer restore()
+			after := protocolFingerprintSnapshot(t, root)
+			assertFingerprintsEqual(t, before, after)
+		})
+	}
+}
+
+// TestProtocolJudgingEditsChangeFingerprints proves the completed mechanism
+// boundary did not exclude judging text: editing a check or a judging section
+// still moves the affected standard.
+func TestProtocolJudgingEditsChangeFingerprints(t *testing.T) {
+	t.Run("unit validate check edit moves only its group", func(t *testing.T) {
+		root := copyProtocolDocsRoot(t)
+		before := protocolFingerprintSnapshot(t, root)
+		path := filepath.Join(root, "framework", "unit_validate_checklist.md")
+		restore := insertAfterSectionHeading(t, path, "## Check 1 — Structural integrity", "Edited judging text.")
+		defer restore()
+		after := protocolFingerprintSnapshot(t, root)
+		changed := map[string]bool{
+			"unit-validate-group:document": true,
+			"protocol:validate/unit":       true,
+		}
+		for key, want := range before {
+			if (after[key] != want) != changed[key] {
+				t.Errorf("%s: changed = %v, want %v", key, after[key] != want, changed[key])
+			}
+		}
+	})
+	t.Run("shared judging text moves every gate that reads it", func(t *testing.T) {
+		root := copyProtocolDocsRoot(t)
+		before := protocolFingerprintSnapshot(t, root)
+		path := filepath.Join(root, "framework", "verification_scope.md")
+		restore := insertAfterSectionHeading(t, path, "## Coverage Model", "Edited judging text.")
+		defer restore()
+		after := protocolFingerprintSnapshot(t, root)
+		for key, want := range before {
+			if after[key] == want {
+				t.Errorf("%s fingerprint did not move after a judging edit", key)
+			}
+		}
+	})
+	t.Run("finding severity ownership stays judged", func(t *testing.T) {
+		root := copyProtocolDocsRoot(t)
+		before := protocolFingerprintSnapshot(t, root)
+		path := filepath.Join(root, "framework", "unit_validate_checklist.md")
+		restore := insertAfterSectionHeading(t, path, "## Finding severity ownership", "Edited severity ownership rule.")
+		defer restore()
+		after := protocolFingerprintSnapshot(t, root)
+		for _, key := range []string{
+			"unit-validate-group:document",
+			"unit-validate-group:design",
+			"unit-validate-group:acceptance",
+			"unit-validate-group:external",
+			"protocol:validate/unit",
+		} {
+			if after[key] == before[key] {
+				t.Errorf("%s fingerprint did not move after an ownership/severity edit", key)
+			}
+		}
+		if after["protocol:validate/rule"] != before["protocol:validate/rule"] {
+			t.Error("editing unit validate's severity ownership moved the rule validate standard")
+		}
+	})
+	t.Run("unit validate body format grading stays judged", func(t *testing.T) {
+		root := copyProtocolDocsRoot(t)
+		before := protocolFingerprintSnapshot(t, root)
+		path := filepath.Join(root, "framework", "unit_validate_checklist.md")
+		restore := insertAfterSectionHeading(t, path, "## Body format (validate)", "Edited body format grading text.")
+		defer restore()
+		after := protocolFingerprintSnapshot(t, root)
+		changed := map[string]bool{
+			"unit-validate-group:document":   true,
+			"unit-validate-group:design":     true,
+			"unit-validate-group:acceptance": true,
+			"unit-validate-group:external":   true,
+			"protocol:validate/unit":         true,
+		}
+		for key, want := range before {
+			if (after[key] != want) != changed[key] {
+				t.Errorf("%s: changed = %v, want %v", key, after[key] != want, changed[key])
+			}
+		}
+	})
+	t.Run("rule validate body format grading stays judged", func(t *testing.T) {
+		root := copyProtocolDocsRoot(t)
+		before := protocolFingerprintSnapshot(t, root)
+		path := filepath.Join(root, "framework", "rule_validate_checklist.md")
+		restore := insertAfterSectionHeading(t, path, "## Body format (rule validate)", "Edited body format grading text.")
+		defer restore()
+		after := protocolFingerprintSnapshot(t, root)
+		for key, want := range before {
+			if (after[key] != want) != (key == "protocol:validate/rule") {
+				t.Errorf("%s: changed = %v, want %v", key, after[key] != want, key == "protocol:validate/rule")
+			}
+		}
+	})
+}
+
+// TestProtocolReportSkeletonAtomHeadingsAreMechanism keeps the shared report
+// skeleton from silently adding report-only headings to the judging
+// fingerprint: every heading the atom injects must be excluded in each of its
+// target checklists.
+func TestProtocolReportSkeletonAtomHeadingsAreMechanism(t *testing.T) {
+	root := sourceRepoRoot(t)
+	atom, err := os.ReadFile(filepath.Join(root, "framework", "_atoms", "misc", "report_skeleton.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	atomHeadings := map[string]bool{}
+	for _, section := range documentSections(strings.Split(string(atom), "\n")) {
+		atomHeadings[section.text] = true
+	}
+	if len(atomHeadings) == 0 {
+		t.Fatal("report skeleton atom declares no headings")
+	}
+	for _, document := range []string{
+		"unit_validate_checklist.md",
+		"unit_verify_checklist.md",
+		"rule_validate_checklist.md",
+	} {
+		data, err := os.ReadFile(filepath.Join(root, "framework", document))
+		if err != nil {
+			t.Fatal(err)
+		}
+		criteria, err := withoutMechanismSections(string(data), mechanismSections[document])
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, section := range documentSections(strings.Split(criteria, "\n")) {
+			if atomHeadings[section.text] {
+				t.Errorf("%s: report skeleton heading %q is still inside the judging fingerprint", document, section.text)
+			}
+		}
 	}
 }

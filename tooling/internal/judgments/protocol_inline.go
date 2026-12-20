@@ -68,7 +68,7 @@ func ProtocolSectionsFor(gate, targetKind, kind string, keys []string) ([]Protoc
 		sections := []ProtocolSection{
 			{"rule_validate_checklist.md", 2, "Execution Rules"},
 			{"rule_validate_checklist.md", 2, "Target-layer applicability"},
-			{"rule_validate_checklist.md", 3, "Severity handling"},
+			{"rule_validate_checklist.md", 2, "Severity handling"},
 			{"spec_writing_guide.md", 3, "15.2 Externally observable only"},
 		}
 		for _, key := range keys {
@@ -420,7 +420,7 @@ func unitValidateCheckChunks(root, frameworkRoot string, checks []string) ([]Pro
 // ProtocolSectionVersion names the fingerprint format. Bump it when the
 // fingerprint's input shape changes: every cache written under the old shape
 // then fails closed and re-runs instead of being silently reused.
-const ProtocolSectionVersion = "protocol-section-v2"
+const ProtocolSectionVersion = "protocol-section-v3"
 
 // sectionTitle returns the heading title of the extracted body's first line.
 func sectionTitle(body string, ref ProtocolSection) string {

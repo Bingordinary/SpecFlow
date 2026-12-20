@@ -36,6 +36,7 @@ framework/_atoms/
 │   ├── promise_example.md           # Deployed promise example (spec_writing_guide.md + core/promise_model.md)
 │   ├── promise_gate_requirement.md  # Gate requirement for a unit without ## Promises
 │   ├── promise_unit_shape.md        # Canonical unit-spec three-section shape
+│   ├── finding_severity_ownership.md # Finding severity ownership rule (shared by gate checklists)
 │   ├── report_skeleton.md           # Unified quality-gate report skeleton
 │   ├── specflowctl_location.md      # Tooling path reference
 │   └── unit_rule_publication.md     # Rule publication prerequisites

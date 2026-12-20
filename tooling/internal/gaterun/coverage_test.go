@@ -1322,7 +1322,7 @@ func TestRuleChecklistMatchesPlannedCoverage(t *testing.T) {
 	if len(checklistKeys) == 0 {
 		t.Fatal("rule checklist has no semantic check headings")
 	}
-	bodyStart := strings.Index(string(content), "### Body format (rule validate)")
+	bodyStart := strings.Index(string(content), "## Body format (rule validate)")
 	if bodyStart < 0 {
 		t.Fatal("rule checklist has no Body format (rule validate) section")
 	}

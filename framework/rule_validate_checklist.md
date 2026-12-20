@@ -26,14 +26,16 @@ A candidate full-run FAIL writes a failure record (`result: fail` + `blocking: t
   - **actionable** — A concrete repair can be made inside the current candidate rule file without user judgment.
   - **needs_decision** — Requires user input (unclear intent, missing decision, or external dependency). A rule finding is always P0 or P1 and stops the flow until the user answers. A Check 4 or Check 6 warning belongs on its check line and carries no finding grade.
 
+==ATOM_BEGIN:finding_severity_ownership==
+## Finding severity ownership
+
+Each finding's `[{severity}]` is assigned by the session that raises the finding. When the final synthesis (`framework/verification_scope.md` §Final synthesis) retains or merges findings, it may raise a retained finding's canonical severity conservatively, and it may lower a retained finding's grade only through the evidence-backed regrade of `framework/severity_policy.md` §9.4; counts and blocking derive from the canonical severities (see `framework/severity_policy.md`).
+==ATOM_END:finding_severity_ownership==
+
 ## Output Format
 
 ==ATOM_BEGIN:report_skeleton==
 ## Unified Report Skeleton
-
-### Finding severity ownership
-
-Each finding's `[{severity}]` is assigned by the session that raises the finding. When the final synthesis (`framework/verification_scope.md` §Final synthesis) retains or merges findings, it may raise a retained finding's canonical severity conservatively, and it may lower a retained finding's grade only through the evidence-backed regrade of `framework/severity_policy.md` §9.4; counts and blocking derive from the canonical severities (see `framework/severity_policy.md`).
 
 ### Report skeleton and field definitions
 
@@ -106,7 +108,7 @@ A quality-gate run is complete only when its result is persisted and visible to 
 **Self-check:** `ls docs/specs/meta/validation/{unit|rule}/{name}/` and `fresh@{target}` (unit: `fresh --unit {name}`, rule: `fresh --rule {id}`).
 ==ATOM_END:report_skeleton==
 
-### Body format (rule validate)
+## Body format (rule validate)
 
 One line per check, numbered as in this file:
 
@@ -129,7 +131,7 @@ Failed checks: N | Advisory findings: K
 
 Rule validate findings are always presented flat — rules have no batch classification; each FAIL finding is listed directly under the `Findings:` section in the unified finding format `[{severity}] {location} — {issue} (actionable | needs_decision)`, followed by the shared finding block (`problem:` / `evidence:` / `impact:` / `fix:` or `decision:` — see §Output Format).
 
-### Severity handling
+## Severity handling
 
 rule validate grades findings P0/P1. P1 is the contract-decided default for every FAIL check. A P0 grade is judgment-based: the single checks session assigns it directly and must first read the impact surface the P0 claim depends on — the governance file governing the affected mechanism, or the consumer units added to the run as read-only extra inputs (`specflowctl gate-extend`) — and establish the §9.3 boundary in `framework/severity_policy.md`. Rule validate has no final synthesis, so no later step re-grades the severity; the session-assigned value is canonical and drives the derived result and counts. The finding's severity appears on its entry line in the report.
 

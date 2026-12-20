@@ -131,7 +131,7 @@ func TestContractVerdictsMatchChecklistBodyFormat(t *testing.T) {
 
 func checklistBodyFormat(t *testing.T, checklist string) string {
 	t.Helper()
-	const heading = "### Body format (validate)"
+	const heading = "## Body format (validate)"
 	start := strings.Index(checklist, heading)
 	if start < 0 {
 		t.Fatalf("checklist has no %q section", heading)

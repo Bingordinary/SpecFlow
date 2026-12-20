@@ -124,6 +124,10 @@ Public observations cannot be suppressed by a private rationale.
 
 A file that cannot be located must be reported as an incomplete verification, not treated as absent evidence for a PASS.
 
+Public facts preserve potential observations; design actively checks spec requirements and disposes observations; architecture assesses the six Dimension 8 fields once.
+
+Every validate FAIL key must have its own P0/P1 finding, and a PASS or WARNING key must not have one.
+
 ### Coverage Run Mechanics
 
 A gate run fixes an immutable input snapshot and computes a **coverage set**: the judgment keys that must each receive exactly one verdict. The coverage key is the unit of judgment and of mechanical coverage checking. The planner fixes the set; the tooling derives the run's reviewer **units** from the uncovered keys at execution time; the coordinator joins the units of one lens and kind into a session and missions it, and the planner still assigns no keys to a fixed plan.
@@ -227,11 +231,7 @@ This separation is part of the interface. Reports carry no path declarations: a 
 
 ### Session report contract
 
-- every assigned check key appears exactly once with a verdict token from that check's allowed set: validate check tokens are defined by the owning checklist's Body format (`framework/unit_validate_checklist.md` §Output Format → Body format (validate) or `framework/rule_validate_checklist.md` §Output Format → Body format (rule validate)) and printed per check by the mission report contract; verify `alignment`: `ALIGNED | MISMATCH | CANNOT_DETERMINE`; verify `quality`: public `FACTS`, a design conclusion with `spec_requirements`, or an architecture conclusion with six assessments; every validate/verify verdict carries a non-empty reason, and a `quality` `unacceptable` conclusion carries a non-empty reason — the non-blocking design conclusions take their basis from `spec_requirements`; architecture conclusions take it from the six Dimension 8 assessments;
-
-Public facts preserve potential observations; design actively checks spec requirements and disposes observations; architecture assesses the six Dimension 8 fields once.
-
-Every validate FAIL key must have its own P0/P1 finding, and a PASS or WARNING key must not have one.
+- every assigned check key appears exactly once with a verdict token from that check's allowed set: validate check tokens are defined by the owning checklist's Body format (`framework/unit_validate_checklist.md` §Body format (validate) or `framework/rule_validate_checklist.md` §Body format (rule validate)) and printed per check by the mission report contract; verify `alignment`: `ALIGNED | MISMATCH | CANNOT_DETERMINE`; verify `quality`: public `FACTS`, a design conclusion with `spec_requirements`, or an architecture conclusion with six assessments; every validate/verify verdict carries a non-empty reason, and a `quality` `unacceptable` conclusion carries a non-empty reason — the non-blocking design conclusions take their basis from `spec_requirements`; architecture conclusions take it from the six Dimension 8 assessments;
 
 #### Report Field and Parse Contract
 

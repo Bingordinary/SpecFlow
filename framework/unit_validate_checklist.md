@@ -103,14 +103,16 @@ The stable confirmation cache is read-only state: it grants no promote eligibili
   - **actionable** — A concrete repair can be made inside the current candidate spec without user judgment.
   - **needs_decision** — Requires user input (unclear intent, missing decision, or external dependency). A blocking P0/P1 such finding stops the flow until the user answers; a P2/P3 such finding is a non-blocking advisory.
 
+==ATOM_BEGIN:finding_severity_ownership==
+## Finding severity ownership
+
+Each finding's `[{severity}]` is assigned by the session that raises the finding. When the final synthesis (`framework/verification_scope.md` §Final synthesis) retains or merges findings, it may raise a retained finding's canonical severity conservatively, and it may lower a retained finding's grade only through the evidence-backed regrade of `framework/severity_policy.md` §9.4; counts and blocking derive from the canonical severities (see `framework/severity_policy.md`).
+==ATOM_END:finding_severity_ownership==
+
 ## Output Format
 
 ==ATOM_BEGIN:report_skeleton==
 ## Unified Report Skeleton
-
-### Finding severity ownership
-
-Each finding's `[{severity}]` is assigned by the session that raises the finding. When the final synthesis (`framework/verification_scope.md` §Final synthesis) retains or merges findings, it may raise a retained finding's canonical severity conservatively, and it may lower a retained finding's grade only through the evidence-backed regrade of `framework/severity_policy.md` §9.4; counts and blocking derive from the canonical severities (see `framework/severity_policy.md`).
 
 ### Report skeleton and field definitions
 
@@ -183,7 +185,7 @@ A quality-gate run is complete only when its result is persisted and visible to 
 **Self-check:** `ls docs/specs/meta/validation/{unit|rule}/{name}/` and `fresh@{target}` (unit: `fresh --unit {name}`, rule: `fresh --rule {id}`).
 ==ATOM_END:report_skeleton==
 
-### Body format (validate)
+## Body format (validate)
 
 One line per check, numbered as in this file:
 

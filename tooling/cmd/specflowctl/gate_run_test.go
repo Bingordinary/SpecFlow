@@ -146,7 +146,7 @@ var grFrameworkFixtureSections = map[string][]struct {
 		{3, "Check 4 — Rule documentation field"},
 		{3, "Check 5 — Prohibited Fields"},
 		{3, "Check 6 — Rule Body Quality"},
-		{3, "Severity handling"},
+		{2, "Severity handling"},
 	},
 	"unit_verify_checklist.md": {
 		{2, "Prerequisite — Read all unit files"},

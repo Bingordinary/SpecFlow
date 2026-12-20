@@ -294,6 +294,7 @@ After completing all analysis steps, the agent must report coverage confidence (
 
 ## Execution Rules
 
+- The `[P0|P1|P2|P3]` on MISMATCH lines is the severity assigned by the session that raises the finding and carried in the MISMATCH block's own `Severity:` line. Deterministic Step 1 table rows keep their contract-decided grade; the final synthesis may raise a retained finding's canonical severity conservatively, and may lower a retained finding's grade only through the §9.4 evidence-backed regrade of `framework/severity_policy.md` §9.
 - Each verifiable claim in the spec reports **ALIGNED** / **MISMATCH** / **CANNOT_DETERMINE** with code references.
 - Evidence is always code-level (file:line, struct/function signatures, grep results) — never runtime output.
 - A symbol name, comment, test function name, or interface existence alone is not evidence of behavior — read the code that implements the behavior (e.g. an enum value is confirmed by its definition and JSON tag, not by its identifier).
@@ -303,14 +304,16 @@ After completing all analysis steps, the agent must report coverage confidence (
 
 - **Subagent permissions:** may inspect file content, search text by pattern, locate files by name pattern, query read-only repository history (e.g., `git log` for file timestamps), and run the read-only framework inspection subcommands its checks instruct it to run (`specflowctl deps`, `specflowctl surfaces`, `specflowctl validate candidate`). It may write its own report at the mission's `Report path` and run the one `gate-submit` command the mission prints; it must NOT modify repository files, run other state-changing commands, or delegate to other agents. The main agent launches one repository-content read-only sub-agent per session (each session covers a computed, lens-pure batch of coverage keys) — each sub-agent follows the same permissions (read-only on repository content, no delegation chain) and submits its own report.
 
+==ATOM_BEGIN:finding_severity_ownership==
+## Finding severity ownership
+
+Each finding's `[{severity}]` is assigned by the session that raises the finding. When the final synthesis (`framework/verification_scope.md` §Final synthesis) retains or merges findings, it may raise a retained finding's canonical severity conservatively, and it may lower a retained finding's grade only through the evidence-backed regrade of `framework/severity_policy.md` §9.4; counts and blocking derive from the canonical severities (see `framework/severity_policy.md`).
+==ATOM_END:finding_severity_ownership==
+
 ## Output Format
 
 ==ATOM_BEGIN:report_skeleton==
 ## Unified Report Skeleton
-
-### Finding severity ownership
-
-Each finding's `[{severity}]` is assigned by the session that raises the finding. When the final synthesis (`framework/verification_scope.md` §Final synthesis) retains or merges findings, it may raise a retained finding's canonical severity conservatively, and it may lower a retained finding's grade only through the evidence-backed regrade of `framework/severity_policy.md` §9.4; counts and blocking derive from the canonical severities (see `framework/severity_policy.md`).
 
 ### Report skeleton and field definitions
 
@@ -384,8 +387,6 @@ A quality-gate run is complete only when its result is persisted and visible to 
 ==ATOM_END:report_skeleton==
 
 ### Body format (verify)
-
-The `[P0|P1|P2|P3]` on MISMATCH lines is the severity assigned by the session that raises the finding and carried in the MISMATCH block's own `Severity:` line. Deterministic Step 1 table rows keep their contract-decided grade; the final synthesis may raise a retained finding's canonical severity conservatively, and may lower a retained finding's grade only through the §9.4 evidence-backed regrade of `framework/severity_policy.md` §9.
 
 #### Lens Body Skeletons
 
