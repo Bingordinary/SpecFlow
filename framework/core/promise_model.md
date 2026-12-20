@@ -64,7 +64,13 @@ Consumers depend on promises, not on units, files, acceptance items, or code.
 Contract closure compares promise fingerprints, and the validate and verify
 gate caches bind the same fingerprints: a consumer's cache is invalidated by a
 provider contract change, not by a provider narrative, acceptance-item, test,
-or evidence-record edit.
+or evidence-record edit. The same contract-level boundary governs an
+in-flight gate run: a provider unit main-spec read ref in the run snapshot,
+its session submission pins, and its pending judgment pins are verified by the
+consumed promise fingerprints in the run's target promise scope, never by the
+provider file's whole-file bytes; a narrative, acceptance-item, or
+unconsumed-promise edit does not drift the run, while a consumed contract
+change does.
 
 ### Why there is no second format
 

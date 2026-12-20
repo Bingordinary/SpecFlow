@@ -364,7 +364,7 @@ func buildGateMission(root string, run *gaterun.Run, spec *gaterun.SessionSpec, 
 		CheckKeys:        append([]string{}, spec.CheckKeys...),
 		Relationships:    append([]string{}, spec.Relationships...),
 		ReadRefs:         append([]string{}, spec.ReadRefs...),
-		ReadInputs:       missionInputs(run, spec),
+		ReadInputs:       missionInputs(root, run, spec),
 		DependsOn:        append([]string{}, spec.DependsOn...),
 		Context:          append([]string{}, spec.Context...),
 		ScanRows:         append([]string{}, spec.ScanRows...),
@@ -749,10 +749,10 @@ func joinSortedPairs(values map[string]string) string {
 	return strings.Join(pairs, ", ")
 }
 
-func missionInputs(run *gaterun.Run, spec *gaterun.SessionSpec) []missionReadInput {
+func missionInputs(root string, run *gaterun.Run, spec *gaterun.SessionSpec) []missionReadInput {
 	refs := make(map[string]missionReadInput)
 	for _, ref := range run.Refs {
-		refs[ref.Ref] = missionReadInput{Ref: ref.Ref, Resolved: ref.Resolved}
+		refs[ref.Ref] = missionReadInput{Ref: ref.Ref, Resolved: ref.ResolvedPathAt(root)}
 	}
 	for _, surface := range run.Surfaces {
 		for _, entry := range surface.Entries {

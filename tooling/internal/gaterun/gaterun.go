@@ -128,6 +128,14 @@ const (
 	// sessions.
 	SourceDerivedAffects = "derived_affects"
 
+	// RefPinPromises marks a provider unit main-spec reference whose snapshot
+	// identity is the consumed promise contract fingerprints, not the provider
+	// file bytes. RefPinNone marks a read-only comparison input (the published
+	// stable provider copy on a candidate validate) that carries no snapshot
+	// identity at all. An empty PinMode is the ordinary whole-file pin.
+	RefPinPromises = "promises"
+	RefPinNone     = "none"
+
 	runStateDir     = "meta/gate_runs"
 	timestampLayout = "2006-01-02T15:04:05Z"
 	mutationLockDir = "meta"
@@ -135,15 +143,28 @@ const (
 	mutationTimeout = 30 * time.Second
 )
 
+// SnapshotPromisePin is one consumed provider promise contract in a run
+// snapshot: the promise id and its fingerprint in the run's promise scope.
+type SnapshotPromisePin struct {
+	ID          string `json:"id"`
+	Fingerprint string `json:"fingerprint"`
+}
+
 // Ref is one snapshot entry resolved by name or by physical path: the logical
 // spelling (or physical repo-relative path), the applicable file it resolves
-// to ("" when a logical reference resolves to no file), and the resolved
-// file's whole-file hash ("" when the file does not exist).
+// to ("" when a logical reference resolves to no file), and its snapshot
+// identity. An ordinary entry is pinned by the resolved file's whole-file
+// hash ("" when the file does not exist). A promise-governed provider ref is
+// pinned by PromisePins in PromiseScope instead, and a read-only comparison
+// ref (PinMode RefPinNone) carries no snapshot identity.
 type Ref struct {
-	Ref      string `json:"ref"`
-	Resolved string `json:"resolved"`
-	Hash     string `json:"hash"`
-	Source   string `json:"source"`
+	Ref          string               `json:"ref"`
+	Resolved     string               `json:"resolved"`
+	Hash         string               `json:"hash"`
+	Source       string               `json:"source"`
+	PinMode      string               `json:"pin_mode,omitempty"`
+	PromiseScope string               `json:"promise_scope,omitempty"`
+	PromisePins  []SnapshotPromisePin `json:"promise_pins,omitempty"`
 }
 
 // Entry is one file inside a code surface directory.
@@ -1596,10 +1617,15 @@ func Compare(repoRoot string, run *Run) ([]string, error) {
 type SnapshotDrift struct {
 	// Drifted lists the canonical declarations (logical refs and snapshot
 	// paths) whose recorded content is no longer current: a modified hash, a
-	// moved layer resolution, or a recorded file that disappeared. These are
-	// the declarations the coverage read sets intersect to compute which
-	// judgments a finalize salvage must invalidate.
+	// moved layer resolution, a recorded file that disappeared, or a provider
+	// contract pin whose consumed promise moved. These are the declarations the
+	// coverage read sets intersect to compute which judgments a finalize
+	// salvage must invalidate.
 	Drifted []string
+	// ChangedPromises lists the consumed provider promise ids whose contract
+	// fingerprints changed since gate-plan. They let salvage attribute a
+	// provider change to the checks/objects that actually read that promise.
+	ChangedPromises []string
 	// Divergences lists every divergence line (sorted), structural ones
 	// included.
 	Divergences []string
@@ -1618,6 +1644,15 @@ func (d SnapshotDrift) DriftedSet() map[string]bool {
 	set := make(map[string]bool, len(d.Drifted))
 	for _, decl := range d.Drifted {
 		set[decl] = true
+	}
+	return set
+}
+
+// ChangedPromiseSet returns the moved provider promise ids as a set.
+func (d SnapshotDrift) ChangedPromiseSet() map[string]bool {
+	set := make(map[string]bool, len(d.ChangedPromises))
+	for _, id := range d.ChangedPromises {
+		set[id] = true
 	}
 	return set
 }
@@ -1690,8 +1725,8 @@ func CompareDetailed(repoRoot string, run *Run) (SnapshotDrift, error) {
 			derivedStoredSurfaces = append(derivedStoredSurfaces, surface)
 		}
 	}
-	refLines, refDrift, refStructural := diffRefs(derivedStoredRefs, refs)
-	inputLines, inputDrift, inputStructural := diffRefs(inputStoredRefs, inputCurrentRefs)
+	refLines, refDrift, refPromises, refStructural := diffRefs(derivedStoredRefs, refs)
+	inputLines, inputDrift, inputPromises, inputStructural := diffRefs(inputStoredRefs, inputCurrentRefs)
 	surfaceLines, surfaceDrift, surfaceStructural := diffSurfaces(derivedStoredSurfaces, surfaces)
 	inputSurfaceLines, inputSurfaceDrift, inputSurfaceStructural := diffSurfaces(inputStoredSurfaces, inputCurrentSurfaces)
 	drift.Divergences = append(drift.Divergences, refLines...)
@@ -1702,9 +1737,13 @@ func CompareDetailed(repoRoot string, run *Run) (SnapshotDrift, error) {
 	drift.Drifted = append(drift.Drifted, inputDrift...)
 	drift.Drifted = append(drift.Drifted, surfaceDrift...)
 	drift.Drifted = append(drift.Drifted, inputSurfaceDrift...)
+	drift.ChangedPromises = append(drift.ChangedPromises, refPromises...)
+	drift.ChangedPromises = append(drift.ChangedPromises, inputPromises...)
 	drift.Structural = refStructural || inputStructural || surfaceStructural || inputSurfaceStructural
 	sort.Strings(drift.Divergences)
 	sort.Strings(drift.Drifted)
+	sort.Strings(drift.ChangedPromises)
+	drift.ChangedPromises = dedupeStrings(drift.ChangedPromises)
 	return drift, nil
 }
 
@@ -1764,24 +1803,85 @@ func (r *Run) AllowsDeclaration(repoRoot, declared string) bool {
 	return ok
 }
 
-// SnapshotHash returns the plan-time whole-file hash for one declaration.
-// It is the evidence-assembly boundary: callers that read a file later must
-// prove that the bytes they used still have this identity before publishing
-// evidence derived from them.
-func (r *Run) SnapshotHash(repoRoot, declared string) (string, bool) {
+// SnapshotRef returns the snapshot entry for one declaration: a logical
+// reference matches by name, a physical path by canonical path. Promise-
+// governed and read-only-comparison entries are included with their role.
+func (r *Run) SnapshotRef(repoRoot, declared string) (Ref, bool) {
 	canonical := canonicalPath(repoRoot, declared)
 	if isLogicalRef(canonical) {
 		for _, ref := range r.Refs {
 			if isLogicalRef(ref.Ref) && ref.Ref == canonical {
-				return ref.Hash, true
+				return ref, true
 			}
 		}
-		return "", false
+		return Ref{}, false
 	}
 	for _, ref := range r.Refs {
 		if !isLogicalRef(ref.Ref) && ref.Ref == canonical {
-			return ref.Hash, true
+			return ref, true
 		}
+	}
+	return Ref{}, false
+}
+
+// SnapshotPromisePinFor returns the plan-time snapshot pin for one consumed
+// provider promise id, together with the promise scope it was recorded in.
+func (r *Run) SnapshotPromisePinFor(promiseID string) (SnapshotPromisePin, string, bool) {
+	for _, ref := range r.Refs {
+		if ref.PinMode != RefPinPromises {
+			continue
+		}
+		for _, pin := range ref.PromisePins {
+			if pin.ID != promiseID {
+				continue
+			}
+			scope := ref.PromiseScope
+			if scope == "" {
+				scope = specvalidation.PromiseScopeForLayer(r.Target)
+			}
+			return pin, scope, true
+		}
+	}
+	return SnapshotPromisePin{}, "", false
+}
+
+// SnapshotPromisePins returns every plan-time provider promise pin in the run
+// snapshot, sorted by id.
+func (r *Run) SnapshotPromisePins() []SnapshotPromisePin {
+	seen := map[string]bool{}
+	var out []SnapshotPromisePin
+	for _, ref := range r.Refs {
+		if ref.PinMode != RefPinPromises {
+			continue
+		}
+		for _, pin := range ref.PromisePins {
+			if seen[pin.ID] {
+				continue
+			}
+			seen[pin.ID] = true
+			out = append(out, pin)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// SnapshotHash returns the plan-time whole-file hash for one declaration.
+// It is the evidence-assembly boundary: callers that read a file later must
+// prove that the bytes they used still have this identity before publishing
+// evidence derived from them. A promise-governed or read-only-comparison
+// entry has no whole-file identity: it is reported as present with an empty
+// hash, and callers that require a whole-file pin must reject it.
+func (r *Run) SnapshotHash(repoRoot, declared string) (string, bool) {
+	if ref, ok := r.SnapshotRef(repoRoot, declared); ok {
+		if ref.PinMode == RefPinPromises || ref.PinMode == RefPinNone {
+			return "", true
+		}
+		return ref.Hash, true
+	}
+	canonical := canonicalPath(repoRoot, declared)
+	if isLogicalRef(canonical) {
+		return "", false
 	}
 	for _, surface := range r.Surfaces {
 		for _, entry := range surface.Entries {
@@ -1845,11 +1945,49 @@ func (d *Derivation) derive(gate, targetKind, targetName, target string) ([]Ref,
 	return refs, surfaces, nil
 }
 
+// providerPromisePins maps each provider unit named by content's promise
+// depends_on edges to the consumed promise contracts and their fingerprints in
+// the run's target promise scope. Provider evidence records are not pinned:
+// they are explanatory support truth, not contract.
+func providerPromisePins(repoRoot, content, target, self string) (map[string][]SnapshotPromisePin, error) {
+	deps := specvalidation.PromiseDependencyIDs(content)
+	if len(deps) == 0 {
+		return map[string][]SnapshotPromisePin{}, nil
+	}
+	scope := specvalidation.PromiseScopeForLayer(target)
+	current, issues := specvalidation.PromiseFingerprintsForScope(repoRoot, scope)
+	if len(issues) > 0 {
+		return nil, fmt.Errorf("promise graph: %s", strings.Join(issues, "; "))
+	}
+	byProvider := map[string][]SnapshotPromisePin{}
+	for _, dep := range deps {
+		provider := specvalidation.PromiseProvider(dep)
+		if provider == "" {
+			return nil, fmt.Errorf("promise dependency %q has no provider unit", dep)
+		}
+		if provider == self {
+			continue
+		}
+		fingerprint, ok := current[dep]
+		if !ok {
+			return nil, fmt.Errorf("promise dependency %q is unresolved in %s scope", dep, scope)
+		}
+		byProvider[provider] = append(byProvider[provider], SnapshotPromisePin{ID: dep, Fingerprint: fingerprint})
+	}
+	for provider := range byProvider {
+		pins := byProvider[provider]
+		sort.Slice(pins, func(i, j int) bool { return pins[i].ID < pins[j].ID })
+		byProvider[provider] = pins
+	}
+	return byProvider, nil
+}
+
 // appendUnitProviderRefs adds a provider unit's main spec to a gate read
 // surface. The provider set is derived from promise depends_on by
-// specvalidation.PromiseProviderUnits. Provider evidence records are not added: they
-// are explanatory support truth, not contract, so a consumer does not read
-// them and their edits cannot stale the consumer's gate.
+// specvalidation.PromiseProviderUnits. The ref remains readable by sessions,
+// but its snapshot identity is the consumed promise contracts (pins), not the
+// provider file bytes: a narrative, acceptance-item, or unconsumed-promise edit
+// is not a consumer input change.
 //
 // The reference is layer-scoped: a candidate run resolves the provider in the
 // current layer (candidate preferred, stable fallback) as a logical ref, while
@@ -1857,11 +1995,35 @@ func (d *Derivation) derive(gate, targetKind, targetName, target string) ([]Ref,
 // confirmation must read stable truth — a candidate draft of the provider must
 // not enter it — and the run then records the same layer's fingerprints (see
 // `framework/core/promise_model.md` §Layer resolution).
-func appendUnitProviderRefs(repoRoot string, refs []Ref, unit, target string) ([]Ref, error) {
+func appendUnitProviderRefs(repoRoot string, refs []Ref, unit string, pins []SnapshotPromisePin, target string) ([]Ref, error) {
+	scope := specvalidation.PromiseScopeForLayer(target)
+	pinCopy := append([]SnapshotPromisePin(nil), pins...)
 	if target == TargetStable {
-		return append(refs, physicalRef(repoRoot, specpaths.StableUnitSpecFileRef(unit), SourceDerived)), nil
+		rel := canonicalPath(repoRoot, specpaths.StableUnitSpecFileRef(unit))
+		if !fileExists(filepath.Join(repoRoot, filepath.FromSlash(rel))) {
+			return nil, fmt.Errorf("provider unit %q stable spec %s does not exist", unit, rel)
+		}
+		return append(refs, Ref{
+			Ref: rel, Resolved: rel, Source: SourceDerived,
+			PinMode: RefPinPromises, PromiseScope: scope, PromisePins: pinCopy,
+		}), nil
 	}
-	return append(refs, logicalUnitRef(repoRoot, unit, SourceDerived)), nil
+	key := "unit:" + unit
+	resolved := resolveLogical(repoRoot, key)
+	if resolved == "" {
+		return nil, fmt.Errorf("provider unit %q logical reference resolves to no file", unit)
+	}
+	return append(refs, Ref{
+		Ref: key, Resolved: resolved, Source: SourceDerived,
+		PinMode: RefPinPromises, PromiseScope: scope, PromisePins: pinCopy,
+	}), nil
+}
+
+// comparisonRef is a read-only comparison input: session read refs may name
+// it, but it carries no snapshot identity and never makes a run drift.
+func comparisonRef(repoRoot, rel string) Ref {
+	canonical := canonicalPath(repoRoot, rel)
+	return Ref{Ref: canonical, Resolved: canonical, Source: SourceDerived, PinMode: RefPinNone}
 }
 
 // deriveUnitValidate resolves a validate unit run's inputs: the unit's own
@@ -1890,11 +2052,15 @@ func deriveUnitValidate(repoRoot, unitName, target string) ([]Ref, error) {
 	for _, evidenceFile := range evidenceFiles {
 		refs = append(refs, physicalRef(repoRoot, evidenceFile, SourceDerived))
 	}
+	providerPins, err := providerPromisePins(repoRoot, content, target, unitName)
+	if err != nil {
+		return nil, err
+	}
 	for _, provider := range specvalidation.PromiseProviderUnits(content) {
 		if provider == unitName {
 			continue
 		}
-		refs, err = appendUnitProviderRefs(repoRoot, refs, provider, target)
+		refs, err = appendUnitProviderRefs(repoRoot, refs, provider, providerPins[provider], target)
 		if err != nil {
 			return nil, err
 		}
@@ -1902,13 +2068,13 @@ func deriveUnitValidate(repoRoot, unitName, target string) ([]Ref, error) {
 		// the contract it published. When the provider has a candidate, the
 		// logical ref above resolves that candidate, so add the published
 		// stable main spec as read-only comparison evidence. It is not a
-		// promise dependency pin: the current-layer pin stays the contract
-		// dependency, and a provider narrative edit must not stale the
+		// promise dependency pin: the current-layer contract pin above stays
+		// the dependency, and a provider narrative edit must not drift the
 		// consumer. See framework/unit_validate_checklist.md Check 7.
 		if target != TargetStable && fileExists(filepath.Join(repoRoot, filepath.FromSlash(specpaths.CandidateUnitSpecFileRef(provider)))) {
 			stable := specpaths.StableUnitSpecFileRef(provider)
 			if fileExists(filepath.Join(repoRoot, filepath.FromSlash(stable))) {
-				refs = append(refs, physicalRef(repoRoot, stable, SourceDerived))
+				refs = append(refs, comparisonRef(repoRoot, stable))
 			}
 		}
 	}
@@ -1971,11 +2137,15 @@ func (d *Derivation) deriveUnitCodeGate(unitName, target string) ([]Ref, []Surfa
 	for _, evidenceFile := range evidenceFiles {
 		refs = append(refs, physicalRef(repoRoot, evidenceFile, SourceDerived))
 	}
+	providerPins, err := providerPromisePins(repoRoot, content, target, unitName)
+	if err != nil {
+		return nil, nil, err
+	}
 	for _, provider := range specvalidation.PromiseProviderUnits(content) {
 		if provider == unitName {
 			continue
 		}
-		refs, err = appendUnitProviderRefs(repoRoot, refs, provider, target)
+		refs, err = appendUnitProviderRefs(repoRoot, refs, provider, providerPins[provider], target)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -2224,7 +2394,9 @@ func LogicalRuleRefForPath(p string) (string, bool) {
 // refreshRef re-resolves a ref against the current filesystem: logical unit
 // and bound-rule references resolve current-layer, logical global-rule
 // references resolve stable-only, and physical references resolve to their own
-// path. Returns the ref with Resolved/Hash updated; Source is preserved.
+// path. Returns the ref with Resolved and its snapshot identity updated; Source
+// and PinMode are preserved. A promise-governed ref refreshes the fingerprints
+// of its pinned promise ids; a read-only comparison ref carries no identity.
 func refreshRef(repoRoot string, ref Ref) Ref {
 	if isLogicalRef(ref.Ref) {
 		ref.Resolved = resolveLogical(repoRoot, ref.Ref)
@@ -2233,12 +2405,47 @@ func refreshRef(repoRoot string, ref Ref) Ref {
 		ref.Resolved = ref.Ref
 	}
 	ref.Hash = ""
-	if ref.Resolved != "" {
-		if hash, err := specpaths.FileHash(filepath.Join(repoRoot, filepath.FromSlash(ref.Resolved))); err == nil {
-			ref.Hash = hash
+	switch ref.PinMode {
+	case RefPinPromises:
+		scope := ref.PromiseScope
+		if scope == "" {
+			scope = specvalidation.PromiseScopeAll
+		}
+		current, issues := specvalidation.PromiseFingerprintsForScope(repoRoot, scope)
+		if len(issues) == 0 {
+			for i, pin := range ref.PromisePins {
+				if fp, ok := current[pin.ID]; ok {
+					ref.PromisePins[i].Fingerprint = fp
+				} else {
+					ref.PromisePins[i].Fingerprint = ""
+				}
+			}
+		}
+	case RefPinNone:
+		ref.PromisePins = nil
+	default:
+		if ref.Resolved != "" {
+			if hash, err := specpaths.FileHash(filepath.Join(repoRoot, filepath.FromSlash(ref.Resolved))); err == nil {
+				ref.Hash = hash
+			}
 		}
 	}
 	return ref
+}
+
+// ResolvedPathAt returns the ref's current display/resolution path: a logical
+// reference resolves against the current workspace (current-layer unit and
+// bound-rule semantics, stable-only global rules), while a physical reference
+// keeps its recorded path. Mission rendering uses this so a layer move that the
+// snapshot correctly treats as non-drift does not leave read inputs pointing at
+// the retired layer path.
+func (ref Ref) ResolvedPathAt(repoRoot string) string {
+	if isLogicalRef(ref.Ref) {
+		if resolved := resolveLogical(repoRoot, ref.Ref); resolved != "" {
+			return resolved
+		}
+	}
+	return ref.Resolved
 }
 
 // resolveLogical resolves a logical reference to its applicable repo-relative
@@ -2271,24 +2478,88 @@ func resolveLogical(repoRoot, ref string) string {
 // ------------------------------------------------------------
 
 // diffRefs compares stored snapshot refs against their re-resolved current
-// state. It returns the divergence lines, the drifted declarations (a
-// modified hash or a moved layer resolution — content drift a salvage can
-// attribute to coverage keys), and whether the surface shape changed
-// (structural).
-func diffRefs(stored, current []Ref) ([]string, []string, bool) {
+// state. It returns the divergence lines, the drifted declarations (content
+// drift a salvage can attribute to coverage keys), the moved provider promise
+// ids, and whether the surface shape changed (structural). A read-only
+// comparison ref (PinMode RefPinNone) is ignored: it carries no snapshot
+// identity. A promise-governed provider ref compares its consumed promise
+// fingerprints, not the provider file bytes; a layer move with the same
+// contracts is not a divergence, while a consumed promise advancing or
+// disappearing on the ref is a structural divergence (the pin-set shape changed
+// and salvage cannot supply a plan-time fingerprint for an unpinned contract).
+func diffRefs(stored, current []Ref) ([]string, []string, []string, bool) {
 	currentByRef := make(map[string]Ref, len(current))
 	for _, ref := range current {
+		if ref.PinMode == RefPinNone {
+			continue
+		}
 		currentByRef[ref.Ref] = ref
 	}
 	storedByRef := make(map[string]Ref, len(stored))
-	var out, drifted []string
+	var out, drifted, changedPromises []string
 	structural := false
 	for _, ref := range stored {
+		if ref.PinMode == RefPinNone {
+			continue
+		}
 		storedByRef[ref.Ref] = ref
 		now, ok := currentByRef[ref.Ref]
 		if !ok {
 			out = append(out, fmt.Sprintf("input removed: %s", ref.Ref))
 			structural = true
+			continue
+		}
+		if ref.PinMode == RefPinPromises || now.PinMode == RefPinPromises {
+			if ref.PinMode != now.PinMode {
+				out = append(out, fmt.Sprintf("input role changed: %s", ref.Ref))
+				structural = true
+				continue
+			}
+			storedPins := map[string]string{}
+			for _, pin := range ref.PromisePins {
+				storedPins[pin.ID] = pin.Fingerprint
+			}
+			nowPins := map[string]string{}
+			for _, pin := range now.PromisePins {
+				nowPins[pin.ID] = pin.Fingerprint
+			}
+			if !maps.Equal(storedPins, nowPins) {
+				union := map[string]bool{}
+				for id := range storedPins {
+					union[id] = true
+				}
+				for id := range nowPins {
+					union[id] = true
+				}
+				var ids []string
+				for id := range union {
+					ids = append(ids, id)
+				}
+				sort.Strings(ids)
+				promiseDrift := false
+				for _, id := range ids {
+					was, had := storedPins[id]
+					nowFP, has := nowPins[id]
+					switch {
+					case had && has && was == nowFP:
+						continue
+					case !had:
+						out = append(out, fmt.Sprintf("provider promise added: %s", id))
+						structural = true
+					case !has:
+						out = append(out, fmt.Sprintf("provider promise removed: %s", id))
+						structural = true
+					default:
+						out = append(out, fmt.Sprintf("provider promise contract changed: %s", id))
+						changedPromises = append(changedPromises, id)
+						promiseDrift = true
+					}
+				}
+				if promiseDrift {
+					drifted = append(drifted, ref.Ref)
+				}
+				continue
+			}
 			continue
 		}
 		if now.Resolved != ref.Resolved {
@@ -2302,12 +2573,15 @@ func diffRefs(stored, current []Ref) ([]string, []string, bool) {
 		}
 	}
 	for _, ref := range current {
+		if ref.PinMode == RefPinNone {
+			continue
+		}
 		if _, ok := storedByRef[ref.Ref]; !ok {
 			out = append(out, fmt.Sprintf("input added: %s", ref.Ref))
 			structural = true
 		}
 	}
-	return out, drifted, structural
+	return out, drifted, dedupeStrings(changedPromises), structural
 }
 
 func diffSurfaces(stored, current []Surface) ([]string, []string, bool) {

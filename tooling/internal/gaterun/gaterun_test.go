@@ -120,7 +120,6 @@ func TestOpenDerivesUnitValidateSurface(t *testing.T) {
 	}
 	for _, want := range []string{
 		"docs/specs/units/candidate/unit_auth.md",
-		"unit:dep",
 		"rule:b_rule_x",
 		"rule:g_rule_repo",
 	} {
@@ -129,8 +128,15 @@ func TestOpenDerivesUnitValidateSurface(t *testing.T) {
 			t.Fatalf("expected derived ref %q, got %+v", want, run.Refs)
 		}
 		if ref.Hash == "" {
-			t.Fatalf("expected a hash for %q", want)
+			t.Fatalf("expected a whole-file hash for %q", want)
 		}
+	}
+	provider, ok := refByRef(run, "unit:dep")
+	if !ok {
+		t.Fatalf("expected the provider promise ref unit:dep, got %+v", run.Refs)
+	}
+	if provider.PinMode != RefPinPromises || provider.Hash != "" || len(provider.PromisePins) != 1 || provider.PromisePins[0].ID != "dep.core" || provider.PromisePins[0].Fingerprint == "" {
+		t.Fatalf("provider ref must be pinned by the consumed promise contract, got %+v", provider)
 	}
 	// Issue #69: affects.files are verify inputs; they never join the validate
 	// input surface or any validate session's read refs.
@@ -731,7 +737,8 @@ func TestCompareDetectsRefDivergences(t *testing.T) {
 	}
 	mustContain(t, divergences, "input added: rule:g_rule_new")
 
-	// A dependency unit's layer resolution moves.
+	// A dependency unit's layer resolution moves with its contract unchanged:
+	// the provider is promise-governed, so a promotion is not a drift.
 	run3, err := open(t, repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, nil, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -742,7 +749,17 @@ func TestCompareDetectsRefDivergences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustContain(t, divergences, "layer resolution changed: unit:dep")
+	if len(divergences) != 0 {
+		t.Fatalf("a provider layer move with an unchanged contract must not drift: %v", divergences)
+	}
+
+	// A consumed provider promise contract change is a divergence.
+	writeFile(t, repoRoot, "docs/specs/units/stable/unit_dep.md", strings.Replace(unitSpec("dep", "none", "none", "src", ""), "{invariants: [core]}", "{invariants: [core changed]}", 1))
+	divergences, err = Compare(repoRoot, run3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, divergences, "provider promise contract changed: dep.core")
 }
 
 func TestCompareTracksOnlyStableGlobalRules(t *testing.T) {

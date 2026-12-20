@@ -171,7 +171,7 @@ func finalizeGateRun(absRoot, runID, now string, stdout io.Writer) error {
 		if run.Mode != gaterun.ModeFull || drift.Structural {
 			return rejectSnapshotDivergence(absRoot, run, drift.Divergences)
 		}
-		salvage = newRunSalvage(drift.DriftedSet())
+		salvage = newRunSalvage(drift)
 	}
 
 	outcome, err := deriveGateOutcome(run, reports)
@@ -304,7 +304,7 @@ func finalizeGateRun(absRoot, runID, now string, stdout io.Writer) error {
 	if run.TargetKind == gaterun.TargetKindUnit {
 		pinFormat = validationcache.PromisePinFormat
 		if run.Gate == gaterun.GateValidate {
-			pins, pinErr := prepareValidatePromisePins(absRoot, run, drifted)
+			pins, pinErr := prepareValidatePromisePins(absRoot, run)
 			if pinErr != nil {
 				// A pass cache's pins are a freshness requirement: without them
 				// the cache cannot prove its provider contracts. A failure
@@ -412,6 +412,9 @@ func finalizeGateRun(absRoot, runID, now string, stdout io.Writer) error {
 		}
 		for decl := range drift.DriftedSet() {
 			salvage.drift[decl] = true
+		}
+		for id := range drift.ChangedPromiseSet() {
+			salvage.changedPromises[id] = true
 		}
 	}
 	if salvage != nil {
@@ -529,26 +532,6 @@ func salvagedFingerprint(snapshotHash string) string {
 	return salvagedFingerprintMark + snapshotHash
 }
 
-// salvagedPin returns the pin for a provider whose spec drifted mid-run. The
-// run read the provider spec's plan-time bytes; the current promise
-// fingerprints are computed from post-drift content, so recording them would
-// claim a contract the run never read. The pin carries the plan-time
-// whole-file hash under the salvage mark instead.
-func salvagedPin(absRoot string, run *gaterun.Run, drifted map[string]bool, dep, provider string) (validationcache.PromisePin, bool, error) {
-	want := "unit:" + provider
-	if run.Target == gaterun.TargetStable {
-		want = specpaths.StableUnitSpecFileRef(provider)
-	}
-	if !driftedDecl(absRoot, drifted, want) {
-		return validationcache.PromisePin{}, false, nil
-	}
-	hash, ok := run.SnapshotHash(absRoot, want)
-	if !ok || hash == "" {
-		return validationcache.PromisePin{}, false, fmt.Errorf("salvage: drifted provider ref %s has no plan-time snapshot hash", want)
-	}
-	return validationcache.PromisePin{ID: dep, Fingerprint: salvagedFingerprint(hash)}, true, nil
-}
-
 // driftedDecl reports whether a declaration is in the run's drift set.
 func driftedDecl(absRoot string, drifted map[string]bool, declared string) bool {
 	if len(drifted) == 0 {
@@ -567,8 +550,9 @@ func driftedDecl(absRoot string, drifted map[string]bool, declared string) bool 
 // provider promises it read, a stable confirmation verifies against the
 // published stable provider promises. Provider fingerprints and the input
 // surface check use the same layer, so a recorded pin is always a contract the
-// run actually read — a drifted provider records the salvage mark instead of a
-// post-drift fingerprint.
+// run actually read; a provider promise whose contract moved mid-run records
+// the salvage mark instead of a post-drift fingerprint, while an unchanged
+// sibling keeps its exact pin.
 func preparePromiseState(absRoot string, run *gaterun.Run, result string, drifted map[string]bool) (*validationcache.PromiseStateFile, string, error) {
 	if run.Gate != gaterun.GateVerify || run.TargetKind != gaterun.TargetKindUnit || result != "pass" {
 		return nil, "", nil
@@ -664,18 +648,19 @@ func preparePromiseState(absRoot string, run *gaterun.Run, result string, drifte
 			if !runHasProviderRef(run, provider) {
 				return nil, "", fmt.Errorf("promise state: dependency %q provider %q is not in the verify input surface — re-plan the verify run so it reads the dependency", dep, provider)
 			}
-			if pin, salvaged, err := salvagedPin(absRoot, run, drifted, dep, provider); err != nil {
-				return nil, "", err
-			} else if salvaged {
-				state.Pins = append(state.Pins, pin)
-				pins[dep] = true
-				continue
+			snapPin, _, ok := run.SnapshotPromisePinFor(dep)
+			if !ok {
+				return nil, "", fmt.Errorf("promise state: dependency %q provider %q has no plan-time promise pin in the verify input surface — re-plan the verify run", dep, provider)
 			}
 			fingerprint, ok := current[dep]
 			if !ok {
 				return nil, "", fmt.Errorf("promise state: dependency %q is missing from the %s layer", dep, run.Target)
 			}
-			state.Pins = append(state.Pins, validationcache.PromisePin{ID: dep, Fingerprint: fingerprint})
+			if fingerprint != snapPin.Fingerprint {
+				state.Pins = append(state.Pins, validationcache.PromisePin{ID: dep, Fingerprint: salvagedFingerprint(snapPin.Fingerprint)})
+			} else {
+				state.Pins = append(state.Pins, validationcache.PromisePin{ID: dep, Fingerprint: snapPin.Fingerprint})
+			}
 			pins[dep] = true
 		}
 	}
@@ -694,10 +679,11 @@ func preparePromiseState(absRoot string, run *gaterun.Run, result string, drifte
 // longer stales the consumer. On a failure record the same snapshot is the
 // repair attribution surface: the next repair uses it to distinguish a
 // provider narrative edit from a contract change and to re-run the objects
-// that read the changed provider promise. A provider that is not in the run's
-// input surface cannot be pinned: the run did not read it. A drifted provider
-// records the salvage mark instead of a post-drift fingerprint.
-func prepareValidatePromisePins(absRoot string, run *gaterun.Run, drifted map[string]bool) ([]validationcache.PromisePin, error) {
+// that read the changed provider promise. The pins come from the run's
+// plan-time snapshot; a provider promise whose fingerprint moved mid-run
+// records the salvage mark instead of a post-drift fingerprint, while an
+// unchanged sibling keeps its exact plan-time pin.
+func prepareValidatePromisePins(absRoot string, run *gaterun.Run) ([]validationcache.PromisePin, error) {
 	relPath := specpaths.CandidateUnitSpecFileRef(run.TargetName)
 	if run.Target == gaterun.TargetStable {
 		relPath = specpaths.StableUnitSpecFileRef(run.TargetName)
@@ -721,17 +707,19 @@ func prepareValidatePromisePins(absRoot string, run *gaterun.Run, drifted map[st
 		if !runHasProviderRef(run, provider) {
 			return nil, fmt.Errorf("promise pins: dependency %q provider %q is not in the validate input surface — re-plan the validate run so it reads the dependency", id, provider)
 		}
-		if pin, salvaged, err := salvagedPin(absRoot, run, drifted, id, provider); err != nil {
-			return nil, err
-		} else if salvaged {
-			pins = append(pins, pin)
-			continue
+		snapPin, _, ok := run.SnapshotPromisePinFor(id)
+		if !ok {
+			return nil, fmt.Errorf("promise pins: dependency %q provider %q has no plan-time promise pin in the validate input surface — re-plan the validate run so it reads the dependency", id, provider)
 		}
 		fingerprint, ok := current[id]
 		if !ok {
 			return nil, fmt.Errorf("promise pins: dependency %q is unresolved in the %s layer", id, run.Target)
 		}
-		pins = append(pins, validationcache.PromisePin{ID: id, Fingerprint: fingerprint})
+		if fingerprint != snapPin.Fingerprint {
+			pins = append(pins, validationcache.PromisePin{ID: id, Fingerprint: salvagedFingerprint(snapPin.Fingerprint)})
+			continue
+		}
+		pins = append(pins, validationcache.PromisePin{ID: id, Fingerprint: snapPin.Fingerprint})
 	}
 	return pins, nil
 }
@@ -1288,6 +1276,13 @@ func deriveCrossOutcome(run *gaterun.Run, reports []reportRef, cross *reportRef,
 func evidenceSnapshotDivergences(absRoot string, run *gaterun.Run, entries []validationcache.FileEntry) []string {
 	var divergences []string
 	for _, entry := range entries {
+		if ref, ok := run.SnapshotRef(absRoot, entry.Path); ok && (ref.PinMode == gaterun.RefPinPromises || ref.PinMode == gaterun.RefPinNone) {
+			// A provider main spec is bound by its consumed promise contract
+			// fingerprints (validated by the snapshot comparison), not its
+			// whole-file hash; a comparison copy is read-only evidence with no
+			// snapshot identity at all.
+			continue
+		}
 		expected, ok := run.SnapshotHash(absRoot, entry.Path)
 		switch {
 		case !ok:
@@ -1321,11 +1316,12 @@ func rejectSnapshotDivergence(absRoot string, run *gaterun.Run, divergences []st
 // attribution needs no judgment, and a verdict whose read surface never
 // contained a drifted file stays valid by construction.
 type runSalvage struct {
-	drift map[string]bool
+	drift           map[string]bool
+	changedPromises map[string]bool
 }
 
-func newRunSalvage(drifted map[string]bool) *runSalvage {
-	return &runSalvage{drift: drifted}
+func newRunSalvage(drift gaterun.SnapshotDrift) *runSalvage {
+	return &runSalvage{drift: drift.DriftedSet(), changedPromises: drift.ChangedPromiseSet()}
 }
 
 // noticeList renders the drifted declarations for the finalize output.
@@ -1338,19 +1334,101 @@ func (s *runSalvage) noticeList() string {
 	return strings.Join(decls, ", ")
 }
 
-// affectedCoverageKeys returns the coverage keys whose read surface
-// intersects the drifted declarations — the judgments the drift can have
+// coverageFileAffected reports whether the coverage key's read surface
+// intersects a non-promise drift declaration. A provider declaration whose
+// change is attributed at promise level is skipped here; when no promise ids
+// were attributed, it stays a conservative coverage-key drift.
+func (s *runSalvage) coverageFileAffected(absRoot string, run *gaterun.Run, ck gaterun.CoverageKey) bool {
+	for _, ref := range gaterun.CoverageReadRefs(absRoot, run, ck) {
+		if !s.drift[gaterun.CanonicalDeclPath(absRoot, ref)] {
+			continue
+		}
+		if snap, ok := run.SnapshotRef(absRoot, ref); ok && snap.PinMode == gaterun.RefPinPromises && len(s.changedPromises) > 0 {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// validateGroupTouchesPromise reports whether any validate object in the
+// coverage group reads one of the changed provider promises.
+func validateGroupTouchesPromise(run *gaterun.Run, ck gaterun.CoverageKey, changed map[string]bool) bool {
+	allowed := map[string]bool{}
+	for _, key := range run.ReportKeys(ck) {
+		allowed[key] = true
+	}
+	for _, object := range run.ValidateObjects {
+		if !allowed[object.Check] {
+			continue
+		}
+		for _, read := range object.Reads {
+			if strings.HasPrefix(read, "provider:") && changed[strings.TrimPrefix(read, "provider:")] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// verifyCoverageTouchesPromise reports whether a verify alignment conclusion
+// depends on one of the changed provider promises. Quality-lens conclusions
+// do not pin provider contracts.
+func verifyCoverageTouchesPromise(absRoot string, run *gaterun.Run, ck gaterun.CoverageKey, changed map[string]bool, specText *string, specLoaded *bool) bool {
+	switch ck.Kind {
+	case gaterun.SessionKindItem, gaterun.SessionKindUnit:
+	default:
+		return false
+	}
+	if !*specLoaded {
+		*specLoaded = true
+		rel := gaterun.TargetMainFile(run)
+		if data, err := os.ReadFile(filepath.Join(absRoot, filepath.FromSlash(rel))); err == nil {
+			*specText = string(data)
+		}
+	}
+	if *specText == "" {
+		return true
+	}
+	var deps []string
+	if ck.Kind == gaterun.SessionKindItem {
+		deps = specvalidation.PromiseDependenciesForItem(*specText, ck.Item)
+	} else {
+		deps = specvalidation.PromiseDependencyIDs(*specText)
+	}
+	for _, dep := range deps {
+		if changed[dep] {
+			return true
+		}
+	}
+	return false
+}
+
+// affectedCoverageKeys returns the coverage keys the drift can have
 // influenced. Nil-safe: a non-salvaged run affects nothing.
 func (s *runSalvage) affectedCoverageKeys(absRoot string, run *gaterun.Run) map[string]bool {
 	affected := map[string]bool{}
 	if s == nil {
 		return affected
 	}
+	var specText string
+	specLoaded := false
 	for _, ck := range run.Coverage {
-		for _, ref := range gaterun.CoverageReadRefs(absRoot, run, ck) {
-			if s.drift[gaterun.CanonicalDeclPath(absRoot, ref)] {
+		if s.coverageFileAffected(absRoot, run, ck) {
+			affected[ck.Key] = true
+			continue
+		}
+		if len(s.changedPromises) == 0 {
+			continue
+		}
+		switch {
+		case run.Gate == gaterun.GateValidate && run.TargetKind == gaterun.TargetKindUnit && ck.Kind == gaterun.SessionKindChecks:
+			if validateGroupTouchesPromise(run, ck, s.changedPromises) {
 				affected[ck.Key] = true
-				break
+			}
+		case run.Gate == gaterun.GateVerify && run.TargetKind == gaterun.TargetKindUnit:
+			if verifyCoverageTouchesPromise(absRoot, run, ck, s.changedPromises, &specText, &specLoaded) {
+				affected[ck.Key] = true
 			}
 		}
 	}
@@ -1358,16 +1436,55 @@ func (s *runSalvage) affectedCoverageKeys(absRoot string, run *gaterun.Run) map[
 }
 
 // invalidatedChecks renders the salvage's machine-owned re-run set: the
-// report keys of every affected coverage key. The recovery plan forces
-// exactly this list (mapped back onto coverage keys) and carries the rest.
+// report keys of every affected coverage key. For a provider contract change a
+// validate check group is narrowed to the checks whose objects actually read
+// the changed promise, so an unrelated check in the same group carries.
+// The recovery plan forces exactly this list and carries the rest.
 func (s *runSalvage) invalidatedChecks(absRoot string, run *gaterun.Run) []string {
 	var keys []string
-	for key := range s.affectedCoverageKeys(absRoot, run) {
-		ck := run.CoverageByKey(key)
-		if ck == nil {
+	for _, ck := range run.Coverage {
+		if s.coverageFileAffected(absRoot, run, ck) {
+			keys = append(keys, run.ReportKeys(ck)...)
 			continue
 		}
-		keys = append(keys, run.ReportKeys(*ck)...)
+		if len(s.changedPromises) == 0 {
+			continue
+		}
+		switch {
+		case run.Gate == gaterun.GateValidate && run.TargetKind == gaterun.TargetKindUnit && ck.Kind == gaterun.SessionKindChecks:
+			allowed := map[string]bool{}
+			for _, key := range run.ReportKeys(ck) {
+				allowed[key] = true
+			}
+			matched := map[string]bool{}
+			for _, object := range run.ValidateObjects {
+				if !allowed[object.Check] {
+					continue
+				}
+				for _, read := range object.Reads {
+					if strings.HasPrefix(read, "provider:") && s.changedPromises[strings.TrimPrefix(read, "provider:")] {
+						matched[object.Check] = true
+						break
+					}
+				}
+			}
+			if len(matched) == 0 && validateGroupTouchesPromise(run, ck, s.changedPromises) {
+				for key := range allowed {
+					matched[key] = true
+				}
+			}
+			for key := range matched {
+				keys = append(keys, key)
+			}
+		case run.Gate == gaterun.GateVerify && run.TargetKind == gaterun.TargetKindUnit:
+			if affected := (func() bool {
+				var specText string
+				specLoaded := false
+				return verifyCoverageTouchesPromise(absRoot, run, ck, s.changedPromises, &specText, &specLoaded)
+			})(); affected {
+				keys = append(keys, run.ReportKeys(ck)...)
+			}
+		}
 	}
 	sort.Strings(keys)
 	deduped := keys[:0]
@@ -1390,6 +1507,12 @@ func (s *runSalvage) invalidatedChecks(absRoot string, run *gaterun.Run) []strin
 func (s *runSalvage) bind(absRoot string, run *gaterun.Run, entries []validationcache.FileEntry) error {
 	for i := range entries {
 		if !s.drift[gaterun.CanonicalDeclPath(absRoot, entries[i].Path)] {
+			continue
+		}
+		if ref, ok := run.SnapshotRef(absRoot, entries[i].Path); ok && (ref.PinMode == gaterun.RefPinPromises || ref.PinMode == gaterun.RefPinNone) {
+			// Provider promise and comparison entries carry no whole-file
+			// snapshot identity; their contract identity is checked through
+			// promise_pins / the snapshot promise comparison.
 			continue
 		}
 		hash, ok := run.SnapshotHash(absRoot, entries[i].Path)
@@ -1440,6 +1563,12 @@ func assembleEntries(absRoot string, run *gaterun.Run) ([]validationcache.FileEn
 			return nil, err
 		}
 		if entry == nil {
+			if snap, ok := run.SnapshotRef(absRoot, ref); ok && snap.PinMode == gaterun.RefPinNone {
+				// A read-only comparison copy carried no snapshot identity; if
+				// it disappeared mid-run it simply leaves the cache's input
+				// surface instead of failing the run.
+				return nil, nil
+			}
 			// The declaration's file is gone (a mid-run removal). The cache's
 			// files list is the plan-time input surface, so the entry keeps
 			// its plan-time identity with an empty chunk sequence: the change

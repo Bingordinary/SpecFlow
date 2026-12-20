@@ -26,14 +26,18 @@ func TestPrepareValidatePromisePinsRecordsRepairSnapshot(t *testing.T) {
 	writePromiseStateUnit(t, root, "auth", "auth.login_api", "", "login")
 	writePromiseStateUnit(t, root, "web", "web.session_api", "auth.login_api", "session")
 
+	fp := promiseFingerprint(t, root, "auth", "auth.login_api")
 	run := &gaterun.Run{
 		Gate:       gaterun.GateValidate,
 		TargetKind: gaterun.TargetKindUnit,
 		TargetName: "web",
 		Target:     "candidate",
-		Refs:       []gaterun.Ref{{Ref: "unit:auth"}},
+		Refs: []gaterun.Ref{{
+			Ref: "unit:auth", PinMode: gaterun.RefPinPromises, PromiseScope: "all",
+			PromisePins: []gaterun.SnapshotPromisePin{{ID: "auth.login_api", Fingerprint: fp}},
+		}},
 	}
-	pins, err := prepareValidatePromisePins(root, run, nil)
+	pins, err := prepareValidatePromisePins(root, run)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +52,11 @@ func TestPreparePromiseStateRecordsOwnAndPins(t *testing.T) {
 	writePromiseStateUnit(t, root, "web", "web.session_api", "auth.login_api", "session")
 
 	run := promiseVerifyRun("web")
-	run.Refs = []gaterun.Ref{{Ref: "unit:auth"}}
+	fp := promiseFingerprint(t, root, "auth", "auth.login_api")
+	run.Refs = []gaterun.Ref{{
+		Ref: "unit:auth", PinMode: gaterun.RefPinPromises, PromiseScope: "all",
+		PromisePins: []gaterun.SnapshotPromisePin{{ID: "auth.login_api", Fingerprint: fp}},
+	}}
 	state, path, err := preparePromiseState(root, run, "pass", nil)
 	if err != nil {
 		t.Fatal(err)

@@ -3147,10 +3147,10 @@ func TestGateRunSalvagesLogicalRefLayerMove(t *testing.T) {
 	grSubmitClarity(t, repoRoot, runID, main)
 	grSubmitOK(t, repoRoot, runID, "cross", grCrossReport(main, "Description"))
 
-	// Simulate a concurrent promote of the dependency unit: the logical ref
-	// unit:auth now resolves to the stable file. The groups whose read set
-	// contains the ref (structural, dependencies) are invalidated; the groups
-	// that never read it keep their accepted verdicts.
+	// A concurrent promote of the dependency unit moves the logical ref
+	// unit:auth to the stable file while its consumed promise contract stays
+	// identical. A promise-governed provider ref is not keyed by file bytes or
+	// layer path, so the run finalizes without drift or salvage.
 	depCandidate := filepath.Join(repoRoot, "docs/specs/units/candidate/unit_auth.md")
 	depStable := filepath.Join(repoRoot, "docs/specs/units/stable/unit_auth.md")
 	data, _ := os.ReadFile(depCandidate)
@@ -3160,24 +3160,21 @@ func TestGateRunSalvagesLogicalRefLayerMove(t *testing.T) {
 
 	out, err := grFinalize(t, repoRoot, runID, "--result", "pass")
 	if err != nil {
-		t.Fatalf("expected the layer move to be salvaged, got %v", err)
+		t.Fatalf("a provider promote with an unchanged contract must not reject or salvage, got %v", err)
 	}
-	if !strings.Contains(out, "Input drift since gate-plan: unit:auth") {
-		t.Fatalf("expected the salvage notice to name the moved ref, got:\n%s", out)
-	}
-	if !strings.Contains(out, "invalidated check(s): 6, 7, 8, 9") {
-		t.Fatalf("expected exactly the external group that reads unit:auth invalidated, got:\n%s", out)
+	if strings.Contains(out, "Input drift since gate-plan") || strings.Contains(out, "Salvaged:") {
+		t.Fatalf("a provider promote with an unchanged contract must not drift, got:\n%s", out)
 	}
 	cache := grReadCache(t, repoRoot, "docs/specs/meta/validation/unit/self/validate_result.md")
-	for _, key := range []string{`"6"`, `"7"`, `"8"`, `"9"`} {
-		if !strings.Contains(cache, "  - "+key) {
-			t.Fatalf("expected %s in invalidated_checks, got:\n%s", key, cache)
-		}
+	if strings.Contains(cache, "invalidated_checks:") {
+		t.Fatalf("an unchanged provider contract must not invalidate checks, got:\n%s", cache)
 	}
-	for _, key := range []string{`"1"`, `"2"`, `"3"`, `"4"`, `"5"`, `"10"`} {
-		if strings.Contains(cache, "  - "+key+"\n") {
-			t.Fatalf("unaffected check %s must not be invalidated, got:\n%s", key, cache)
-		}
+	res, err := validationcache.CheckValidate(repoRoot, "self")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Fresh {
+		t.Fatalf("cache must be fresh after a contract-preserving provider promote: %s", res.Reason)
 	}
 }
 
@@ -3189,7 +3186,7 @@ func TestGateRunSalvageRepairRecovery(t *testing.T) {
 	main := "docs/specs/units/candidate/unit_self.md"
 
 	// A full run finishes executing while a parallel session promotes the
-	// dependency unit: the logical ref unit:auth moves layers mid-run.
+	// dependency unit with a changed contract.
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "self", "--target", "candidate")
 	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
 		"1": {main + ": Description"},
@@ -3213,8 +3210,12 @@ func TestGateRunSalvageRepairRecovery(t *testing.T) {
 	depCandidate := filepath.Join(repoRoot, "docs/specs/units/candidate/unit_auth.md")
 	depStable := filepath.Join(repoRoot, "docs/specs/units/stable/unit_auth.md")
 	data, _ := os.ReadFile(depCandidate)
+	changed := strings.Replace(string(data), "{invariants: [core]}", "{invariants: [core changed]}", 1)
+	if changed == string(data) {
+		t.Fatal("fixture contract edit did not apply")
+	}
 	os.MkdirAll(filepath.Dir(depStable), 0755)
-	os.WriteFile(depStable, data, 0644)
+	os.WriteFile(depStable, []byte(changed), 0644)
 	os.Remove(depCandidate)
 
 	grFinalizeOK(t, repoRoot, runID, "--result", "pass")

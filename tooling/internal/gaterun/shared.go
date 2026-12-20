@@ -736,6 +736,9 @@ func emitJudgmentRecord(root string, run *Run, ck CoverageKey, result *SessionRe
 	verifySnapshot := func(p string) (string, error) {
 		h, ok := run.SnapshotHash(root, p)
 		if !ok || h == "" {
+			if ref, exists := run.SnapshotRef(root, p); exists && (ref.PinMode == RefPinPromises || ref.PinMode == RefPinNone) {
+				return "", fmt.Errorf("judgment input %s is not whole-file pinned (pin mode %s)", p, ref.PinMode)
+			}
 			return "", fmt.Errorf("judgment input %s absent from snapshot", p)
 		}
 		current := refreshRef(root, Ref{Ref: p})
@@ -774,23 +777,51 @@ func emitJudgmentRecord(root string, run *Run, ck CoverageKey, result *SessionRe
 	// promise fingerprints, not whole files. A provider narrative, acceptance
 	// item, test, or evidence-record change is not a contract change and must
 	// not invalidate the consumer; only a contract change reopens it. The
-	// caller supplies the exact dependency set: the unit-level scan uses every
-	// promise edge, while an item pins only the promise it verifies.
-	addPromisePins := func(ids []string) error {
-		scope := specvalidation.PromiseScopeForLayer(run.Target)
+	// fingerprint is verified against the plan-time run snapshot before it is
+	// recorded: a consumed contract that moved mid-run is rejected here, while
+	// an unrelated provider edit leaves the pin intact. The caller supplies
+	// the exact dependency set: the unit-level scan uses every promise edge,
+	// an item pins only the promise it verifies, and a validate check group
+	// pins the providers its read surface includes.
+	loadedScope := ""
+	var currentPins map[string]string
+	loadPins := func(scope string) (map[string]string, error) {
+		if currentPins != nil && loadedScope == scope {
+			return currentPins, nil
+		}
 		current, issues := specvalidation.PromiseFingerprintsForScope(root, scope)
 		if len(issues) > 0 {
-			return fmt.Errorf("promise graph: %s", strings.Join(issues, "; "))
+			return nil, fmt.Errorf("promise graph: %s", strings.Join(issues, "; "))
+		}
+		loadedScope = scope
+		currentPins = current
+		return current, nil
+	}
+	addPromisePins := func(ids []string) error {
+		if len(ids) == 0 {
+			_, err := loadPins(specvalidation.PromiseScopeForLayer(run.Target))
+			return err
 		}
 		for _, id := range ids {
+			pin, scope, ok := run.SnapshotPromisePinFor(id)
+			if !ok {
+				return fmt.Errorf("promise dependency %q is absent from the run snapshot", id)
+			}
+			current, err := loadPins(scope)
+			if err != nil {
+				return err
+			}
 			fingerprint, ok := current[id]
 			if !ok {
 				return fmt.Errorf("promise dependency %q is unresolved in %s scope", id, scope)
 			}
+			if fingerprint != pin.Fingerprint {
+				return fmt.Errorf("judgment input changed: promise %s", id)
+			}
 			deps = append(deps, judgments.Dependency{
 				Path:        providerSpecRel(root, run.Target, specvalidation.PromiseProvider(id)),
 				Promise:     id,
-				Fingerprint: fingerprint,
+				Fingerprint: pin.Fingerprint,
 				Scope:       scope,
 			})
 		}
@@ -977,12 +1008,27 @@ func emitJudgmentRecord(root string, run *Run, ck CoverageKey, result *SessionRe
 		}
 	case SessionKindChecks:
 		// A unit validate check-group verdict is holistic over the group's
-		// objects. Its durable pin is the group's read surface: while every
-		// file it read is byte-identical, the group judgment can be carried
-		// across a replanned run. The object-level delta planner can narrow a
-		// re-run further; this pin is deliberately conservative and never
-		// carries a verdict over changed content.
+		// objects. Its durable pin is the group's read surface: own spec,
+		// evidence record, rules, and extra inputs stay whole-file pins, while
+		// provider main specs are pinned by the consumed promise contracts
+		// (the same promise_pins semantics as cache freshness). A read-only
+		// comparison copy carries no dependency pin.
 		for _, p := range coverageReadRefs(root, run, ck) {
+			if ref, ok := run.SnapshotRef(root, p); ok {
+				switch ref.PinMode {
+				case RefPinPromises:
+					ids := make([]string, 0, len(ref.PromisePins))
+					for _, pin := range ref.PromisePins {
+						ids = append(ids, pin.ID)
+					}
+					if err := addPromisePins(ids); err != nil {
+						return judgments.Reference{}, err
+					}
+					continue
+				case RefPinNone:
+					continue
+				}
+			}
 			if err := addWholeFile(p); err != nil {
 				return judgments.Reference{}, err
 			}

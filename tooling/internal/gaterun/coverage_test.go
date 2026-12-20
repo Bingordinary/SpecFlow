@@ -323,7 +323,7 @@ func TestUnitValidateExcludesUnrelatedPeers(t *testing.T) {
 		t.Fatalf("adding unrelated peers changed the read surface: before=%+v after=%+v", before.Refs, after.Refs)
 	}
 	for i := range before.Refs {
-		if before.Refs[i] != after.Refs[i] {
+		if !reflect.DeepEqual(before.Refs[i], after.Refs[i]) {
 			t.Fatalf("adding unrelated peers changed read surface entry %d: before=%+v after=%+v", i, before.Refs, after.Refs)
 		}
 	}
