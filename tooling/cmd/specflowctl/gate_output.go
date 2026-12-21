@@ -19,11 +19,12 @@ type gateCoverageView struct {
 }
 
 type gateSessionView struct {
-	SessionID     string   `json:"session_id"`
-	Keys          []string `json:"keys"`
-	Status        string   `json:"status"`
-	Attempts      int      `json:"attempts"`
-	LastRejection string   `json:"last_rejection,omitempty"`
+	SessionID         string   `json:"session_id"`
+	Keys              []string `json:"keys"`
+	Status            string   `json:"status"`
+	Attempts          int      `json:"attempts"`
+	LastRejection     string   `json:"last_rejection,omitempty"`
+	LastRejectionKind string   `json:"last_rejection_kind,omitempty"`
 }
 
 type gateRunView struct {
@@ -88,6 +89,7 @@ func gateRunSnapshot(root string, run *gaterun.Run) (gateRunView, error) {
 		}
 		if len(state.Attempts) > 0 {
 			entry.LastRejection = state.Attempts[len(state.Attempts)-1].RejectionReason
+			entry.LastRejectionKind = state.Attempts[len(state.Attempts)-1].RejectionKind
 		}
 		view.Sessions = append(view.Sessions, entry)
 	}

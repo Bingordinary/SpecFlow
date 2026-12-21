@@ -118,6 +118,9 @@ func runGateMission(args []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
+		if gaterun.InputRejected(state) {
+			return fmt.Errorf("session %q was rejected for an input/run-state failure and cannot be re-missioned — the coordinator must replan the run with `specflowctl gate-plan --replace-open`", spec.SessionID)
+		}
 		switch state.Status {
 		case gaterun.SessionAccepted, gaterun.SessionOverCapacity, gaterun.SessionNotRequired:
 			return fmt.Errorf("session %q is %s — only a pending or rejected session can receive a mission", spec.SessionID, state.Status)
@@ -272,17 +275,18 @@ type missionReadInput struct {
 }
 
 type missionSession struct {
-	SessionID     string             `json:"session_id"`
-	Kind          string             `json:"kind"`
-	Mission       string             `json:"mission"`
-	LastRejection string             `json:"last_rejection,omitempty"`
-	ReportPath    string             `json:"report_path"`
-	CheckKeys     []string           `json:"check_keys"`
-	Relationships []string           `json:"relationships"`
-	ReadRefs      []string           `json:"read_refs"`
-	ReadInputs    []missionReadInput `json:"read_inputs"`
-	DependsOn     []string           `json:"depends_on"`
-	Context       []string           `json:"context,omitempty"`
+	SessionID         string             `json:"session_id"`
+	Kind              string             `json:"kind"`
+	Mission           string             `json:"mission"`
+	LastRejection     string             `json:"last_rejection,omitempty"`
+	LastRejectionKind string             `json:"last_rejection_kind,omitempty"`
+	ReportPath        string             `json:"report_path"`
+	CheckKeys         []string           `json:"check_keys"`
+	Relationships     []string           `json:"relationships"`
+	ReadRefs          []string           `json:"read_refs"`
+	ReadInputs        []missionReadInput `json:"read_inputs"`
+	DependsOn         []string           `json:"depends_on"`
+	Context           []string           `json:"context,omitempty"`
 	// ScanRows is the unit-scan session's assigned checklist row set and
 	// ScanRowScoped marks a row-scoped delta/repair report shape. Other
 	// session kinds leave both empty.
@@ -428,7 +432,9 @@ func buildGateMission(root string, run *gaterun.Run, spec *gaterun.SessionSpec, 
 		if len(state.Attempts) == 0 || strings.TrimSpace(state.Attempts[len(state.Attempts)-1].RejectionReason) == "" {
 			return gateMission{}, fmt.Errorf("rejected session %q has no rejection reason", spec.SessionID)
 		}
-		session.LastRejection = state.Attempts[len(state.Attempts)-1].RejectionReason
+		last := state.Attempts[len(state.Attempts)-1]
+		session.LastRejection = last.RejectionReason
+		session.LastRejectionKind = last.RejectionKind
 	}
 	framework := layout.FrameworkRoot
 	glossary := []missionTerm{
@@ -511,7 +517,7 @@ func buildGateMission(root string, run *gaterun.Run, spec *gaterun.SessionSpec, 
 			session.CarriedResults = append(session.CarriedResults, missionJudgmentFor(run.CarriedResults[i].SessionID, "", &run.CarriedResults[i]))
 		}
 	}
-	constraints := []string{"independent reviewer session that is read-only on repository content, without the author's context", "the read surface is derived deterministically from the assigned keys; judge the same evidence regardless of execution order", "read files, search by pattern, and run read-only commands only (git queries and the framework inspection subcommands the checks instruct: specflowctl deps, specflowctl surfaces, specflowctl validate candidate)", "write only your report file at the mission's Report path and run the single submission command shown below; do not modify repository files, run other state-changing commands, or launch sub-agents", "submit your own report: if the submission is rejected, correct the report and resubmit; return the submission result (accepted or rejected) instead of leaving the report for the coordinator to submit", "if you cannot complete, return the incomplete-completion line to the coordinator without writing or submitting a report; only a complete report is submitted", "report evidence only from session read_refs; protocol text (inlined or read from the shared standard) is instruction, not evidence", "the main agent verifies the accepted state and does not re-litigate the verdicts"}
+	constraints := []string{"independent reviewer session that is read-only on repository content, without the author's context", "the read surface is derived deterministically from the assigned keys; judge the same evidence regardless of execution order", "read files, search by pattern, and run read-only commands only (git queries and the framework inspection subcommands the checks instruct: specflowctl deps, specflowctl surfaces, specflowctl validate candidate)", "write only your report file at the mission's Report path and run the single submission command shown below; do not modify repository files, run other state-changing commands, or launch sub-agents", "submit your own report: if the submission is rejected for a report defect, correct the report and resubmit; an input/run-state rejection cannot be fixed from the report — return it to the coordinator for replanning; return the submission result (accepted or rejected) instead of leaving the report for the coordinator to submit", "if you cannot complete, return the incomplete-completion line to the coordinator without writing or submitting a report; only a complete report is submitted", "report evidence only from session read_refs; protocol text (inlined or read from the shared standard) is instruction, not evidence", "the main agent verifies the accepted state and does not re-litigate the verdicts"}
 	// The over-capacity declaration is the recovery signal for a batch that can
 	// be split. A single-key batch is atomic, so the mission does not offer the
 	// escape and the session must carry its report (see
@@ -551,9 +557,11 @@ func buildGateMission(root string, run *gaterun.Run, spec *gaterun.SessionSpec, 
 func writeGatePrompt(w io.Writer, mission gateMission) {
 	p := mission.Sessions[0]
 	fmt.Fprintf(w, "You are the independent reviewer for %s@%s (%s), session %s of run %s. You are read-only on repository content; the only writes allowed are your report at the Report path and the single submission command below.\n", mission.Gate, mission.TargetName, mission.Target, p.SessionID, mission.RunID)
-	fmt.Fprintf(w, "Mission: %s Write the report to the Report path, then submit it yourself with the submission command; if it is rejected, correct the report and resubmit. Follow the report contract below.\n", p.Mission)
+	fmt.Fprintf(w, "Mission: %s Write the report to the Report path, then submit it yourself with the submission command; if it is rejected for a report defect, correct the report and resubmit; an input/run-state rejection cannot be fixed from the report — return it to the coordinator for replanning. Follow the report contract below.\n", p.Mission)
 	fmt.Fprintf(w, "Why now: this session is ready in the %s run; every dependency is accepted or not required.\n", mission.Mode)
-	if p.LastRejection != "" {
+	if p.LastRejectionKind == gaterun.RejectionKindInput {
+		fmt.Fprintf(w, "Previous submission was rejected for an input/run-state failure: %s. The reviewer cannot fix this from the report; the coordinator must replan the run before re-missioning this session.\n", p.LastRejection)
+	} else if p.LastRejection != "" {
 		fmt.Fprintf(w, "Previous submission was rejected: %s. Re-evaluate the session, correct the report, and resubmit it.\n", p.LastRejection)
 	}
 

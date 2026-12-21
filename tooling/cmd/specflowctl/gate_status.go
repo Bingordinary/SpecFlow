@@ -181,6 +181,9 @@ func writeRunStatus(stdout io.Writer, absRoot string, run *gaterun.Run) error {
 			if last.RejectionReason != "" {
 				line += " — last rejection: " + last.RejectionReason
 			}
+			if last.RejectionKind == gaterun.RejectionKindInput {
+				line += " — input/run-state failure: the coordinator must replan"
+			}
 			if last.ResultDigest != "" {
 				line += " — digest " + last.ResultDigest
 			}
@@ -202,6 +205,8 @@ func writeRunStatus(stdout io.Writer, absRoot string, run *gaterun.Run) error {
 // gateNextStep renders the next concrete action for an open run.
 func gateNextStep(run *gaterun.Run, states []*gaterun.SessionState, uncovered []string) string {
 	switch gateNextAction(run, states, uncovered) {
+	case "replan":
+		return fmt.Sprintf("replan the run — the last rejection was an input/run-state failure and the rejected session cannot be re-missioned; plan a new run from the current input surface with `specflowctl gate-plan` for %s@%s and `--replace-open`", run.Gate, run.TargetName)
 	case "execute":
 		// One command per computed reviewer unit: a unit shares one lens, with
 		// the verify quality code+design co-batch as the kind exception. Keys
@@ -253,6 +258,16 @@ func nextStepBatches(run *gaterun.Run, states []*gaterun.SessionState, uncovered
 	for _, key := range splitKeys {
 		refused[key] = true
 	}
+	// An input-rejected session's keys require the coordinator to replan the
+	// run; they are never offered to gate-mission again.
+	for _, state := range states {
+		if !gaterun.InputRejected(state) {
+			continue
+		}
+		for _, key := range state.Keys {
+			refused[key] = true
+		}
+	}
 	remaining := make([]string, 0, len(uncovered))
 	for _, key := range uncovered {
 		if !refused[key] {
@@ -296,6 +311,11 @@ func overCapacityKeys(run *gaterun.Run, states []*gaterun.SessionState, uncovere
 func gateNextAction(run *gaterun.Run, states []*gaterun.SessionState, uncovered []string) string {
 	if run.Status != gaterun.StatusOpen {
 		return "none"
+	}
+	for _, state := range states {
+		if gaterun.InputRejected(state) {
+			return "replan"
+		}
 	}
 	if len(uncovered) > 0 {
 		return "execute"

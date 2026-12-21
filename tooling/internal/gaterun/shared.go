@@ -513,42 +513,6 @@ func BoundJudgmentResult(record *judgments.Record, ck CoverageKey, layer string)
 	return result, nil
 }
 
-// PublishPublic accepts public evidence independently of unit synthesis. A
-// co-batched session publishes the public records for its code keys here; its
-// design judgments publish at finalize.
-func PublishPublic(root string, run *Run, spec *SessionSpec, state *SessionState) error {
-	published := 0
-	for _, key := range state.Keys {
-		ck := run.CoverageByKey(key)
-		if ck == nil || ck.Kind != SessionKindCode {
-			continue
-		}
-		if published == 0 {
-			if err := ClaimShared(root, run, state.Keys); err != nil {
-				return err
-			}
-		}
-		ref, err := SaveJudgment(root, run, *ck, state.Result, state.Report, nil, nil)
-		if err != nil {
-			return err
-		}
-		task, err := readTask(root, ck.Task)
-		if err != nil {
-			return err
-		}
-		task.Record = &ref
-		if err := saveTask(root, task); err != nil {
-			return err
-		}
-		run.Records[key] = judgments.Binding{Reference: ref, Layer: run.Target, Source: "executed"}
-		published++
-	}
-	if published == 0 {
-		return nil
-	}
-	return writeRun(root, run)
-}
-
 // SpecBasisError is the shared diagnostic for a design report whose declared
 // spec anchor cannot be resolved against the unit main spec. gate-submit calls
 // ValidateSpecBasis so the report is rejected where it is submitted, and
@@ -567,11 +531,32 @@ func (e SpecBasisError) Error() string {
 // the unit main spec of the run. An anchor is a promise entry id, or the
 // heading text of a `##` section or a `###` or deeper narrative block; heading
 // text is the heading line without its leading `#` markers.
+// snapshotFileHash verifies one whole-file snapshot ref against current
+// content and returns its plan-time hash. It is the shared evidence check for
+// record derivation and report validation.
+func snapshotFileHash(root string, run *Run, p string) (string, error) {
+	h, ok := run.SnapshotHash(root, p)
+	if !ok || h == "" {
+		if ref, exists := run.SnapshotRef(root, p); exists && (ref.PinMode == RefPinPromises || ref.PinMode == RefPinNone) {
+			return "", WrapInputFailure(fmt.Errorf("judgment input %s is not whole-file pinned (pin mode %s)", p, ref.PinMode))
+		}
+		return "", WrapInputFailure(fmt.Errorf("judgment input %s absent from snapshot", p))
+	}
+	current := refreshRef(root, Ref{Ref: p})
+	if current.Hash != h {
+		return "", WrapInputFailure(fmt.Errorf("judgment input changed: %s", p))
+	}
+	return h, nil
+}
+
 func ValidateSpecBasis(root string, run *Run, anchors []string) error {
 	mainSpec := mainSpecRef(run)
+	if _, err := snapshotFileHash(root, run, mainSpec); err != nil {
+		return WrapInputFailure(err)
+	}
 	text, err := contenthash.FileText(filepath.Join(root, filepath.FromSlash(mainSpec)))
 	if err != nil {
-		return err
+		return WrapInputFailure(err)
 	}
 	for _, anchor := range anchors {
 		if _, ok := contenthash.SpecAnchorDep(text, anchor); !ok {
@@ -588,6 +573,20 @@ func SaveJudgment(root string, run *Run, ck CoverageKey, result *SessionResult, 
 	})
 }
 
+// loadJudgmentRecord resolves a judgment record for record derivation: a
+// record prepared by the current submission is read from memory, every other
+// reference from the immutable store.
+func loadJudgmentRecord(root string, ref judgments.Reference, prepared map[string]*judgments.Record) (*judgments.Record, error) {
+	if record, ok := prepared[ref.ID]; ok {
+		return record, nil
+	}
+	record, err := judgments.Load(root, ref)
+	if err != nil {
+		return nil, WrapInputFailure(err)
+	}
+	return record, nil
+}
+
 // emitJudgmentRecord builds one conclusion's judgment record and hands it to
 // save. The canonical judgment store and the durable pending store share this
 // derivation, so a pending result and a finalized record can never disagree
@@ -596,6 +595,14 @@ func SaveJudgment(root string, run *Run, ck CoverageKey, result *SessionResult, 
 // record's merged row pins are then the authoritative row set, while
 // result.Rows holds the original session's assigned rows.
 func emitJudgmentRecord(root string, run *Run, ck CoverageKey, result *SessionResult, report string, refs []judgments.Binding, carriedRows []judgments.RowPin, save func(judgments.Record) (judgments.Reference, error)) (judgments.Reference, error) {
+	return emitJudgmentRecordWith(root, run, ck, result, report, refs, carriedRows, nil, save)
+}
+
+// emitJudgmentRecordWith is emitJudgmentRecord with an optional in-memory
+// record source for references that were prepared by the same submission but
+// not yet published (a co-batched design record consumes its session's public
+// code record). Missing entries fall back to the judgment store.
+func emitJudgmentRecordWith(root string, run *Run, ck CoverageKey, result *SessionResult, report string, refs []judgments.Binding, carriedRows []judgments.RowPin, prepared map[string]*judgments.Record, save func(judgments.Record) (judgments.Reference, error)) (judgments.Reference, error) {
 	layer := run.Target
 	unit := ck.Unit
 	kind := ck.Kind
@@ -620,7 +627,7 @@ func emitJudgmentRecord(root string, run *Run, ck CoverageKey, result *SessionRe
 	if unit != "" {
 		record, err := specpaths.UnitEvidenceRecord(root, unit, layer)
 		if err != nil {
-			return judgments.Reference{}, err
+			return judgments.Reference{}, WrapInputFailure(err)
 		}
 		if record != nil {
 			owned = append(owned, record.Path)
@@ -685,13 +692,13 @@ func emitJudgmentRecord(root string, run *Run, ck CoverageKey, result *SessionRe
 	if ck.Kind == SessionKindDesign {
 		ids := map[string]bool{}
 		for _, ref := range refs {
-			public, err := judgments.Load(root, ref.Reference)
+			public, err := loadJudgmentRecord(root, ref.Reference, prepared)
 			if err != nil {
 				return judgments.Reference{}, err
 			}
 			var publicResult SessionResult
 			if err := json.Unmarshal(public.Result, &publicResult); err != nil {
-				return judgments.Reference{}, err
+				return judgments.Reference{}, WrapInputFailure(err)
 			}
 			for _, f := range publicResult.Observations {
 				ids[f.ID] = true
@@ -731,21 +738,17 @@ func emitJudgmentRecord(root string, run *Run, ck CoverageKey, result *SessionRe
 	// derivation.
 	mainSpec := mainSpecRef(run)
 	mainSpecText := func() (string, error) {
-		return contenthash.FileText(filepath.Join(root, filepath.FromSlash(mainSpec)))
+		if _, err := snapshotFileHash(root, run, mainSpec); err != nil {
+			return "", err
+		}
+		text, err := contenthash.FileText(filepath.Join(root, filepath.FromSlash(mainSpec)))
+		if err != nil {
+			return "", WrapInputFailure(err)
+		}
+		return text, nil
 	}
 	verifySnapshot := func(p string) (string, error) {
-		h, ok := run.SnapshotHash(root, p)
-		if !ok || h == "" {
-			if ref, exists := run.SnapshotRef(root, p); exists && (ref.PinMode == RefPinPromises || ref.PinMode == RefPinNone) {
-				return "", fmt.Errorf("judgment input %s is not whole-file pinned (pin mode %s)", p, ref.PinMode)
-			}
-			return "", fmt.Errorf("judgment input %s absent from snapshot", p)
-		}
-		current := refreshRef(root, Ref{Ref: p})
-		if current.Hash != h {
-			return "", fmt.Errorf("judgment input changed: %s", p)
-		}
-		return h, nil
+		return snapshotFileHash(root, run, p)
 	}
 	ownPath := func(p string) (string, bool) {
 		if suffix, ok := judgments.OwnSuffix(p, unit, layer, owned); ok {
@@ -791,7 +794,7 @@ func emitJudgmentRecord(root string, run *Run, ck CoverageKey, result *SessionRe
 		}
 		current, issues := specvalidation.PromiseFingerprintsForScope(root, scope)
 		if len(issues) > 0 {
-			return nil, fmt.Errorf("promise graph: %s", strings.Join(issues, "; "))
+			return nil, WrapInputFailure(fmt.Errorf("promise graph: %s", strings.Join(issues, "; ")))
 		}
 		loadedScope = scope
 		currentPins = current
@@ -805,18 +808,18 @@ func emitJudgmentRecord(root string, run *Run, ck CoverageKey, result *SessionRe
 		for _, id := range ids {
 			pin, scope, ok := run.SnapshotPromisePinFor(id)
 			if !ok {
-				return fmt.Errorf("promise dependency %q is absent from the run snapshot", id)
+				return WrapInputFailure(fmt.Errorf("promise dependency %q is absent from the run snapshot", id))
 			}
 			current, err := loadPins(scope)
 			if err != nil {
-				return err
+				return WrapInputFailure(err)
 			}
 			fingerprint, ok := current[id]
 			if !ok {
-				return fmt.Errorf("promise dependency %q is unresolved in %s scope", id, scope)
+				return WrapInputFailure(fmt.Errorf("promise dependency %q is unresolved in %s scope", id, scope))
 			}
 			if fingerprint != pin.Fingerprint {
-				return fmt.Errorf("judgment input changed: promise %s", id)
+				return WrapInputFailure(fmt.Errorf("judgment input changed: promise %s", id))
 			}
 			deps = append(deps, judgments.Dependency{
 				Path:        providerSpecRel(root, run.Target, specvalidation.PromiseProvider(id)),
@@ -858,7 +861,7 @@ func emitJudgmentRecord(root string, run *Run, ck CoverageKey, result *SessionRe
 		}
 		region, ok := contenthash.LocateAcceptanceItemRegion(text, ck.Item)
 		if !ok {
-			return judgments.Reference{}, fmt.Errorf("acceptance item %q region cannot be located in %s — the judgment cannot be pinned", ck.Item, mainSpec)
+			return judgments.Reference{}, WrapInputFailure(fmt.Errorf("acceptance item %q region cannot be located in %s — the judgment cannot be pinned", ck.Item, mainSpec))
 		}
 		if err := addRegion(mainSpec, "region:acceptance_item:"+ck.Item+":"+contenthash.RegionCID(region.Text)); err != nil {
 			return judgments.Reference{}, err
@@ -870,7 +873,7 @@ func emitJudgmentRecord(root string, run *Run, ck CoverageKey, result *SessionRe
 		for _, anchor := range specvalidation.AcceptanceItemSourceAnchors(text, ck.Item) {
 			dep, ok := contenthash.NarrativeSourceDep(text, anchor)
 			if !ok {
-				return judgments.Reference{}, fmt.Errorf("acceptance item %q source %q does not resolve to a Design Narrative block", ck.Item, anchor)
+				return judgments.Reference{}, WrapInputFailure(fmt.Errorf("acceptance item %q source %q does not resolve to a Design Narrative block", ck.Item, anchor))
 			}
 			if err := addRegion(mainSpec, dep); err != nil {
 				return judgments.Reference{}, err
@@ -882,7 +885,7 @@ func emitJudgmentRecord(root string, run *Run, ck CoverageKey, result *SessionRe
 		// (framework/validation_cache.md §Structural Region Dependencies).
 		surface, err := itemSurfaceFiles(root, run, ck.Item)
 		if err != nil {
-			return judgments.Reference{}, err
+			return judgments.Reference{}, WrapInputFailure(err)
 		}
 		for _, p := range surface {
 			if err := addWholeFile(p); err != nil {
@@ -963,7 +966,7 @@ func emitJudgmentRecord(root string, run *Run, ck CoverageKey, result *SessionRe
 		// reopens the conclusion instead of carrying silently.
 		record, err := specpaths.UnitEvidenceRecord(root, unit, layer)
 		if err != nil {
-			return judgments.Reference{}, err
+			return judgments.Reference{}, WrapInputFailure(err)
 		}
 		if record != nil {
 			if err := addWholeFile(record.Path); err != nil {
@@ -997,7 +1000,7 @@ func emitJudgmentRecord(root string, run *Run, ck CoverageKey, result *SessionRe
 		} else {
 			rows, verdict, err := buildUnitScanRows(root, run, ck, copyResult.Rows, text)
 			if err != nil {
-				return judgments.Reference{}, err
+				return judgments.Reference{}, WrapInputFailure(err)
 			}
 			recordRows = rows
 			recordVerdict = verdict
@@ -1038,17 +1041,17 @@ func emitJudgmentRecord(root string, run *Run, ck CoverageKey, result *SessionRe
 	}
 	data, err := json.Marshal(copyResult)
 	if err != nil {
-		return judgments.Reference{}, err
+		return judgments.Reference{}, WrapInputFailure(err)
 	}
 	normalized, err := judgments.NormalizeInputs(root, unit, layer, inputs)
 	if err != nil {
-		return judgments.Reference{}, err
+		return judgments.Reference{}, WrapInputFailure(err)
 	}
 	record := judgments.Record{Version: judgments.RecordVersion, Kind: kind, Unit: unit, Subject: subject, Coverage: []string{ck.Key}, Inputs: normalized, Dependencies: deps, Rows: recordRows, References: refs, Protocol: recordStandard(run, ck), Verdict: recordVerdict, Result: data, Report: report, ReportDigest: judgments.Digest([]byte(report)), SourceRun: run.RunID}
 	if kind == judgments.Item {
 		record.SpecContext, err = judgments.SpecContext(root, unit, layer)
 		if err != nil {
-			return judgments.Reference{}, err
+			return judgments.Reference{}, WrapInputFailure(err)
 		}
 	}
 	return save(record)
@@ -1189,6 +1192,14 @@ func DesignPublicKey(ck CoverageKey) string {
 // key's file. A co-batched session skips this lookup — its facts come from the
 // code block of the same report.
 func PublicResultForDesignKey(root string, run *Run, ck CoverageKey) (SessionResult, error) {
+	result, err := publicResultForDesignKey(root, run, ck)
+	if err != nil {
+		return SessionResult{}, WrapInputFailure(err)
+	}
+	return result, nil
+}
+
+func publicResultForDesignKey(root string, run *Run, ck CoverageKey) (SessionResult, error) {
 	publicKey := DesignPublicKey(ck)
 	binding, ok := RecordForKey(run, publicKey)
 	if !ok {

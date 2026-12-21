@@ -74,64 +74,11 @@ func pendingKeyPath(repoRoot string, run *Run, key string) (string, error) {
 	return filepath.Join(dir, hex.EncodeToString(sum[:])+".json"), nil
 }
 
-// SavePendingForSession persists every non-synthesis key of one accepted
-// session. It shares emitJudgmentRecord with SaveJudgment, so the pending pins
-// and the finalized pins are derived by one implementation.
-func SavePendingForSession(repoRoot string, run *Run, spec *SessionSpec, state *SessionState) error {
-	if spec == nil || state == nil || state.Result == nil || spec.Kind == SessionKindCross {
-		return nil
-	}
-	for _, key := range spec.Keys {
-		ck := run.CoverageByKey(key)
-		if ck == nil {
-			return fmt.Errorf("pending session %q carries coverage key %q that is not in the run", spec.SessionID, key)
-		}
-		var refs []judgments.Binding
-		if ck.Kind == SessionKindDesign {
-			if public, ok := run.Records[DesignPublicKey(*ck)]; ok {
-				refs = append(refs, public)
-			}
-		}
-		if ck.Kind == SessionKindCode {
-			// The public record was already published by PublishPublic at
-			// acceptance. Reuse that exact record so a co-batched design
-			// pending entry references the same content id.
-			if binding, ok := run.Records[ck.Key]; ok {
-				record, err := judgments.Load(repoRoot, binding.Reference)
-				if err != nil {
-					return err
-				}
-				if err := writePendingRecord(repoRoot, run, spec, state, *ck, *record); err != nil {
-					return err
-				}
-				continue
-			}
-		}
-		keyResult := *state.Result
-		if ck.Kind == SessionKindChecks {
-			// A pending check-group record is one group's judgment: keep only
-			// the group's checks and the findings that affect them, so a
-			// joined session cannot project a finding onto another group in a
-			// later run.
-			keyResult = projectChecksResult(run, keyResult, run.ReportKeys(*ck))
-		} else {
-			keyResult = KeyResult(*ck, state.Result)
-		}
-		_, err := emitJudgmentRecord(repoRoot, run, *ck, &keyResult, state.Report, refs, nil, func(record judgments.Record) (judgments.Reference, error) {
-			return judgments.Reference{}, writePendingRecord(repoRoot, run, spec, state, *ck, record)
-		})
-		if err != nil {
-			return fmt.Errorf("pending judgment for %s: %w", key, err)
-		}
-	}
-	return nil
-}
-
-func writePendingRecord(repoRoot string, run *Run, spec *SessionSpec, state *SessionState, ck CoverageKey, record judgments.Record) error {
-	path, err := pendingKeyPath(repoRoot, run, ck.Key)
-	if err != nil {
-		return err
-	}
+// buildPendingRecord derives one accepted session key's pending record without
+// writing it. It shares derived pins with SaveJudgment through the judgment
+// record the submission already prepared, so the pending result and a later
+// finalized record can never disagree about the evidence a key depends on.
+func buildPendingRecord(repoRoot string, run *Run, spec *SessionSpec, ck CoverageKey, record judgments.Record) (PendingRecord, error) {
 	pending := PendingRecord{
 		SchemaVersion: pendingSchemaVersion,
 		Gate:          run.Gate,
@@ -147,7 +94,7 @@ func writePendingRecord(repoRoot string, run *Run, spec *SessionSpec, state *Ses
 	if ck.Kind == SessionKindCode {
 		binding, ok := run.Records[ck.Key]
 		if !ok {
-			return fmt.Errorf("public judgment %s carries no canonical store binding", ck.Key)
+			return PendingRecord{}, fmt.Errorf("public judgment %s carries no canonical store binding", ck.Key)
 		}
 		pending.PublicBinding = &binding
 	}
@@ -174,11 +121,7 @@ func writePendingRecord(repoRoot string, run *Run, spec *SessionSpec, state *Ses
 			}
 		}
 	}
-	data, err := json.Marshal(pending)
-	if err != nil {
-		return err
-	}
-	return writeFileAtomic(path, data, 0644)
+	return pending, nil
 }
 
 // LoadPending reads one key's pending judgment. A missing record is (nil,false,nil).

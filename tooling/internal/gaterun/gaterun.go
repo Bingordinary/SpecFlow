@@ -30,6 +30,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -415,6 +416,58 @@ type DeferredFinding struct {
 	Finding      Finding `json:"finding"`
 }
 
+// Rejection kinds distinguish a defective report the reviewer can fix from an
+// input-drift or run-state failure the coordinator must recover by replanning.
+const (
+	RejectionKindReport = "report"
+	RejectionKindInput  = "input"
+)
+
+// InputFailure marks a gate failure caused by the repository input surface or
+// run state changing, rather than by a reviewer-fixable report defect. The
+// reviewer cannot repair it; the coordinator must replan the run.
+type InputFailure struct {
+	Err error
+}
+
+func (e *InputFailure) Error() string {
+	if e == nil || e.Err == nil {
+		return ""
+	}
+	return e.Err.Error()
+}
+
+func (e *InputFailure) Unwrap() error { return e.Err }
+
+// WrapInputFailure marks err as an input/run-state failure. Existing input
+// failures are returned unchanged so the nearest detail stays first.
+func WrapInputFailure(err error) error {
+	if err == nil {
+		return nil
+	}
+	var failure *InputFailure
+	if errors.As(err, &failure) {
+		return err
+	}
+	return &InputFailure{Err: err}
+}
+
+// IsInputFailure reports whether err is an input/run-state failure.
+func IsInputFailure(err error) bool {
+	var failure *InputFailure
+	return errors.As(err, &failure)
+}
+
+// InputRejected reports whether the session's latest recorded outcome is a
+// rejection caused by input drift or run-state change. Such a session cannot be
+// fixed by a report correction and must be recovered by replanning the run.
+func InputRejected(state *SessionState) bool {
+	if state == nil || state.Status != SessionRejected || len(state.Attempts) == 0 {
+		return false
+	}
+	return state.Attempts[len(state.Attempts)-1].RejectionKind == RejectionKindInput
+}
+
 // Attempt is one submission of a session report. Every submission is recorded
 // — accepted and rejected alike — so retry counts and replacement results are
 // traceable.
@@ -423,6 +476,7 @@ type Attempt struct {
 	SubmittedAt     string `json:"submitted_at"`
 	Status          string `json:"status"` // accepted | rejected
 	RejectionReason string `json:"rejection_reason,omitempty"`
+	RejectionKind   string `json:"rejection_kind,omitempty"`
 	ResultDigest    string `json:"result_digest"`
 }
 
@@ -1438,19 +1492,32 @@ func ListRuns(repoRoot string) ([]*Run, error) {
 func LoadSessionState(repoRoot string, run *Run, sessionID string) (*SessionState, error) {
 	state, err := readSessionStateFile(repoRoot, run, sessionID)
 	if err != nil {
-		return nil, err
+		return nil, WrapInputFailure(err)
 	}
 	if state != nil {
 		return state, nil
 	}
 	states, err := sharedStates(repoRoot, run, nil)
 	if err != nil {
-		return nil, err
+		return nil, WrapInputFailure(err)
 	}
 	for _, s := range states {
 		if s.SessionID == sessionID {
 			return s, nil
 		}
+	}
+	return &SessionState{SessionID: sessionID, Status: SessionPending}, nil
+}
+
+// LoadSessionStateRecord reads one session's persisted state record without
+// projecting shared bindings. A missing record yields a pending state.
+func LoadSessionStateRecord(repoRoot string, run *Run, sessionID string) (*SessionState, error) {
+	state, err := readSessionStateFile(repoRoot, run, sessionID)
+	if err != nil {
+		return nil, WrapInputFailure(err)
+	}
+	if state != nil {
+		return state, nil
 	}
 	return &SessionState{SessionID: sessionID, Status: SessionPending}, nil
 }
@@ -1489,9 +1556,13 @@ func readSessionStateFile(repoRoot string, run *Run, sessionID string) (*Session
 func LoadSessionStates(repoRoot string, run *Run) ([]*SessionState, error) {
 	states, err := LoadSessionStateFiles(repoRoot, run)
 	if err != nil {
-		return nil, err
+		return nil, WrapInputFailure(err)
 	}
-	return sharedStates(repoRoot, run, states)
+	states, err = sharedStates(repoRoot, run, states)
+	if err != nil {
+		return nil, WrapInputFailure(err)
+	}
+	return states, nil
 }
 
 // LoadSessionStateFiles reads only the session lifecycle states persisted
@@ -1571,15 +1642,24 @@ func sessionStatesIntact(repoRoot string, run *Run) bool {
 	return true
 }
 
+// marshalSessionState encodes one session's state exactly as SaveSessionState
+// persists it.
+func marshalSessionState(state *SessionState) ([]byte, error) {
+	data, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("encode session %s state: %w", state.SessionID, err)
+	}
+	return append(data, '\n'), nil
+}
+
 // SaveSessionState persists one session's state atomically. Session state
 // files are independent, so concurrent submissions of different sessions never
 // contend.
 func SaveSessionState(repoRoot string, run *Run, state *SessionState) error {
-	data, err := json.MarshalIndent(state, "", "  ")
+	data, err := marshalSessionState(state)
 	if err != nil {
-		return fmt.Errorf("encode session %s state: %w", state.SessionID, err)
+		return err
 	}
-	data = append(data, '\n')
 	statePath, err := sessionStatePath(repoRoot, run.RunID, state.SessionID)
 	if err != nil {
 		return err
@@ -2781,15 +2861,22 @@ func newRunID(now time.Time) (string, error) {
 	return fmt.Sprintf("%s-%x", now.UTC().Format("20060102-150405"), b), nil
 }
 
-func writeRun(repoRoot string, run *Run) error {
+func marshalRun(run *Run) ([]byte, error) {
 	if err := localstate.ValidateID(run.RunID); err != nil {
-		return fmt.Errorf("write gate run: %w", err)
+		return nil, fmt.Errorf("write gate run: %w", err)
 	}
 	data, err := json.MarshalIndent(run, "", "  ")
 	if err != nil {
-		return fmt.Errorf("encode gate run %s: %w", run.RunID, err)
+		return nil, fmt.Errorf("encode gate run %s: %w", run.RunID, err)
 	}
-	data = append(data, '\n')
+	return append(data, '\n'), nil
+}
+
+func writeRun(repoRoot string, run *Run) error {
+	data, err := marshalRun(run)
+	if err != nil {
+		return err
+	}
 	statePath, err := runStatePath(repoRoot, run.RunID)
 	if err != nil {
 		return err

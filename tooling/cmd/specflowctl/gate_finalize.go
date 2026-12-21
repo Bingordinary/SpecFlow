@@ -108,7 +108,11 @@ func finalizeGateRun(absRoot, runID, now string, stdout io.Writer) error {
 	}
 	if len(uncovered) > 0 {
 		var rejected []string
+		inputRejected := false
 		for _, state := range states {
+			if gaterun.InputRejected(state) {
+				inputRejected = true
+			}
 			if state.Status != gaterun.SessionAccepted {
 				rejected = append(rejected, fmt.Sprintf("%s (%s, keys: %s)", state.SessionID, state.Status, strings.Join(state.Keys, ", ")))
 			}
@@ -116,6 +120,10 @@ func finalizeGateRun(absRoot, runID, now string, stdout io.Writer) error {
 		detail := ""
 		if len(rejected) > 0 {
 			detail = "\nNon-accepted sessions: " + strings.Join(rejected, "; ")
+		}
+		if inputRejected {
+			return fmt.Errorf("gate-finalize rejected: coverage incomplete — uncovered key(s): %s%s\nAn input/run-state rejection requires replanning the run: `specflowctl gate-plan --replace-open` — the rejected session cannot be re-missioned",
+				strings.Join(uncovered, ", "), detail)
 		}
 		return fmt.Errorf("gate-finalize rejected: coverage incomplete — uncovered key(s): %s%s\nSubmit them first: `specflowctl gate-mission --run %s --keys <keys> --format prompt`, then `specflowctl gate-submit --run %s --session <id> --keys <keys> --report PATH`",
 			strings.Join(uncovered, ", "), detail, run.RunID, run.RunID)

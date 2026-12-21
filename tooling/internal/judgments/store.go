@@ -175,75 +175,104 @@ func validateSlot(slot string) error {
 func StoredPath(root string, ref Reference) (string, error) {
 	return recordPath(root, ref.Slot, ref.ID)
 }
-func Save(root string, r Record) (Reference, error) {
+
+// PreparedRecord is a validated judgment record encoded for its immutable
+// store path. Prepare performs every check and encoding step without writing;
+// PublishPrepared commits the record file.
+type PreparedRecord struct {
+	Reference Reference
+	path      string
+	data      []byte
+}
+
+func Prepare(root string, r Record) (PreparedRecord, error) {
 	if r.Version != RecordVersion || r.Subject == "" || r.Protocol == "" || len(r.Inputs) == 0 || (len(r.Dependencies) == 0 && len(r.Rows) == 0) || len(r.Coverage) == 0 || len(r.Result) == 0 || r.SourceRun == "" || r.ReportDigest != Digest([]byte(r.Report)) {
-		return Reference{}, fmt.Errorf("incomplete judgment record")
+		return PreparedRecord{}, fmt.Errorf("incomplete judgment record")
 	}
 	if r.Kind == Unit && len(r.Rows) == 0 {
-		return Reference{}, fmt.Errorf("unit-scan judgment carries no row bookkeeping")
+		return PreparedRecord{}, fmt.Errorf("unit-scan judgment carries no row bookkeeping")
 	}
 	for _, row := range r.Rows {
 		if err := row.Validate(); err != nil {
-			return Reference{}, err
+			return PreparedRecord{}, err
 		}
 	}
 	switch r.Kind {
 	case Code, Design, Architecture, Item, Unit:
 	default:
-		return Reference{}, fmt.Errorf("unknown judgment kind %q", r.Kind)
+		return PreparedRecord{}, fmt.Errorf("unknown judgment kind %q", r.Kind)
 	}
 	if r.Kind == Item && !idPattern.MatchString(r.SpecContext) {
-		return Reference{}, fmt.Errorf("item judgment requires a spec context fingerprint")
+		return PreparedRecord{}, fmt.Errorf("item judgment requires a spec context fingerprint")
 	}
 	id, _, err := identity(r)
 	if err != nil {
-		return Reference{}, err
+		return PreparedRecord{}, err
 	}
 	// The stored bytes carry the locator of every consumed record; the identity
 	// is derived from the bytes without them (see canonicalBytes).
 	data, err := json.Marshal(r)
 	if err != nil {
-		return Reference{}, err
+		return PreparedRecord{}, err
 	}
 	slot, err := SlotOf(&r)
 	if err != nil {
-		return Reference{}, err
+		return PreparedRecord{}, err
 	}
 	p, err := recordPath(root, slot, id)
 	if err != nil {
-		return Reference{}, err
+		return PreparedRecord{}, err
 	}
-	if err = os.MkdirAll(filepath.Dir(p), 0755); err != nil {
-		return Reference{}, err
+	return PreparedRecord{Reference: Reference{ID: id, Digest: id, Slot: slot}, path: p, data: data}, nil
+}
+
+// PublishPrepared publishes a prepared record without replacing an accepted
+// record. It reports whether this call created the record file; an existing
+// record is accepted only when it verifies identically.
+func PublishPrepared(root string, prepared PreparedRecord) (bool, error) {
+	p := prepared.path
+	if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
+		return false, err
 	}
 	// Publish complete bytes atomically without replacing an accepted record.
 	temp, err := os.CreateTemp(filepath.Dir(p), ".judgment-")
 	if err != nil {
-		return Reference{}, err
+		return false, err
 	}
 	defer os.Remove(temp.Name())
-	if _, err = temp.Write(data); err != nil {
+	if _, err = temp.Write(prepared.data); err != nil {
 		temp.Close()
-		return Reference{}, err
+		return false, err
 	}
 	if err = temp.Close(); err != nil {
-		return Reference{}, err
+		return false, err
 	}
-	ref := Reference{ID: id, Digest: id, Slot: slot}
 	if err = os.Link(temp.Name(), p); err != nil {
 		if !os.IsExist(err) {
-			return Reference{}, err
+			return false, err
 		}
-		if _, err = Load(root, ref); err != nil {
-			return Reference{}, err
+		if _, err = Load(root, prepared.Reference); err != nil {
+			return false, err
 		}
+		return false, nil
+	}
+	return true, nil
+}
+
+func Save(root string, r Record) (Reference, error) {
+	prepared, err := Prepare(root, r)
+	if err != nil {
+		return Reference{}, err
+	}
+	if _, err := PublishPrepared(root, prepared); err != nil {
+		return Reference{}, err
 	}
 	if r.Kind == Item {
-		if err := acceptItem(root, slot, ref); err != nil {
+		if err := acceptItem(root, prepared.Reference.Slot, prepared.Reference); err != nil {
 			return Reference{}, err
 		}
 	}
-	return ref, nil
+	return prepared.Reference, nil
 }
 
 func Load(root string, ref Reference) (*Record, error) {

@@ -73,58 +73,12 @@ func submitGateSession(absRoot, runID, sessionID string, keys []string, reportPa
 		return fmt.Errorf("--session %q does not match the id derived from --keys %s (%q) — use the session id printed by gate-mission", sessionID, gateList(keys), spec.SessionID)
 	}
 
-	states, err := gaterun.LoadSessionStates(absRoot, run)
+	state, err := gaterun.LoadSessionStateRecord(absRoot, run, sessionID)
 	if err != nil {
 		return err
 	}
-	if spec.Kind == gaterun.SessionKindCross {
-		_, uncovered, cerr := gaterun.CoverageProgress(run, states)
-		if cerr != nil {
-			return cerr
-		}
-		if len(uncovered) > 0 {
-			return fmt.Errorf("final synthesis is not ready — %d coverage key(s) are still uncovered; complete and accept the dependency sessions first", len(uncovered))
-		}
-	}
-	if spec.Kind != gaterun.SessionKindCross {
-		covered, _, cerr := gaterun.CoverageProgress(run, states)
-		if cerr != nil {
-			return cerr
-		}
-		for _, key := range keys {
-			if owner, ok := covered[key]; ok {
-				return fmt.Errorf("coverage key %q is already covered by accepted session %q — an accepted judgment cannot be replaced in this run; finalize this run, or plan a full/delta run with `--rerun` naming this key (for unit validate, any check in its group) to force a fresh execution", key, owner)
-			}
-		}
-	}
-
-	state, err := gaterun.LoadSessionState(absRoot, run, sessionID)
-	if err != nil {
-		return err
-	}
-	if state.Status == gaterun.SessionAccepted {
-		return fmt.Errorf("session %q is already accepted (terminal) — it cannot be replaced; plan a new run if the result must change", sessionID)
-	}
-	if state.Status == gaterun.SessionNotRequired {
-		return fmt.Errorf("session %q is not_required (terminal) — it accepts no submissions; plan a new run if the result must change", sessionID)
-	}
-	if state.Status == gaterun.SessionOverCapacity {
-		return fmt.Errorf("session %q is over_capacity (terminal) — its assigned batch must be split into smaller sessions of the same lens, not re-submitted: %s", sessionID, gateList(keys))
-	}
-	// Only a live assignment may take the shared tasks: every terminal state
-	// above returns before this point, so a refused batch can never re-claim
-	// the tasks its split must take over.
-	if err := gaterun.ClaimShared(absRoot, run, keys); err != nil {
-		return err
-	}
-	for _, dep := range spec.DependsOn {
-		depState, derr := gaterun.LoadSessionState(absRoot, run, dep)
-		if derr != nil {
-			return derr
-		}
-		if depState.Status != gaterun.SessionAccepted && depState.Status != gaterun.SessionNotRequired {
-			return fmt.Errorf("gate-submit rejected: dependency session %q is %s — submit it first: `specflowctl gate-submit --run %s --session %s --keys <keys> --report PATH`", dep, depState.Status, run.RunID, gateShellArg(dep))
-		}
+	if gaterun.InputRejected(state) {
+		return fmt.Errorf("session %q was rejected for an input/run-state failure and cannot be accepted — the coordinator must replan the run with `specflowctl gate-plan --replace-open`", sessionID)
 	}
 
 	data, err := os.ReadFile(reportPath)
@@ -136,7 +90,10 @@ func submitGateSession(absRoot, runID, sessionID string, keys []string, reportPa
 	attempt := len(state.Attempts) + 1
 	now := time.Now().UTC().Format("2006-01-02T15:04:05Z")
 
-	reject := func(reason string) error {
+	reject := func(kind, reason string) error {
+		if err := terminalSessionStateError(sessionID, state, keys); err != nil {
+			return err
+		}
 		state.SessionID = sessionID
 		state.Keys = append([]string(nil), keys...)
 		state.Status = gaterun.SessionRejected
@@ -145,16 +102,63 @@ func submitGateSession(absRoot, runID, sessionID string, keys []string, reportPa
 			SubmittedAt:     now,
 			Status:          gaterun.SessionRejected,
 			RejectionReason: reason,
+			RejectionKind:   kind,
 			ResultDigest:    digest,
 		})
 		if saveErr := gaterun.SaveSessionState(absRoot, run, state); saveErr != nil {
 			return saveErr
 		}
+		if kind == gaterun.RejectionKindInput {
+			return fmt.Errorf("gate-submit rejected: %s (attempt %d recorded as an input/run-state failure — the reviewer cannot fix this from the report; the coordinator must replan the run)", reason, attempt)
+		}
 		return fmt.Errorf("gate-submit rejected: %s (attempt %d recorded — fix the report and re-submit)", reason, attempt)
 	}
 
+	states, err := gaterun.LoadSessionStates(absRoot, run)
+	if err != nil {
+		return reject(rejectionKindFor(err), err.Error())
+	}
+	if spec.Kind == gaterun.SessionKindCross {
+		_, uncovered, cerr := gaterun.CoverageProgress(run, states)
+		if cerr != nil {
+			return reject(gaterun.RejectionKindInput, cerr.Error())
+		}
+		if len(uncovered) > 0 {
+			return fmt.Errorf("final synthesis is not ready — %d coverage key(s) are still uncovered; complete and accept the dependency sessions first", len(uncovered))
+		}
+	}
+	if spec.Kind != gaterun.SessionKindCross {
+		covered, _, cerr := gaterun.CoverageProgress(run, states)
+		if cerr != nil {
+			return reject(gaterun.RejectionKindInput, cerr.Error())
+		}
+		for _, key := range keys {
+			if owner, ok := covered[key]; ok {
+				return fmt.Errorf("coverage key %q is already covered by accepted session %q — an accepted judgment cannot be replaced in this run; finalize this run, or plan a full/delta run with `--rerun` naming this key (for unit validate, any check in its group) to force a fresh execution", key, owner)
+			}
+		}
+	}
+	if err := terminalSessionStateError(sessionID, state, keys); err != nil {
+		return err
+	}
+	// Only a live assignment may take the shared tasks: every terminal state
+	// returns above, before the task claim, so a refused batch can never
+	// re-claim the tasks its split must take over.
+	if err := gaterun.ClaimShared(absRoot, run, keys); err != nil {
+		return reject(gaterun.RejectionKindInput, err.Error())
+	}
+	for _, dep := range spec.DependsOn {
+		depState, derr := gaterun.LoadSessionState(absRoot, run, dep)
+		if derr != nil {
+			return reject(rejectionKindFor(derr), derr.Error())
+		}
+		if depState.Status != gaterun.SessionAccepted && depState.Status != gaterun.SessionNotRequired {
+			return fmt.Errorf("gate-submit rejected: dependency session %q is %s — submit it first: `specflowctl gate-submit --run %s --session %s --keys <keys> --report PATH`", dep, depState.Status, run.RunID, gateShellArg(dep))
+		}
+	}
+
 	if strings.TrimSpace(report) == "" {
-		return reject("empty report")
+		return reject(gaterun.RejectionKindReport, "empty report")
 	}
 	// A session that cannot carry its assigned batch returns the declared
 	// over-capacity line instead of a report. That is information about the
@@ -166,7 +170,7 @@ func submitGateSession(absRoot, runID, sessionID string, keys []string, reportPa
 	// has no smaller batch, so its over-capacity text is a defective report.
 	if detail, ok := overCapacityDeclaration(report); ok {
 		if !spec.Splittable() {
-			return reject("the assigned batch has a single key and cannot be split — the `Session over capacity:` declaration applies only to a multi-key batch; carry this report")
+			return reject(gaterun.RejectionKindReport, "the assigned batch has a single key and cannot be split — the `Session over capacity:` declaration applies only to a multi-key batch; carry this report")
 		}
 		state.SessionID = sessionID
 		state.Keys = append([]string(nil), keys...)
@@ -196,39 +200,39 @@ func submitGateSession(absRoot, runID, sessionID string, keys []string, reportPa
 	}
 	parsed, perr := parseSessionReport(absRoot, run, spec, report)
 	if perr != nil {
-		return reject(perr.Error())
+		return reject(rejectionKindFor(perr), perr.Error())
 	}
 	normalizeDeclaredPaths(absRoot, parsed)
 	if derr := validateReviewDependencies(absRoot, run, spec, parsed); derr != nil {
-		return reject(derr.Error())
+		return reject(rejectionKindFor(derr), derr.Error())
 	}
 	if derr := validateSessionSemantics(absRoot, run, spec, parsed, report); derr != nil {
-		return reject(derr.Error())
+		return reject(rejectionKindFor(derr), derr.Error())
 	}
 
-	state.SessionID = sessionID
-	state.Keys = append([]string{}, keys...)
-	state.Status = gaterun.SessionAccepted
-	state.Report = report
-	state.Result = sessionResult(spec, parsed, digest)
-	semanticData, _ := json.Marshal(state.Result)
-	state.SemanticDigest = judgments.Digest(semanticData)
-	state.ConsumedResultDigests = consumedResultDigests(absRoot, run, spec, states)
-	state.Attempts = append(state.Attempts, gaterun.Attempt{
+	acceptedState := *state
+	acceptedState.SessionID = sessionID
+	acceptedState.Keys = append([]string{}, keys...)
+	acceptedState.Status = gaterun.SessionAccepted
+	acceptedState.Report = report
+	acceptedState.Result = sessionResult(spec, parsed, digest)
+	semanticData, _ := json.Marshal(acceptedState.Result)
+	acceptedState.SemanticDigest = judgments.Digest(semanticData)
+	acceptedState.ConsumedResultDigests = consumedResultDigests(absRoot, run, spec, states)
+	acceptedState.Attempts = append(append([]gaterun.Attempt(nil), acceptedState.Attempts...), gaterun.Attempt{
 		Attempt:      attempt,
 		SubmittedAt:  now,
 		Status:       gaterun.SessionAccepted,
 		ResultDigest: digest,
 	})
-	if err := gaterun.PublishPublic(absRoot, run, spec, state); err != nil {
-		return reject(err.Error())
+	plan, err := gaterun.PrepareAcceptedSubmission(absRoot, run, spec, &acceptedState)
+	if err != nil {
+		return reject(rejectionKindFor(err), err.Error())
 	}
-	if err := gaterun.SavePendingForSession(absRoot, run, spec, state); err != nil {
-		return fmt.Errorf("record pending judgment: %w", err)
-	}
-	if err := gaterun.SaveSessionState(absRoot, run, state); err != nil {
+	if err := plan.Commit(); err != nil {
 		return err
 	}
+	state = &acceptedState
 
 	// A missioned or retried session already has a row in the pre-submit snapshot.
 	states = slices.DeleteFunc(states, func(previous *gaterun.SessionState) bool {
@@ -243,6 +247,31 @@ func submitGateSession(absRoot, runID, sessionID string, keys []string, reportPa
 	fmt.Fprintf(stdout, "Session accepted: %s (keys %s, attempt %d, digest %s)\n", sessionID, displayGateList(keys), attempt, digest)
 	fmt.Fprintf(stdout, "Coverage: %d/%d covered · sessions: %d accepted, %d pending, %d rejected, %d over capacity\n", len(run.Coverage)-len(uncovered), len(run.Coverage), accepted, pending, rejected, overCapacity)
 	fmt.Fprintf(stdout, "Next: %s\n", gateNextStep(run, states, uncovered))
+	return nil
+}
+
+// rejectionKindFor classifies a validation error as a reviewer-fixable report
+// defect or an input/run-state failure the coordinator must recover by
+// replanning.
+func rejectionKindFor(err error) string {
+	if gaterun.IsInputFailure(err) {
+		return gaterun.RejectionKindInput
+	}
+	return gaterun.RejectionKindReport
+}
+
+// terminalSessionStateError reports the terminal state of a session that no
+// submission may replace. It is checked immediately after the session record is
+// loaded, before any state loading or rejection path can write a new attempt.
+func terminalSessionStateError(sessionID string, state *gaterun.SessionState, keys []string) error {
+	switch state.Status {
+	case gaterun.SessionAccepted:
+		return fmt.Errorf("session %q is already accepted (terminal) — it cannot be replaced; plan a new run if the result must change", sessionID)
+	case gaterun.SessionNotRequired:
+		return fmt.Errorf("session %q is not_required (terminal) — it accepts no submissions; plan a new run if the result must change", sessionID)
+	case gaterun.SessionOverCapacity:
+		return fmt.Errorf("session %q is over_capacity (terminal) — its assigned batch must be split into smaller sessions of the same lens, not re-submitted: %s", sessionID, gateList(keys))
+	}
 	return nil
 }
 
@@ -321,6 +350,21 @@ func validateSessionSemantics(absRoot string, run *gaterun.Run, spec *gaterun.Se
 		// mismatch, the finding (with severity and evidence). The parser
 		// composes those findings mechanically; nothing extra is required
 		// here.
+	case gaterun.SessionKindUnit:
+		// The unit-level scan report cites code files per declaration row.
+		// Those paths are report declarations, so validate them here where a
+		// bad path is a report rejection the reviewer can correct rather than
+		// an input failure discovered while deriving the judgment record.
+		for _, row := range parsed.Rows {
+			for _, file := range row.Files {
+				if !run.SessionAllowsDeclaration(absRoot, spec, file) {
+					return fmt.Errorf("unit-scan row %q cites file %q outside session %q's read refs — cite a file from the session's assigned code surface", row.ID, file, spec.SessionID)
+				}
+				if h, ok := run.SnapshotHash(absRoot, file); !ok || h == "" {
+					return fmt.Errorf("unit-scan row %q cites file %q, which is not a whole-file snapshot input in this session's read refs — cite a file from the session's assigned code surface", row.ID, file)
+				}
+			}
+		}
 	case gaterun.SessionKindChecks:
 		// Injected baseline findings must each be disposed exactly once with
 		// evidence, before the verdict-consistency rules run: a `not fixed`
