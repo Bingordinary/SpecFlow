@@ -1121,28 +1121,19 @@ func planUnlocked(repoRoot, gate, targetKind, targetName, target, mode string, e
 	// run. Import every key whose evidence pins still hold as an accepted
 	// single-key session before the plan is published, so a replan resumes
 	// from the judgments it already paid for instead of re-running them. A
-	// repair run is the one exception: its coverage is the failed/invalidated
-	// set the failure record requires this run to re-judge and dispose, so an
-	// older pending result must never stand in for that execution.
-	importPending := run.Mode != ModeRepair
-	if before, berr := validationcache.ReadGateBaseline(repoRoot, targetKind, targetName, gate); berr == nil && before.Exists && (before.Blocking || before.Result == "fail") {
-		// A failure record is the recalibration baseline: a full run over it
-		// must re-execute its failed judgments, not import an older pending
-		// pass result that predates the failure.
-		importPending = false
+	// failure-record or invalidated baseline still must execute its failed and
+	// invalidated judgments; ImportPending skips any key/group that intersects
+	// that mandatory set while reusing the unaffected groups.
+	importedStates, importNotices, ierr := ImportPending(repoRoot, run)
+	if ierr != nil {
+		return nil, ierr
 	}
-	if importPending {
-		importedStates, importNotices, ierr := ImportPending(repoRoot, run)
-		if ierr != nil {
-			return nil, ierr
+	for _, state := range importedStates {
+		if err := SaveSessionState(repoRoot, run, state); err != nil {
+			return nil, err
 		}
-		for _, state := range importedStates {
-			if err := SaveSessionState(repoRoot, run, state); err != nil {
-				return nil, err
-			}
-		}
-		run.Notices = append(run.Notices, importNotices...)
 	}
+	run.Notices = append(run.Notices, importNotices...)
 	if err := writeRun(repoRoot, run); err != nil {
 		return nil, err
 	}

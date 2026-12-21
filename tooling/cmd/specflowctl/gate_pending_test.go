@@ -90,6 +90,101 @@ func TestValidateReplanImportsOnlyCompleteCheckGroups(t *testing.T) {
 	}
 }
 
+// TestFailureRecordReplanImportsUnaffectedPendingAndRerunsFailed pins the
+// failure-baseline pending rule: a replacement plan over a failure record
+// imports an accepted pending judgment for an unaffected required group, but
+// never imports a pending judgment for a check the failure baseline requires
+// the new plan to execute.
+func TestFailureRecordReplanImportsUnaffectedPendingAndRerunsFailed(t *testing.T) {
+	root := createValidateRepo(t)
+	grEnableMissionLayout(t, root)
+	specPath := grWriteSpec(t, root, "auth")
+	main := "docs/specs/units/candidate/unit_auth.md"
+	desc := main + ": Description"
+	accept := main + ": Acceptance Items"
+	front := main + ": frontmatter"
+
+	// A full validate run that fails Check 5 writes the failure record.
+	failRun := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
+	grSubmitOK(t, root, failRun, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+		"1":                  {front, desc},
+		gaterun.ClarityCheck: {main + ": all"},
+	}))
+	grSubmitOK(t, root, failRun, "design", grValidateReport([]string{"2", "3", "4"}, map[string][]string{
+		"2": {desc},
+		"3": {accept},
+		"4": {desc},
+	}))
+	acceptFail := "5. Acceptance coverage & correctness: FAIL — missing acceptance behavior\n" +
+		"  5a. Required acceptance sub-check: PASS — checked\n" +
+		"  5b. Required acceptance sub-check: PASS — checked\n" +
+		"  5e. Required acceptance sub-check: PASS — checked\n" +
+		"  5h. Required acceptance sub-check: PASS — checked\n\n" +
+		"[P1] acceptance — missing acceptance behavior (actionable)\n" +
+		"Finding affects: " + grRunFindingID(failRun, "acceptance", 1) + " = 5\n\n" +
+		"check-5: " + accept + "\n"
+	grSubmitOK(t, root, failRun, "acceptance", acceptFail)
+	grSubmitOK(t, root, failRun, "external", grDependenciesReport(map[string][]string{
+		"6": {accept},
+		"7": {desc},
+		"8": {desc},
+	}))
+	grSubmitClarity(t, root, failRun, main)
+	grSubmitOK(t, root, failRun, "cross", grCrossReport(main, "Description"))
+	grFinalizeOK(t, root, failRun, "--result", "fail", "--p1-count", "1")
+
+	// Edit the spec so the next plan requires the document group as well as
+	// the failed acceptance group.
+	data, err := os.ReadFile(specPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(specPath, []byte(strings.Replace(string(data), "Prose.", "Prose. Edited.", 1)), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// A full plan over the failure record lets the reviewer accept both the
+	// unaffected document group and the failed acceptance group (written to
+	// the pending store).
+	fullID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
+	grSubmitOK(t, root, fullID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+		"1":                  {front, desc},
+		gaterun.ClarityCheck: {main + ": all"},
+	}))
+	grSubmitOK(t, root, fullID, "acceptance", grValidateReport([]string{"5"}, map[string][]string{
+		"5": {accept},
+	}))
+
+	// The replacement delta plan over the same failure record must import the
+	// unaffected pending document judgment and leave the failed acceptance
+	// check to execute.
+	repairID, err := grPlanRaw(root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--mode", "delta")
+	if err != nil {
+		t.Fatalf("delta plan over the failure record with pending judgments: %v", err)
+	}
+	repair := mustLoadRun(t, root, repairID)
+	if repair.CoverageByKey("document") == nil || repair.CoverageByKey("acceptance") == nil {
+		t.Fatalf("the plan must require both the changed document group and the failed acceptance group, got %v", coverageKeysOf(repair))
+	}
+	document, err := grLoadSessionState(root, repair, "document")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if document.Status != gaterun.SessionAccepted || document.ImportedFrom == "" {
+		t.Fatalf("the unaffected pending document group must be imported, got %+v", document)
+	}
+	acceptance, err := grLoadSessionState(root, repair, "acceptance")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if acceptance.Status == gaterun.SessionAccepted {
+		t.Fatalf("the failure baseline's failed check must not be satisfied by a pending judgment: %+v", acceptance)
+	}
+	if !strings.Contains(strings.Join(repair.Notices, " "), "failure baseline requires this judgment to execute") {
+		t.Fatalf("the plan must disclose why the failed pending group was not imported, got %v", repair.Notices)
+	}
+}
+
 // TestFullPlanRerunForcesExecutionInsteadOfImportingPending pins the explicit
 // force-execution override on a full plan: replacing an open run normally
 // imports an accepted pending judgment, but --rerun must keep the named key (a

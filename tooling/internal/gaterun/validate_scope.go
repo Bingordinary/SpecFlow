@@ -1,6 +1,7 @@
 package gaterun
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -18,14 +19,7 @@ type validateObjectScope struct {
 	RerunObjects    map[string]bool
 	RuleChanged     bool
 	ProviderChanged bool
-	// StructureChanged reports that the object set itself changed: an object
-	// was added or removed (a new or deleted item, promise, section, rule, or
-	// other catalog object). A repair treats that as a structural change and
-	// covers the full scope; a read-set change re-runs the affected object
-	// through the ordinary selection, and a pass-baseline delta keeps its
-	// ordinary object selection.
-	StructureChanged bool
-	Notices          []string
+	Notices         []string
 }
 
 // selectValidateObjectScope compares the current per-object catalog against
@@ -129,7 +123,11 @@ func (d *Derivation) selectValidateObjectScope(run *Run, state JudgmentBaseline,
 	}
 	regionChangedFor := func(pathKey string, bounds [2]int) bool {
 		if bounds[0] == 0 {
-			return false
+			// A baseline read ref the current document no longer locates was
+			// removed or renamed. Its reader cannot carry the old judgment:
+			// fail closed and re-run the object instead of treating the
+			// missing region as unchanged.
+			return true
 		}
 		if changedAll[pathKey] {
 			return true
@@ -206,25 +204,6 @@ func (d *Derivation) selectValidateObjectScope(run *Run, state JudgmentBaseline,
 		baselineReads[object.ID] = object.Reads
 	}
 	graphStructureChanged := len(state.ValidateObjects) == 0 || len(state.ValidateObjects) != len(run.ValidateObjects)
-	// catalogStructureChanged is the narrower structural signal a repair uses:
-	// the object set itself changed (an item, promise, section, or external
-	// object appeared or disappeared). A read-set change is not structural —
-	// it re-runs the affected object through the ordinary selection.
-	catalogStructureChanged := graphStructureChanged
-	if !catalogStructureChanged {
-		currentObjects := map[string]bool{}
-		for _, object := range run.ValidateObjects {
-			currentObjects[object.ID] = true
-			if !baselineObjects[object.ID] {
-				catalogStructureChanged = true
-			}
-		}
-		for id := range baselineObjects {
-			if !currentObjects[id] {
-				catalogStructureChanged = true
-			}
-		}
-	}
 	anyItemOrPromiseChanged := false
 	for _, object := range run.ValidateObjects {
 		switch {
@@ -366,7 +345,6 @@ func (d *Derivation) selectValidateObjectScope(run *Run, state JudgmentBaseline,
 			scope.Notices = append(scope.Notices, "checks with recorded P2/P3 advisories re-run fully: "+strings.Join(names, ", "))
 		}
 	}
-	scope.StructureChanged = catalogStructureChanged
 	run.RerunObjects = make([]string, 0, len(scope.RerunObjects))
 	for key := range scope.RerunObjects {
 		run.RerunObjects = append(run.RerunObjects, key)
@@ -446,4 +424,49 @@ func validatePlanCost(groups []CoverageKey, objects []validatekeys.Key, rerun ma
 		}
 	}
 	return cost
+}
+
+// formatValidateCheckCounts renders "check N (X object(s))" for the current
+// catalog objects belonging to any check in the set, sorted by check key. It
+// names which checks force objects in a repair plan and how many each forces.
+func formatValidateCheckCounts(objects []validatekeys.Key, checks map[string]bool) string {
+	if len(checks) == 0 {
+		return ""
+	}
+	counts := map[string]int{}
+	for _, object := range objects {
+		if checks[object.Check] {
+			counts[object.Check]++
+		}
+	}
+	return formatValidateCheckCountMap(counts)
+}
+
+// formatValidateCarriedCounts renders the carried objects grouped by check:
+// the objects the plan would leave untouched. An upgrade notice uses it to
+// name the checks and object counts the full run gives up.
+func formatValidateCarriedCounts(objects []validatekeys.Key, rerun map[string]bool) string {
+	counts := map[string]int{}
+	for _, object := range objects {
+		if !rerun[object.ID] {
+			counts[object.Check]++
+		}
+	}
+	return formatValidateCheckCountMap(counts)
+}
+
+func formatValidateCheckCountMap(counts map[string]int) string {
+	if len(counts) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(counts))
+	for name := range counts {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	parts := make([]string, 0, len(names))
+	for _, name := range names {
+		parts = append(parts, fmt.Sprintf("check %s (%d object(s))", name, counts[name]))
+	}
+	return strings.Join(parts, ", ")
 }

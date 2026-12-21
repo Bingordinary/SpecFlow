@@ -17,6 +17,7 @@ import (
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/specpaths"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/specvalidation"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validatekeys"
+	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validationcache"
 )
 
 // PendingDirectory is the local-state tree that keeps accepted session
@@ -268,11 +269,19 @@ func DeletePendingTarget(repoRoot, gate, targetKind, targetName, layer string) e
 // a changed group re-runs while an unchanged group carries. A key the plan
 // explicitly forces with --rerun is never imported: the user asked for a fresh
 // execution, and a pending result is exactly what that override must replace.
+// Over a failure-record or invalidated baseline, a key/group intersecting the
+// baseline's mandatory execution set (failed local judgments, mapped
+// invalidations, finding-bound checks) is skipped as well, while unaffected
+// required keys/groups still import.
 // A unit validate check-group record must cover every group check the new run
 // does not carry; a partial delta record re-runs its group instead of closing
 // the whole-group coverage key without verdicts. The returned states must be
 // written under the new run id by the planner.
 func ImportPending(repoRoot string, run *Run) ([]*SessionState, []string, error) {
+	mandatory, rejectReason, ok := pendingMustExecuteKeys(repoRoot, run)
+	if !ok {
+		return nil, []string{rejectReason}, nil
+	}
 	pending, err := ListPending(repoRoot, run)
 	if err != nil {
 		return nil, nil, err
@@ -315,6 +324,11 @@ func ImportPending(repoRoot string, run *Run) ([]*SessionState, []string, error)
 		}
 		if explicitRerunKey(run, ck) {
 			forced = append(forced, ck.Key)
+			continue
+		}
+		if pendingKeyMustExecute(run, ck, mandatory) {
+			skipped++
+			skipReasons["the failure baseline requires this judgment to execute"]++
 			continue
 		}
 		if err := pendingImportable(repoRoot, run, ck, record, imported, codeRefs); err != nil {
@@ -370,6 +384,116 @@ func ImportPending(repoRoot string, run *Run) ([]*SessionState, []string, error)
 	return states, notices, nil
 }
 
+// pendingMustExecuteKeys derives the judgments a failure-record or invalidated
+// baseline requires the new plan to execute rather than import: every failed
+// local judgment, every mapped persisted invalidation, and every check or
+// relationship a baseline P0/P1 finding binds to. A clean pass baseline has no
+// mandatory set. A failure baseline whose structured state cannot be read or
+// whose failed/invalidated/finding key does not map to the current surface
+// fails closed and imports nothing.
+func pendingMustExecuteKeys(repoRoot string, run *Run) (map[string]bool, string, bool) {
+	before, err := validationcache.ReadGateBaseline(repoRoot, run.TargetKind, run.TargetName, run.Gate)
+	if err != nil || !before.Exists {
+		return nil, "", true
+	}
+	failure := before.Blocking || before.Result == "fail"
+	if !failure && len(before.InvalidatedChecks) == 0 {
+		return nil, "", true
+	}
+	state, err := validatedJudgmentState(before)
+	if err != nil {
+		return nil, "pending judgments not imported: the failure baseline has no usable judgment state", false
+	}
+	d, err := NewDerivation(repoRoot)
+	if err != nil {
+		return nil, "pending judgments not imported: the current surface cannot be derived: " + err.Error(), false
+	}
+	current, err := d.currentGateKeys(run)
+	if err != nil {
+		return nil, "pending judgments not imported: the current surface cannot be derived: " + err.Error(), false
+	}
+	currentSet := map[string]bool{}
+	for _, key := range current {
+		currentSet[key] = true
+	}
+	for _, ck := range run.Coverage {
+		currentSet[ck.Key] = true
+		for _, key := range run.ReportKeys(ck) {
+			currentSet[key] = true
+		}
+	}
+	if classifyRun(run) == classUnitValidate {
+		for _, group := range unitValidateGroups() {
+			currentSet[group.ID] = true
+			for _, check := range group.Checks {
+				currentSet[check] = true
+			}
+		}
+	}
+	mandatory := map[string]bool{}
+	add := func(raw string) bool {
+		if raw == "" || raw == CrossKey || IsRelationshipKey(raw) {
+			return true
+		}
+		if currentSet[raw] {
+			mandatory[raw] = true
+			return true
+		}
+		if key, ok := normalizeGateKey(run, raw, currentSet); ok {
+			mandatory[key] = true
+			return true
+		}
+		return false
+	}
+	for key, status := range state.LogicalStatus {
+		if status != "fail" {
+			continue
+		}
+		if !add(key) {
+			return nil, fmt.Sprintf("pending judgments not imported: failed judgment %q does not map to the current surface", key), false
+		}
+	}
+	for _, raw := range before.InvalidatedChecks {
+		if !add(raw) {
+			return nil, fmt.Sprintf("pending judgments not imported: invalidated judgment %q does not map to the current surface", raw), false
+		}
+	}
+	for _, finding := range state.Findings {
+		if finding.Severity != "P0" && finding.Severity != "P1" {
+			continue
+		}
+		for _, key := range BaselineFindingKeys(finding) {
+			if !add(key) {
+				return nil, fmt.Sprintf("pending judgments not imported: baseline finding %q binds %q, which does not map to the current surface", finding.ID, key), false
+			}
+		}
+	}
+	return mandatory, "", true
+}
+
+// pendingKeyMustExecute reports whether a pending coverage key must not stand
+// in for execution under the failure baseline. A unit validate check-group key
+// is a whole-group judgment: if any check the new plan requires from that group
+// is mandatory, the whole group re-runs. Every other gate judges its coverage
+// key directly.
+func pendingKeyMustExecute(run *Run, ck CoverageKey, mandatory map[string]bool) bool {
+	if len(mandatory) == 0 {
+		return false
+	}
+	if mandatory[ck.Key] {
+		return true
+	}
+	for _, key := range run.ReportKeys(ck) {
+		if stringInSlice(run.CarriedKeys, key) {
+			continue
+		}
+		if mandatory[key] {
+			return true
+		}
+	}
+	return false
+}
+
 // explicitRerunKey reports whether the plan explicitly forces this coverage
 // key to execute. --rerun is the user's force-execution override, so a pending
 // judgment must not stand in for it. Verify names the coverage key directly
@@ -412,8 +536,7 @@ func pendingAssignedObjects(ck CoverageKey, objects []validatekeys.Key) []valida
 
 // pendingRequiredObjects lists the objects the new plan requires a pending
 // check-group judgment to have judged: every group object for a full plan, and
-// the object batch the partial plan re-runs for a delta/repair plan. A repair
-// never imports, but the function stays total for callers.
+// the object batch the partial plan re-runs for a delta/repair plan.
 func pendingRequiredObjects(run *Run, ck CoverageKey) []validatekeys.Key {
 	partial := run.IsPartial()
 	rerun := map[string]bool{}

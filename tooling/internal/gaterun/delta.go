@@ -19,10 +19,10 @@ import (
 // ref's region changed; a coverage group re-runs when any of its objects
 // re-runs and the rest carry. A group whose standard fingerprint moved re-runs
 // in full, and a moved synthesis fingerprint re-runs the final synthesis. Every
-// group changed, a failure record, a salvaged cache, an unusable baseline, or
-// an unrecorded or unattributable input covers the full scope, and the planner
-// upgrades to full when the estimated delta cost is not lower. No reviewer
-// decides the scope (framework/verification_scope.md §Delta Runs).
+// group changed, a salvaged cache, an unusable baseline, or an unrecorded or
+// unattributable input covers the full scope, and the planner upgrades to full
+// when the estimated delta/repair cost is not lower. No reviewer decides the
+// scope (framework/verification_scope.md §Delta Runs).
 
 // standingRelationships returns the relationship names the baseline declares.
 // A full-scope plan re-runs every local conclusion, so the final synthesis is
@@ -545,18 +545,14 @@ func changeReportKey(p string) string {
 // re-run set into the object selection. A failed check re-runs every object it
 // judges; a failed relationship re-checks in the final synthesis; persisted
 // invalidations and the check or relationship each baseline P0/P1 finding is
-// bound to are forced too. A carried check is resolved only when every current
-// object of that check exists in the baseline catalog — the carried verdict is
-// anchored to that catalog's read sets; otherwise the verdict has no evidence
-// to carry and the plan must cover the full scope. A check with no catalog
-// object is judged by its group session directly.
+// bound to are forced too. A carried verdict is anchored to its baseline
+// objects: a new object under that check is already marked for re-run by the
+// ordinary object selection and its group session re-judges the check over
+// that batch, while a retired check has no current verdict to carry. A check
+// with no catalog object is judged by its group session directly.
 func applyValidateRepairForcedSet(run *Run, state JudgmentBaseline, invalidated []string, standing []string, currentSet map[string]bool, selection *validateObjectScope) (map[string]bool, string, bool) {
 	forcedChecks := map[string]bool{}
 	checkHasObject := map[string]bool{}
-	baselineObjects := map[string]bool{}
-	for _, object := range state.ValidateObjects {
-		baselineObjects[object.ID] = true
-	}
 	for _, object := range run.ValidateObjects {
 		checkHasObject[object.Check] = true
 	}
@@ -620,24 +616,11 @@ func applyValidateRepairForcedSet(run *Run, state JudgmentBaseline, invalidated 
 			}
 			forceCheck(key)
 		case "carried":
-			if !currentSet[key] {
-				// The check retired from the current surface; there is no
-				// current verdict to carry and no object to force.
-				continue
-			}
-			// A check with no catalog object was judged by its group session
-			// as a whole; the ordinary group selection decides whether it
-			// re-runs (its group is selected) or carries again. A check with
-			// objects must have every current object in the baseline catalog:
-			// a new object was never part of the carried verdict.
-			for _, object := range run.ValidateObjects {
-				if object.Check != key {
-					continue
-				}
-				if !baselineObjects[object.ID] {
-					return nil, fmt.Sprintf("carried judgment %q has an object the baseline never judged (%s)", key, object.ID), false
-				}
-			}
+			// A carried verdict is anchored to its baseline objects. A new
+			// object under this check is already marked for re-run by the
+			// ordinary object selection, and its group session re-judges the
+			// check over that batch; a retired check has no current verdict
+			// to carry.
 		default:
 			return nil, fmt.Sprintf("baseline judgment %q has unusable status %q", key, status), false
 		}
@@ -849,9 +832,6 @@ func (d *Derivation) buildDeltaPlan(run *Run) ([]CoverageKey, []string, []string
 	if err != nil {
 		return upgrade("the per-object delta scope cannot be derived: "+err.Error(), standing)
 	}
-	if repair && selection.StructureChanged {
-		return upgrade("the per-object catalog changed since the failure record (an object was added or removed)", standing)
-	}
 
 	current, err := d.currentGateKeys(run)
 	if err != nil {
@@ -947,6 +927,9 @@ func (d *Derivation) buildDeltaPlan(run *Run) ([]CoverageKey, []string, []string
 		reason := "every object has changed"
 		if repair {
 			reason = "every object re-runs in the repair"
+			if detail := formatValidateCheckCounts(run.ValidateObjects, forcedChecks); detail != "" {
+				reason += " (forced check(s): " + detail + ")"
+			}
 		}
 		return upgrade(reason, standing)
 	}
@@ -993,9 +976,19 @@ func (d *Derivation) buildDeltaPlan(run *Run) ([]CoverageKey, []string, []string
 	fullCost := validatePlanCost(full, run.ValidateObjects, nil)
 	deltaCost := validatePlanCost(rest, run.ValidateObjects, rerunObjects) + validateDeltaOverhead
 	if deltaCost >= fullCost {
-		return upgrade(fmt.Sprintf("the %s plan's estimated cost (%.2f) is not lower than the full run's (%.2f)", planName, deltaCost, fullCost), standing)
+		saved := len(run.ValidateObjects) - len(selection.RerunObjects)
+		reason := fmt.Sprintf("the %s plan's estimated cost (%.2f) is not lower than the full run's (%.2f); re-run object(s) %d, carried object(s) %d, session(s) %d, overhead %.2f; full session(s) %d, object(s) %d",
+			planName, deltaCost, fullCost, len(selection.RerunObjects), saved, len(rest), validateDeltaOverhead, len(full), len(run.ValidateObjects))
+		if detail := formatValidateCheckCounts(run.ValidateObjects, forcedChecks); detail != "" {
+			reason += "; forced check(s): " + detail
+		}
+		if detail := formatValidateCarriedCounts(run.ValidateObjects, selection.RerunObjects); detail != "" {
+			reason += "; would have carried check(s): " + detail
+		}
+		return upgrade(reason, standing)
 	}
-	notices = append(notices, fmt.Sprintf("%s cost %.2f < full cost %.2f", planName, deltaCost, fullCost))
+	notices = append(notices, fmt.Sprintf("%s cost %.2f < full cost %.2f (re-run object(s) %d, carried object(s) %d, session(s) %d, overhead %.2f; full session(s) %d, object(s) %d)",
+		planName, deltaCost, fullCost, len(selection.RerunObjects), len(run.ValidateObjects)-len(selection.RerunObjects), len(rest), validateDeltaOverhead, len(full), len(run.ValidateObjects)))
 	if repair {
 		var failed []string
 		for key, status := range state.LogicalStatus {
@@ -1004,7 +997,15 @@ func (d *Derivation) buildDeltaPlan(run *Run) ([]CoverageKey, []string, []string
 			}
 		}
 		sort.Strings(failed)
-		notices = append(notices, "validate repair: failed judgment(s) "+strings.Join(failed, ", ")+" re-run fully; the remaining pass checks follow the ordinary read-set rule (unchanged objects carry)")
+		parts := []string{"validate repair: failed judgment(s) " + strings.Join(failed, ", ") + " re-run fully"}
+		if detail := formatValidateCheckCounts(run.ValidateObjects, forcedChecks); detail != "" {
+			parts = append(parts, "forced check(s) "+detail+" re-run all their objects")
+		}
+		if len(baseline.InvalidatedChecks) > 0 {
+			parts = append(parts, "persisted invalidated check(s) "+strings.Join(baseline.InvalidatedChecks, ", ")+" re-run")
+		}
+		parts = append(parts, "the remaining pass checks follow the ordinary read-set rule (unchanged objects carry)")
+		notices = append(notices, strings.Join(parts, "; "))
 		if len(run.BaselineFindings) > 0 {
 			notices = append(notices, fmt.Sprintf("the failure record's %d P0/P1 finding(s) are injected into the re-run sessions for disposition", len(run.BaselineFindings)))
 		}

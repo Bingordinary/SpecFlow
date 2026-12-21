@@ -664,43 +664,178 @@ func TestDeltaPlanRepairCarriesUnchangedPassChecks(t *testing.T) {
 	}
 }
 
-// TestDeltaPlanRepairStructureChangeCoversFullScope verifies the repair's
-// structural floor: an added or removed catalog object makes the carried
-// verdict set unusable, so the plan covers the full scope.
-func TestDeltaPlanRepairStructureChangeCoversFullScope(t *testing.T) {
+// writeUnitItemsSpecPadded writes the item fixture with a large Narrative
+// paragraph so content-defined chunk boundaries fall inside the spec. Adding
+// or removing an item at the end then localizes the change report to the tail
+// chunk instead of rewriting the whole small file as one chunk.
+func writeUnitItemsSpecPadded(t *testing.T, repoRoot string, itemIDs ...string) string {
+	t.Helper()
+	path := writeUnitItemsSpec(t, repoRoot, itemIDs...)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	filler := strings.Repeat("Narrative filler sentence for stable content-defined chunk boundaries. ", 100)
+	updated := strings.Replace(string(data), "Prose.", "Prose. "+filler, 1)
+	if updated == string(data) {
+		t.Fatal("padded fixture edit did not apply")
+	}
+	if err := os.WriteFile(path, []byte(updated), 0644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// TestDeltaPlanRepairStructureChangeRerunsChangedObjects verifies the repair's
+// object-level structural rule: adding an acceptance item keeps the repair,
+// re-runs the new item's objects and the objects that read the changed whole
+// unit, and carries the unchanged objects of the existing items. A carried
+// check that gains a new object re-runs that object through its group instead
+// of failing the whole plan.
+func TestDeltaPlanRepairStructureChangeRerunsChangedObjects(t *testing.T) {
 	repoRoot := newRepo(t)
-	writeUnitItemsSpec(t, repoRoot, "auth.core")
+	var ids []string
+	for i := 1; i <= 20; i++ {
+		ids = append(ids, fmt.Sprintf("auth.item%02d", i))
+	}
+	writeUnitItemsSpecPadded(t, repoRoot, ids...)
 
 	checks := mainCheckMarkers()
 	for i := range checks {
 		checks[i].Status = "pass"
+		if checks[i].Check == "3" {
+			checks[i].Status = "fail"
+		}
 		if checks[i].Check == "5" {
 			checks[i].Status = "carried"
-		}
-		if checks[i].Check == "2" {
-			checks[i].Status = "fail"
 		}
 	}
 	entry := evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/unit_auth.md", checks)
 	finding := Finding{
-		ID: "baseline/design/F1", Severity: "P1", Text: "fixture check 2 finding",
-		Detail: "fixture detail", SourceKey: "2", AffectedKeys: []string{"2"},
+		ID: "baseline/design/F1", Severity: "P1", Text: "fixture check 3 finding",
+		Detail: "fixture detail", SourceKey: "3", AffectedKeys: []string{"3"},
 	}
 	writeValidateBaselineFor(t, repoRoot, "auth", []validationcache.FileEntry{entry}, "fail", true, "delta", finding)
 
-	// Add an acceptance item after the record: the current catalog gains an
-	// object the carried check 5 never judged.
-	writeUnitItemsSpec(t, repoRoot, "auth.core", "auth.two")
+	// Add one acceptance item after the record: the current catalog gains the
+	// new item's objects, while the existing items' own objects are unchanged.
+	ids = append(ids, "auth.item21")
+	writeUnitItemsSpecPadded(t, repoRoot, ids...)
 
 	run, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeDelta, nil, nil, nil, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if run.Mode != ModeFull {
-		t.Fatalf("a changed per-object catalog must cover the full scope, got mode %q (coverage %v)", run.Mode, coverageKeysOf(run))
+	if run.Mode != ModeRepair {
+		t.Fatalf("a catalog addition must keep the repair, got mode %q (notices %v)", run.Mode, run.Notices)
 	}
-	if !strings.Contains(strings.Join(run.Notices, " "), "per-object catalog changed") {
-		t.Fatalf("expected the structural-change notice, got %v", run.Notices)
+	notices := strings.Join(run.Notices, " ")
+	if strings.Contains(notices, "per-object catalog changed") {
+		t.Fatalf("a catalog addition must not trigger the old structural full-scope upgrade: %v", run.Notices)
+	}
+	newObjectFound, carriedObjectFound := false, false
+	for _, object := range run.ValidateObjects {
+		if strings.HasPrefix(object.ID, "item:auth.item21") {
+			newObjectFound = true
+			if !stringInSlice(run.RerunObjects, object.ID) {
+				t.Fatalf("new object %s must re-run, got %v", object.ID, run.RerunObjects)
+			}
+		}
+		if object.ID == "item:auth.item01:substance" && !stringInSlice(run.RerunObjects, object.ID) {
+			carriedObjectFound = true
+		}
+	}
+	if !newObjectFound {
+		t.Fatalf("the current catalog carries no object for the new item: %+v", run.ValidateObjects)
+	}
+	if !carriedObjectFound {
+		t.Fatalf("an unchanged object of an existing item must carry, got rerun %v", run.RerunObjects)
+	}
+	if len(run.RerunObjects) >= len(run.ValidateObjects) {
+		t.Fatalf("the repair must carry at least one object, rerun %d of %d", len(run.RerunObjects), len(run.ValidateObjects))
+	}
+	if !strings.Contains(notices, "forced check(s) check 3") {
+		t.Fatalf("the repair notice must name the forced check and its object count, got %v", run.Notices)
+	}
+}
+
+// TestDeltaPlanRepairStructureRemovalKeepsRepair verifies the removal half of
+// the object-level structural rule: deleting an acceptance item keeps the
+// repair, drops the deleted item's objects, and carries unchanged objects of
+// the remaining items.
+func TestDeltaPlanRepairStructureRemovalKeepsRepair(t *testing.T) {
+	repoRoot := newRepo(t)
+	var ids []string
+	for i := 1; i <= 20; i++ {
+		ids = append(ids, fmt.Sprintf("auth.item%02d", i))
+	}
+	writeUnitItemsSpecPadded(t, repoRoot, ids...)
+
+	checks := mainCheckMarkers()
+	for i := range checks {
+		checks[i].Status = "pass"
+		if checks[i].Check == "3" {
+			checks[i].Status = "fail"
+		}
+	}
+	entry := evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/unit_auth.md", checks)
+	finding := Finding{
+		ID: "baseline/design/F1", Severity: "P1", Text: "fixture check 3 finding",
+		Detail: "fixture detail", SourceKey: "3", AffectedKeys: []string{"3"},
+	}
+	writeValidateBaselineFor(t, repoRoot, "auth", []validationcache.FileEntry{entry}, "fail", true, "delta", finding)
+
+	// Remove the last item after the failure record.
+	ids = ids[:19]
+	writeUnitItemsSpecPadded(t, repoRoot, ids...)
+
+	run, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeDelta, nil, nil, nil, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Mode != ModeRepair {
+		t.Fatalf("a catalog removal must keep the repair, got mode %q (notices %v)", run.Mode, run.Notices)
+	}
+	carriedObjectFound := false
+	for _, object := range run.ValidateObjects {
+		if strings.HasPrefix(object.ID, "item:auth.item20") {
+			t.Fatalf("the removed item's object %s must leave the current catalog", object.ID)
+		}
+		if object.ID == "item:auth.item01:substance" && !stringInSlice(run.RerunObjects, object.ID) {
+			carriedObjectFound = true
+		}
+	}
+	if !carriedObjectFound {
+		t.Fatalf("an unchanged object of a remaining item must carry, got rerun %v", run.RerunObjects)
+	}
+	if len(run.RerunObjects) >= len(run.ValidateObjects) {
+		t.Fatalf("the repair must carry at least one object, rerun %d of %d", len(run.RerunObjects), len(run.ValidateObjects))
+	}
+}
+
+// TestValidateObjectMissingReadRefReruns pins the fail-closed missing-region
+// rule: a baseline object whose read ref no longer resolves in the current
+// document re-runs instead of treating the missing region as unchanged.
+func TestValidateObjectMissingReadRefReruns(t *testing.T) {
+	repoRoot := newValidateRepo(t)
+	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
+	run, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeFull, nil, nil, nil, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := validatekeys.Key{ID: "section:Ghost:structure", Family: validatekeys.FamilySection, Check: "1", Reads: []string{"section:Ghost"}}
+	run.ValidateObjects = append(run.ValidateObjects, fake)
+	state := JudgmentBaseline{ValidateObjects: append([]validatekeys.Key(nil), run.ValidateObjects...)}
+	d, err := NewDerivation(repoRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope, err := d.selectValidateObjectScope(run, state, &validationcache.ChangeReport{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !scope.RerunObjects[fake.ID] {
+		t.Fatalf("a missing section ref must re-run the object, got scope %+v", scope.RerunObjects)
 	}
 }
 
@@ -731,6 +866,52 @@ func TestDeltaPlanRepairEveryObjectRerunsCoversFullScope(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(run.Notices, " "), "every object re-runs in the repair") {
 		t.Fatalf("expected the every-object repair notice, got %v", run.Notices)
+	}
+	if !strings.Contains(strings.Join(run.Notices, " "), "forced check(s):") {
+		t.Fatalf("the every-object upgrade notice must name the forced checks, got %v", run.Notices)
+	}
+}
+
+// TestDeltaPlanRepairCostUpgradeReportsCarriedWork verifies the cost upgrade
+// disclosure: when the repair touches every coverage group and gives up only a
+// few carried objects, the plan still upgrades to full but reports the cost
+// inputs and the checks/objects it would have carried.
+func TestDeltaPlanRepairCostUpgradeReportsCarriedWork(t *testing.T) {
+	repoRoot := newRepo(t)
+	writeUnitItemsSpec(t, repoRoot, "auth.one")
+	main := "docs/specs/units/candidate/unit_auth.md"
+	evidence := "docs/specs/units/candidate/evidence/unit_auth.md"
+	writeFile(t, repoRoot, evidence, "---\nunit: auth\n---\n\n## auth.one observed\n\nKeys:\n  - item:auth.one\n\nObserved behavior.\n")
+
+	checks := mainCheckMarkers()
+	for i := range checks {
+		checks[i].Status = "fail"
+		if checks[i].Check == "4" {
+			checks[i].Status = "pass"
+		}
+	}
+	entries := []validationcache.FileEntry{
+		evidenceEntryWithChecks(t, repoRoot, main, checks),
+		evidenceEntryWithChecks(t, repoRoot, evidence, nil),
+	}
+	finding := Finding{
+		ID: "baseline/acceptance/F1", Severity: "P1", Text: "fixture check 5 finding",
+		Detail: "fixture detail", SourceKey: "5", AffectedKeys: []string{"5"},
+	}
+	writeValidateBaselineFor(t, repoRoot, "auth", entries, "fail", true, "full", finding)
+
+	run, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeDelta, nil, nil, nil, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Mode != ModeFull {
+		t.Fatalf("the cost upgrade must cover the full scope, got mode %q (coverage %v)", run.Mode, coverageKeysOf(run))
+	}
+	notices := strings.Join(run.Notices, " ")
+	for _, want := range []string{"estimated cost", "re-run object(s)", "full session(s)", "forced check(s):", "would have carried check(s): check 4"} {
+		if !strings.Contains(notices, want) {
+			t.Fatalf("expected the cost upgrade notice to contain %q, got %v", want, run.Notices)
+		}
 	}
 }
 
