@@ -16,6 +16,8 @@ A candidate full-run FAIL writes a failure record (`result: fail` + `blocking: t
 | `validate@{rule}:check-{n}` | targeted | Single check `{n}` only. User explicitly chooses focus. Does not write a cache. |
 | `validate@{rule}:{keyword}` | targeted | Match keyword to check name. User explicitly chooses focus. Does not write a cache. |
 
+Inside an active `validate@all` / `revalidate@all` batch run, the user's answer or approval is still required before any fix, and a stable-only rule must be forked to candidate before its own content can change; after an approved fix is written, the next batch round re-runs the rule automatically without a separate trigger (`framework/operations/batch_gates.md`). A standalone run keeps the user-triggered re-check boundary.
+
 **Mechanical pre-pass:** for a candidate target, every full `validate@{rule}` run starts with `specflowctl validate rule --id {rule_id}`, which mechanically enforces the rule's metadata checks — frontmatter completeness, file path consistency (the candidate-layer condition of Check 3), ID/scope consistency, `promotion_owner_unit` (warning), prohibited fields, and the final `## Clauses` document defined in `framework/spec_writing_guide.md` §6 — before any session launches. A mechanical FAIL stops the run. Correct the candidate and repeat the pre-pass. For candidate validation, `gate-plan` enforces the same checks before creating or replacing a run. Rule publication repeats them before any write. A Check 4 warning permits both operations. A stable-only confirmation has no mechanical pre-pass — the tool checks the candidate layer only — so the stable-layer path condition and Check 6 stay agent-verified.
 
 ## Execution Rules

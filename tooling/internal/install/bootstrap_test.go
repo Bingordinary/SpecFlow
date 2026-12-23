@@ -37,6 +37,10 @@ var bootstrapGoldenTriggers = []string{
 	"fresh@candidate",
 	"fresh@stable",
 	"fresh@all",
+	"validate@all",
+	"revalidate@all",
+	"verify@all",
+	"reverify@all",
 	"deps@all",
 	"deps@{unit}",
 	"deps@{rule}",
@@ -234,12 +238,47 @@ func TestBootstrapRoutingSemantics(t *testing.T) {
 	assertRoute("reverify@{unit}", []string{"Preview delta scope", "discover affected evidence", "--inputs-file", "framework/verification_scope.md", "framework/unit_verify_checklist.md", "framework/shared_judgments.md"}, nil)
 	assertRoute("promote@{target}", []string{"specflowctl resolve --target {target}", "framework/unit_promote_workflow.md", "framework/rule_promote_workflow.md", "applicable gates only"}, nil)
 	assertRoute("fresh@{target}", []string{"For `{target}`, resolve via `framework/commands.md`", "`specflowctl fresh`", "framework/validation_cache.md"}, nil)
+	for _, batchTrigger := range []string{"validate@all", "revalidate@all", "verify@all", "reverify@all"} {
+		assertRoute(batchTrigger, []string{"Batch current-layer gates", "fresh --scope all", "framework/operations/batch_gates.md", "target checklist"}, []string{"gate-plan", "gate-mission", "gate-submit", "gate-finalize"})
+	}
 	assertRoute("issue@{n}", []string{"framework/operations/issues.md"}, nil)
 	assertRoute("issue@{selector}", []string{"framework/operations/issues.md"}, nil)
 
 	for _, metaTrigger := range []string{"`spec_flow_review`", "`spec_flow_review:full`", "`spec_flow_design_review`"} {
 		if strings.Contains(section, metaTrigger) {
 			t.Fatalf("meta-governance trigger %s belongs to project entry instructions, not bootstrap routing", metaTrigger)
+		}
+	}
+}
+
+func TestBatchGateProtocolPresent(t *testing.T) {
+	repoRoot := filepath.Join("..", "..", "..")
+	content, err := os.ReadFile(filepath.Join(repoRoot, "framework", "operations", "batch_gates.md"))
+	if err != nil {
+		t.Fatalf("read framework/operations/batch_gates.md: %v", err)
+	}
+	text := string(content)
+	for _, required := range []string{
+		"validate@all",
+		"revalidate@all",
+		"verify@all",
+		"reverify@all",
+		"current layer",
+		"No truth file is edited while any gate run is in flight.",
+		"recorded as a **round blocker**",
+		"collect every confirmation and answer for the whole round before any fix is applied",
+		"Stable truth is never edited.",
+		"never promotes automatically",
+	} {
+		requireText(t, text, required)
+	}
+	for _, name := range []string{"commands.md", "verification_scope.md"} {
+		file, err := os.ReadFile(filepath.Join(repoRoot, "framework", name))
+		if err != nil {
+			t.Fatalf("read framework/%s: %v", name, err)
+		}
+		for _, trigger := range []string{"validate@all", "revalidate@all", "verify@all", "reverify@all"} {
+			requireText(t, string(file), trigger)
 		}
 	}
 }

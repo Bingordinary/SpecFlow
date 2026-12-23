@@ -143,6 +143,7 @@ var mechanismSections = map[string][]string{
 		"Verify",
 		"Rule (validate only)",
 		"Delta re-runs (re* instruction family)",
+		"Batch runs (`@all`)",
 		"Freshness check (read-only)",
 		"Dependency Analysis (read-only)",
 		"Keyword Resolution",
