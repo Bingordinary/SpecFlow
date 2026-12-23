@@ -75,13 +75,11 @@ func runGateInvalidate(args []string, stdout, stderr io.Writer) error {
 	switch result.Cache.Action {
 	case validationcache.InvalidationNoCache:
 		fmt.Fprintf(stdout, "No cache to invalidate: %s (a complete run is still required)\n", result.Cache.Path)
-	case validationcache.InvalidationCacheDeleted:
-		fmt.Fprintf(stdout, "Pass cache deleted after targeted P0/P1: %s\n", result.Cache.Path)
 	case validationcache.InvalidationRecordUpdated:
 		if len(result.Cache.Added) == 0 {
-			fmt.Fprintf(stdout, "Failure record already carries the targeted invalidation(s): %s\n", result.Cache.Path)
+			fmt.Fprintf(stdout, "Gate record already carries the targeted invalidation(s): %s\n", result.Cache.Path)
 		} else {
-			fmt.Fprintf(stdout, "Failure record invalidated: %s\n", result.Cache.Path)
+			fmt.Fprintf(stdout, "Gate record invalidated: %s\n", result.Cache.Path)
 			fmt.Fprintf(stdout, "Persisted check(s): %s\n", strings.Join(result.Cache.Added, ", "))
 		}
 	default:
@@ -120,7 +118,7 @@ func writeGateInvalidateUsage(w io.Writer) {
 	fmt.Fprintln(w, "  specflowctl gate-invalidate --gate validate|verify (--unit NAME | --rule ID) --target candidate|stable --check CHECK_KEY [--check CHECK_KEY]... [--repo-root PATH]")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Records a targeted P0/P1 without publishing a targeted result cache.")
-	fmt.Fprintln(w, "Deletes a pass cache, or persists the contradicted key(s) on a failure")
+	fmt.Fprintln(w, "Persists the contradicted key(s) on a matching pass or failure")
 	fmt.Fprintln(w, "record, invalidates contradicted verify judgments and their consumers,")
 	fmt.Fprintln(w, "and invalidates any matching open gate run.")
 }

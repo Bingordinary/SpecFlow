@@ -61,7 +61,9 @@ re-checkable without pretending the consumer contract changed.
 
 ## Rule
 
-Rules carry shared constraints.
+Rules carry shared constraints. Rule scope selects which complete documents a unit reviews. A clause is one separately identifiable obligation inside a rule. For example, every unit reviews a global data rule, but a read-only unit may record why its deletion clause is inapplicable.
+
+Unit promises declare explicit contract dependencies through `depends_on`. A unit never declares a list of clauses. Full validate assesses applicability against the design and full verify assesses it against the implementation. Each gate saves its own evidence in `GATE_JUDGMENTS.rule_clauses`. An unchanged exclusion survives an edit to the obligation. A changed condition requires a new assessment. See `framework/spec_writing_guide.md` §6 and `framework/validation_cache.md` §Format.
 
 Rules carry rule_scope in frontmatter — `rule_scope: global` or `rule_scope: bound` — which takes precedence. The id prefix (`g_rule_` for global, `b_rule_` for bound) is the fallback indicator.
 

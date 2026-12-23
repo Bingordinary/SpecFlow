@@ -78,8 +78,8 @@ func TestPlanNormalizesPhysicalRuleInputToLogicalRef(t *testing.T) {
 		}
 	}
 	ref, ok := refByRef(run, "rule:g_rule_logging")
-	if !ok || ref.Source != SourceInput || ref.Resolved != physical {
-		t.Fatalf("expected the logical input ref resolved to the rule file, got %+v", run.Refs)
+	if !ok || ref.Source != SourceDerived || ref.Resolved != physical {
+		t.Fatalf("expected the derived logical ref resolved to the rule file, got %+v", run.Refs)
 	}
 	sawCodeKey := false
 	for _, ck := range run.Coverage {
@@ -92,8 +92,8 @@ func TestPlanNormalizesPhysicalRuleInputToLogicalRef(t *testing.T) {
 				t.Fatalf("code session read refs carry the physical rule path: %v", ck.ReadRefs)
 			}
 		}
-		if !stringInSlice(ck.ReadRefs, "rule:g_rule_logging") {
-			t.Fatalf("code session read refs must carry the logical rule reference, got %v", ck.ReadRefs)
+		if stringInSlice(ck.ReadRefs, "rule:g_rule_logging") || len(run.Clauses) == 0 {
+			t.Fatalf("code session read refs must keep the rule in unit judgments only, got %v", ck.ReadRefs)
 		}
 	}
 	if !sawCodeKey {

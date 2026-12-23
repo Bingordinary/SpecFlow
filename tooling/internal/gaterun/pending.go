@@ -34,15 +34,18 @@ const pendingSchemaVersion = 1
 // dependency pins a canonical record would carry, so the reuse precondition is
 // identical to the delta planner's carry precondition.
 type PendingRecord struct {
-	SchemaVersion int              `json:"schema_version"`
-	Gate          string           `json:"gate"`
-	TargetKind    string           `json:"target_kind"`
-	TargetName    string           `json:"target_name"`
-	Layer         string           `json:"layer"`
-	Key           string           `json:"key"`
-	SessionID     string           `json:"session_id"`
-	SessionKeys   []string         `json:"session_keys"`
-	Record        judgments.Record `json:"record"`
+	// Only a focused judgment accepted against this same blocking baseline
+	// can count as its required re-execution. Invalidation retires the key.
+	ReviewedBaseline string           `json:"reviewed_baseline,omitempty"`
+	SchemaVersion    int              `json:"schema_version"`
+	Gate             string           `json:"gate"`
+	TargetKind       string           `json:"target_kind"`
+	TargetName       string           `json:"target_name"`
+	Layer            string           `json:"layer"`
+	Key              string           `json:"key"`
+	SessionID        string           `json:"session_id"`
+	SessionKeys      []string         `json:"session_keys"`
+	Record           judgments.Record `json:"record"`
 	// PublicBinding is the canonical store binding a public code judgment was
 	// accepted under. Import verifies that record before reusing it, so an
 	// explicitly invalidated public judgment never returns through the pending
@@ -59,6 +62,13 @@ type PendingRecord struct {
 	// prove the evidence unchanged.
 	FilePresence map[string]bool `json:"file_presence,omitempty"`
 	CreatedAt    string          `json:"created_at"`
+}
+
+func blockingBaselineDigest(b *validationcache.GateBaseline) string {
+	if b == nil || !b.Exists || b.Judgments == "" || (!b.Blocking && len(b.InvalidatedChecks) == 0) {
+		return ""
+	}
+	return judgments.Digest([]byte(b.Judgments))
 }
 
 func pendingTargetDir(repoRoot string, run *Run) (string, error) {
@@ -90,6 +100,13 @@ func buildPendingRecord(repoRoot string, run *Run, spec *SessionSpec, ck Coverag
 		SessionKeys:   append([]string(nil), spec.Keys...),
 		Record:        record,
 		CreatedAt:     time.Now().UTC().Format(timestampLayout),
+	}
+	if stringInSlice(run.FocusKeys(), ck.Key) {
+		b, err := validationcache.ReadGateBaseline(repoRoot, run.TargetKind, run.TargetName, run.Gate)
+		if err != nil {
+			return PendingRecord{}, err
+		}
+		pending.ReviewedBaseline = blockingBaselineDigest(b)
 	}
 	if ck.Kind == SessionKindCode {
 		binding, ok := run.Records[ck.Key]
@@ -232,6 +249,14 @@ func ImportPending(repoRoot string, run *Run) ([]*SessionState, []string, error)
 	if len(pending) == 0 {
 		return nil, nil, nil
 	}
+	var baseline string
+	if len(mandatory) > 0 {
+		b, err := validationcache.ReadGateBaseline(repoRoot, run.TargetKind, run.TargetName, run.Gate)
+		if err != nil {
+			return nil, nil, err
+		}
+		baseline = blockingBaselineDigest(b)
+	}
 	byKey := map[string]*PendingRecord{}
 	for _, record := range pending {
 		byKey[record.Key] = record
@@ -269,7 +294,7 @@ func ImportPending(repoRoot string, run *Run) ([]*SessionState, []string, error)
 			forced = append(forced, ck.Key)
 			continue
 		}
-		if pendingKeyMustExecute(run, ck, mandatory) {
+		if pendingKeyMustExecute(run, ck, mandatory) && (baseline == "" || record.ReviewedBaseline != baseline) {
 			skipped++
 			skipReasons["the failure baseline requires this judgment to execute"]++
 			continue
@@ -608,6 +633,16 @@ func projectChecksResult(run *Run, result SessionResult, allowed []string) Sessi
 			verdicts[key] = verdict
 		}
 	}
+	projected := map[string]string{}
+	for id, check := range result.FailedObjects {
+		if allow[check] {
+			projected[id] = check
+		}
+	}
+	result.FailedObjects = projected
+	if !allow["8"] {
+		result.Clauses = nil
+	}
 	result.Verdicts = verdicts
 	status := map[string]string{}
 	for key, verdict := range verdicts {
@@ -673,6 +708,20 @@ func sortedStrings(set map[string]bool) []string {
 }
 
 func pendingImportable(repoRoot string, run *Run, ck CoverageKey, pending *PendingRecord, imported map[string]*SessionState, codeRefs map[string]judgments.Reference) error {
+	if ck.Kind == SessionKindUnit || ck.Kind == SessionKindChecks && ck.Key == "external" {
+		var result SessionResult
+		if err := json.Unmarshal(pending.Record.Result, &result); err != nil {
+			return err
+		}
+		if len(result.Clauses) != len(run.ClauseKeys()) {
+			return fmt.Errorf("clause coverage changed")
+		}
+		for _, k := range run.ClauseKeys() {
+			if !result.Clauses[k].Matches(run.Clauses[k]) || result.Clauses[k].Constraint != run.Clauses[k].Constraint {
+				return fmt.Errorf("clause changed: %s", k)
+			}
+		}
+	}
 	if pending.Record.Protocol != recordStandard(run, ck) {
 		return fmt.Errorf("judging standard changed")
 	}
@@ -716,6 +765,9 @@ func pendingImportable(repoRoot string, run *Run, ck CoverageKey, pending *Pendi
 	}
 	unit := ck.Unit
 	for _, dep := range pending.Record.Dependencies {
+		if strings.HasPrefix(dep.Path, "rule:") && run.TargetKind == TargetKindUnit {
+			continue
+		}
 		if dep.Promise != "" {
 			scope := dep.Scope
 			if scope == "" {

@@ -151,7 +151,7 @@ func TestGateRuleFindingRoutesDirectlyToFinalize(t *testing.T) {
 	root := createCLITestRepo(t)
 	grEnableMissionLayout(t, root)
 	rule := "docs/specs/rules/candidate/b_rule_http.md"
-	grWriteFile(t, root, rule, "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Constraint\n\nUse TLS.\n")
+	grWriteFile(t, root, rule, "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Use TLS.\n")
 	runID := grPlan(t, root, "--gate", "validate", "--rule", "b_rule_http", "--target", "candidate")
 	var report strings.Builder
 	for i := 1; i <= 6; i++ {

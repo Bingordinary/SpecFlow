@@ -71,7 +71,7 @@ func writeRule(t *testing.T, repoRoot, layer, id string) {
 	if strings.HasPrefix(id, "g_rule_") {
 		scope = "global"
 	}
-	writeFile(t, repoRoot, "docs/specs/rules/"+layer+"/"+id+".md", "---\nrule_id: "+id+"\nrule_scope: "+scope+"\n---\n\n# "+id+"\n\n## Constraint\n\nMust use TLS.\n")
+	writeFile(t, repoRoot, "docs/specs/rules/"+layer+"/"+id+".md", "---\nrule_id: "+id+"\nrule_scope: "+scope+"\n---\n\n# "+id+"\n\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Must use TLS.\n")
 }
 
 func refByRef(run *Run, ref string) (Ref, bool) {

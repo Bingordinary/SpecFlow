@@ -3,13 +3,13 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/fork"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/fork"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/gaterun"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/judgments"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validationcache"
@@ -29,6 +29,11 @@ func sharedFixture(t *testing.T) (string, string, string) {
 }
 func sharedSubmit(t *testing.T, root, runID, key, report string) error {
 	t.Helper()
+	if strings.HasPrefix(key, "unit:") && !strings.Contains(report, "Clause: ") {
+		for _, k := range mustLoadRun(t, root, runID).ClauseKeys() {
+			report += "\nClause: " + k + " PASS checked fixture behavior\n"
+		}
+	}
 	p := grWriteFile(t, t.TempDir(), "report.md", report)
 	var out, errOut bytes.Buffer
 	return runGateSubmit([]string{"--repo-root", root, "--run", runID, "--session", gaterun.SessionID([]string{key}), "--keys", key, "--report", p}, &out, &errOut)
@@ -582,7 +587,7 @@ func TestSharedSurfaceViewKeepsStableJudgmentBesideDraft(t *testing.T) {
 func TestSharedItemJudgmentPinsItsSpecAndTracksPublishedRules(t *testing.T) {
 	root, _, _ := sharedFixture(t)
 	rule := "docs/specs/rules/stable/g_rule_contract.md"
-	grWriteFile(t, root, rule, "---\nid: g_rule_contract\nrule_scope: global\n---\n\n## Constraint\nPreserve token.\n")
+	grWriteFile(t, root, rule, "---\nid: g_rule_contract\nrule_scope: global\n---\n\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Preserve token.\n")
 	id := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate")
 	body := grVerifyItemBody("item:auth:auth.core", "ALIGNED", "contracts.js:1") + "item:auth:auth.core: contracts.js: all\n"
 	if err := sharedSubmit(t, root, id, "item:auth:auth.core", body); err != nil {
@@ -622,7 +627,7 @@ func TestSharedItemJudgmentPinsItsSpecAndTracksPublishedRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := file.WriteString(strings.Repeat("Additional confirmed constraint.\n", 300)); err != nil {
+	if _, err := file.WriteString("  - id: extra\n    applies_when: Always\n    constraint: Log events.\n"); err != nil {
 		t.Fatal(err)
 	}
 	file.Close()

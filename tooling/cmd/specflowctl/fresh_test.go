@@ -942,7 +942,7 @@ func TestFreshUnitDetailStaleBlockedVerify(t *testing.T) {
 func TestFreshRuleStaleAdvisesFullConfirmation(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
 	rulePath := "docs/specs/rules/candidate/b_rule_http.md"
-	grWriteFile(t, repoRoot, rulePath, "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n")
+	grWriteFile(t, repoRoot, rulePath, "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Must use TLS.\n")
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--rule", "b_rule_http", "--target", "candidate")
 	var b strings.Builder
@@ -955,7 +955,7 @@ func TestFreshRuleStaleAdvisesFullConfirmation(t *testing.T) {
 	grSubmitOK(t, repoRoot, runID, "checks", b.String())
 	grFinalizeOK(t, repoRoot, runID, "--result", "pass")
 
-	grWriteFile(t, repoRoot, rulePath, "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Constraint\n\nMust use mTLS.\n")
+	grWriteFile(t, repoRoot, rulePath, "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Must use mTLS.\n")
 
 	output, err := freshRun(t, repoRoot, "--rule", "b_rule_http")
 	if err != nil {

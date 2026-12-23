@@ -8,15 +8,16 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/clauses"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/specpaths"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validatekeys"
 )
 
 // validateObjectJudgments is the cache-side view of the per-object validate
 // record: the catalog the run was judged against. The catalog is the coverage
-// record — a check verdict covers every object the check declares — so no
-// separate per-object verdict is stored.
+// record. Repair attribution is separate from the required catalog.
 type validateObjectJudgments struct {
+	Clauses         clauses.Set        `json:"rule_clauses,omitempty"`
 	SchemaVersion   int                `json:"schema_version"`
 	ValidateObjects []validatekeys.Key `json:"validate_objects"`
 	FilePresence    map[string]bool    `json:"file_presence,omitempty"`
@@ -80,7 +81,7 @@ func checkValidateObjectClosureForCache(repoRoot, unitName, specRel string, cach
 	if len(recorded.ValidateObjects) == 0 {
 		return CheckResult{Fresh: false, Category: CategoryStale, Reason: "validate cache has no per-object catalog — run the full validate"}, nil
 	}
-	rules, err := validateCatalogRules(repoRoot, recorded.ValidateObjects)
+	rules, err := specpaths.StableGlobalRuleIDs(repoRoot)
 	if err != nil {
 		return CheckResult{Fresh: false, Category: CategoryStale, Reason: "validate catalog rule inputs cannot be derived: " + err.Error()}, nil
 	}
@@ -136,33 +137,6 @@ func checkValidateObjectClosureForCache(repoRoot, unitName, specRel string, cach
 		}
 	}
 	return CheckResult{Fresh: true, Category: CategoryFresh}, nil
-}
-
-// validateCatalogRules returns the rule ids the current object catalog must
-// derive. The planner builds the recorded catalog from the spec's declared
-// rules, the published stable global rules that apply to every unit by default,
-// and any rule file the input manifest supplied. BuildCatalog recovers the
-// declared rules from the parsed graph; this function supplies the other two:
-// the current stable global set (so a newly published global rule stales the
-// cache), and the rule references the recorded catalog was built with. The
-// recorded read sets are used instead of the cache's files list because
-// gate-extend may add a read-only rule input without making it a required
-// catalog object.
-func validateCatalogRules(repoRoot string, recorded []validatekeys.Key) ([]string, error) {
-	rules, err := specpaths.StableGlobalRuleIDs(repoRoot)
-	if err != nil {
-		return nil, err
-	}
-	for _, key := range recorded {
-		for _, read := range key.Reads {
-			ruleID, ok := strings.CutPrefix(read, "rule:")
-			if !ok || ruleID == "" || specpaths.ValidateTargetName("rule", ruleID) != nil {
-				continue
-			}
-			rules = append(rules, ruleID)
-		}
-	}
-	return rules, nil
 }
 
 // evidenceSectionsForCache parses the unit's evidence record with its Keys

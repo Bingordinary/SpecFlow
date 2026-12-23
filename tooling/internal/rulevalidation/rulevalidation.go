@@ -3,6 +3,8 @@ package rulevalidation
 import (
 	"fmt"
 	"strings"
+
+	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/clauses"
 )
 
 type CheckResult struct {
@@ -47,6 +49,14 @@ func ValidateRule(repoRoot, ruleID string) *RuleResult {
 	r.Checks = append(r.Checks, checkPromotionOwner(repoRoot, ruleID))
 	r.Checks = append(r.Checks, checkProhibitedFields(repoRoot, ruleID))
 
+	content, err := readRuleFile(repoRoot, ruleID)
+	if err != nil {
+		r.Checks = append(r.Checks, CheckResult{Name: "Clauses", Status: Fail, Details: err.Error()})
+	} else if _, err = clauses.Parse(ruleID, content); err != nil {
+		r.Checks = append(r.Checks, CheckResult{Name: "Clauses", Status: Fail, Details: err.Error()})
+	} else {
+		r.Checks = append(r.Checks, CheckResult{Name: "Clauses", Status: Pass})
+	}
 	r.Passed = len(r.Failures()) == 0
 	return r
 }

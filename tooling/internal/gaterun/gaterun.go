@@ -40,6 +40,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/clauses"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/judgments"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/localstate"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/repopath"
@@ -329,6 +330,8 @@ type ScanRowResult struct {
 // gate-finalize consume this structure, never a coordinator-supplied
 // restatement of the result.
 type SessionResult struct {
+	FailedObjects      map[string]string    `json:"failed_objects,omitempty"`
+	Clauses            clauses.Set          `json:"rule_clauses,omitempty"`
 	SessionID          string               `json:"session_id"`
 	Kind               string               `json:"kind"`
 	Verdicts           map[string]string    `json:"verdicts,omitempty"`
@@ -368,6 +371,8 @@ type EvidencePin struct {
 // JudgmentBaseline is the cache-embedded semantic state used to materialize
 // carried judgments for a delta/repair run.
 type JudgmentBaseline struct {
+	ObjectStatus  map[string]string            `json:"object_status,omitempty"`
+	Clauses       clauses.Set                  `json:"rule_clauses,omitempty"`
 	SchemaVersion int                          `json:"schema_version"`
 	Records       map[string]judgments.Binding `json:"records,omitempty"`
 	LogicalStatus map[string]string            `json:"logical_status"`
@@ -375,8 +380,8 @@ type JudgmentBaseline struct {
 	// ValidateObjects is the per-object catalog the gate judged. Each key's
 	// read set is the dependency surface a delta run compares before carrying
 	// the object's judgment. The catalog is the coverage record: a check
-	// verdict covers every object it declares, so no separate per-object
-	// verdict is stored.
+	// verdict covers its assigned objects. ObjectStatus narrows repairs when
+	// the reviewer can attribute failures to specific objects.
 	ValidateObjects []validatekeys.Key `json:"validate_objects,omitempty"`
 	// FilePresence records whether every declared `affects.files` path
 	// existed when the baseline was judged. Check 6 and Check 9 read file
@@ -500,8 +505,11 @@ type SessionState struct {
 // the coverage set that must be judged, and the run mode. It carries no
 // sessions: sessions are created under the tooling's computed key batches.
 type Run struct {
-	RunID         string `json:"run_id"`
-	SchemaVersion int    `json:"schema_version,omitempty"`
+	ReviewRules   bool        `json:"review_rules,omitempty"`
+	Focus         []string    `json:"focus,omitempty"`
+	Clauses       clauses.Set `json:"rule_clauses,omitempty"`
+	RunID         string      `json:"run_id"`
+	SchemaVersion int         `json:"schema_version,omitempty"`
 	// Protocol is the gate-wide judging standard used by shared-task
 	// fingerprinting and rule validate (which has no partial run). Verify
 	// binds each judgment record to its session class and the final synthesis
@@ -722,6 +730,8 @@ func validateTargetLayer(repoRoot, targetKind, targetName, target string) error 
 // (gate, target, layer) unless that run has missioned but unaccepted sessions,
 // or accepted reviewer sessions without pending records.
 type PlanOptions struct {
+	Preview bool
+	Focus   []string
 	// ReplaceOpen explicitly permits replacing an open run with missioned but
 	// unaccepted sessions, or accepted reviewer sessions without pending
 	// records. Without it, the planner refuses: replacing such a run would
@@ -747,6 +757,9 @@ func PlanWithOptions(repoRoot, gate, targetKind, targetName, target, mode string
 	// (tooling/README.md §Target names).
 	if err := specpaths.ValidateTargetName(targetKind, targetName); err != nil {
 		return nil, err
+	}
+	if opts.Preview {
+		return planUnlocked(repoRoot, gate, targetKind, targetName, target, mode, extraInputs, rerunKeys, relationships, now, opts)
 	}
 	var planned *Run
 	err := WithMutation(repoRoot, func() error {
@@ -976,12 +989,21 @@ func InvalidateTargeted(repoRoot, gate, targetKind, targetName, target string, c
 			return err
 		}
 		result.Cache = cacheResult
-		// A targeted P0/P1 contradicts at least one accepted judgment. Pending
-		// results for this target are no longer trustworthy as a carry source;
-		// the next plan must re-run them rather than import a pre-contradiction
-		// verdict.
-		if err := DeletePendingTarget(repoRoot, gate, targetKind, targetName, target); err != nil {
-			return err
+		// Retire only the contradicted pending judgments, including their owning validate groups.
+		identity := &Run{TargetKind: targetKind, TargetName: targetName, Target: target, Gate: gate}
+		for _, key := range keys {
+			if gate == GateValidate && targetKind == TargetKindUnit {
+				if group, ok := validateGroupForCheck(key); ok {
+					key = group
+				}
+			}
+			path, err := pendingKeyPath(repoRoot, identity, key)
+			if err != nil {
+				return err
+			}
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				return err
+			}
 		}
 		return nil
 	})
@@ -1064,6 +1086,10 @@ func planUnlocked(repoRoot, gate, targetKind, targetName, target, mode string, e
 	if err != nil {
 		return nil, err
 	}
+	if err := run.planClauses(repoRoot); err != nil {
+		return nil, err
+	}
+	run.Focus = opts.Focus
 	run.Relationships = dedupeSorted(relationships)
 	if err := validateRelationships(run); err != nil {
 		return nil, err
@@ -1075,7 +1101,29 @@ func planUnlocked(repoRoot, gate, targetKind, targetName, target, mode string, e
 	if err := validateRelationships(run); err != nil {
 		return nil, err
 	}
+	if run.Gate == GateVerify && len(run.ScanRows) == 0 {
+		for _, ck := range coverage {
+			if ck.Kind == SessionKindUnit {
+				run.resetClauses()
+				break
+			}
+		}
+	}
+	if run.Mode == ModeFull {
+		run.resetClauses()
+	}
 	run.Coverage = coverage
+	for _, f := range run.Focus {
+		found := false
+		for _, ck := range coverage {
+			if stringInSlice(run.ReportKeys(ck), f) {
+				found = true
+			}
+		}
+		if !found {
+			return nil, fmt.Errorf("--focus requires an exact current report key, got %q", f)
+		}
+	}
 	run.CarriedKeys = carried
 	if err := validateFullRerunKeys(run); err != nil {
 		return nil, err
@@ -1124,6 +1172,9 @@ func planUnlocked(repoRoot, gate, targetKind, targetName, target, mode string, e
 		}
 		run.DeferredFindings = deferred
 	}
+	if opts.Preview {
+		return run, nil
+	}
 	replaceNotices, err := removeRunsFor(repoRoot, gate, targetKind, targetName, target, opts.ReplaceOpen)
 	if err != nil {
 		return nil, err
@@ -1151,13 +1202,8 @@ func planUnlocked(repoRoot, gate, targetKind, targetName, target, mode string, e
 	// change after planning a snapshot divergence instead of a silent catalog
 	// change.
 	if gate == GateVerify && targetKind == TargetKindUnit {
-		catalog, cerr := UnitScanRowCatalog(repoRoot, run)
-		if cerr != nil {
+		if cerr := refreshScanCatalog(repoRoot, run); cerr != nil {
 			return nil, cerr
-		}
-		run.ScanCatalog = make([]string, 0, len(catalog))
-		for _, row := range catalog {
-			run.ScanCatalog = append(run.ScanCatalog, row.ID)
 		}
 	}
 	// The plan is published in one write, after every in-memory derivation —
@@ -1319,13 +1365,18 @@ func (d *Derivation) resolveRun(gate, targetKind, targetName, target, mode strin
 		}
 		run.OwnSpecFiles = append(run.OwnSpecFiles, evidenceFiles...)
 	}
+	// Mark the formal rule references before supplemental inputs join the run.
+	if gate == GateVerify {
+		if err := d.addReviewInputs(run); err != nil {
+			return nil, err
+		}
+	}
 	if _, err := d.appendRunInputs(run, extraInputs); err != nil {
 		return nil, err
 	}
 	// The per-object validate catalog is derived from the spec graph, the
-	// run's rule references, and the embedded check contract. It is built
-	// after the input manifest joins the snapshot so a manifest-supplied rule
-	// is cataloged like a derived one. An unparseable graph or an unresolved
+	// formal rule references and the embedded check contract. Supplemental
+	// rules are readable context and cannot add catalog objects. An unparseable graph or an unresolved
 	// source anchor fails the plan before any run state is written: a catalog
 	// built over an ambiguous graph would carry the wrong read sets.
 	if gate == GateValidate && targetKind == TargetKindUnit {
@@ -1347,7 +1398,7 @@ func (d *Derivation) resolveRun(gate, targetKind, targetName, target, mode strin
 		}
 		var ruleIDs []string
 		for _, ref := range run.Refs {
-			if strings.HasPrefix(ref.Ref, "rule:") {
+			if ref.Source == SourceDerived && strings.HasPrefix(ref.Ref, "rule:") {
 				ruleIDs = append(ruleIDs, strings.TrimPrefix(ref.Ref, "rule:"))
 			}
 		}
@@ -1380,11 +1431,6 @@ func (d *Derivation) resolveRun(gate, targetKind, targetName, target, mode strin
 			EvidenceSections: evidenceSections,
 		}, contract)
 		run.ValidateObjects = catalog.Keys
-	}
-	if gate == GateVerify {
-		if err := d.addReviewInputs(run); err != nil {
-			return nil, err
-		}
 	}
 	// The derived refs and surfaces are validated inside derive; extra inputs
 	// are appended afterwards, so re-validate the complete set. A logical
@@ -1794,6 +1840,17 @@ func CompareDetailed(repoRoot string, run *Run) (SnapshotDrift, error) {
 			inputCurrentSurfaces = append(inputCurrentSurfaces, current)
 		} else {
 			derivedStoredSurfaces = append(derivedStoredSurfaces, surface)
+		}
+	}
+	for _, pair := range [][2][]Ref{{derivedStoredRefs, refs}, {inputStoredRefs, inputCurrentRefs}} {
+		for _, old := range pair[0] {
+			if run.ClauseRefCurrent(repoRoot, old) {
+				for i, current := range pair[1] {
+					if current.Ref == old.Ref {
+						pair[1][i].Hash = old.Hash
+					}
+				}
+			}
 		}
 	}
 	refLines, refDrift, refPromises, refStructural := diffRefs(derivedStoredRefs, refs)

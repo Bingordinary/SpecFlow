@@ -1035,8 +1035,8 @@ func deleteCache(repoRoot, targetKind, targetName, command string) error {
 }
 
 const (
-	InvalidationNoCache       = "no_cache"
-	InvalidationCacheDeleted  = "cache_deleted"
+	InvalidationNoCache = "no_cache"
+
 	InvalidationRecordUpdated = "failure_record_invalidated"
 )
 
@@ -1050,7 +1050,7 @@ type TargetedInvalidation struct {
 }
 
 // InvalidateGateCache records a targeted P0/P1 against one gate identity.
-// A pass cache is deleted. A failure record is preserved byte-for-byte except
+// A gate record is preserved byte-for-byte except
 // for its sorted, duplicate-free invalidated_checks frontmatter list. A
 // missing cache is safe: there is no complete result that could satisfy the
 // gate, and a future full run is already required.
@@ -1058,50 +1058,57 @@ type TargetedInvalidation struct {
 // The caller must hold the repository gate-run mutation lock so this cache
 // transition is serialized with planning and finalization.
 func InvalidateGateCache(repoRoot, targetKind, targetName, command, target string, checkKeys []string) (*TargetedInvalidation, error) {
+	result, content, err := PrepareGateInvalidation(repoRoot, targetKind, targetName, command, target, checkKeys)
+	if err != nil || content == nil {
+		return result, err
+	}
+	if _, err := PublishCache(repoRoot, targetKind, targetName, command, content); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// PrepareGateInvalidation renders recovery state without publishing it.
+// A focused submission commits these bytes together with the reviewer result.
+func PrepareGateInvalidation(repoRoot, targetKind, targetName, command, target string, checkKeys []string) (*TargetedInvalidation, []byte, error) {
 	fileName, err := cacheFileName(command)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	cachePath, err := cacheFilePath(repoRoot, targetKind, targetName, fileName)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	data, err := os.ReadFile(cachePath)
 	if os.IsNotExist(err) {
-		return &TargetedInvalidation{Action: InvalidationNoCache, Path: relPath(repoRoot, cachePath)}, nil
+		return &TargetedInvalidation{Action: InvalidationNoCache, Path: relPath(repoRoot, cachePath)}, nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read gate cache for targeted invalidation: %w", err)
+		return nil, nil, fmt.Errorf("read gate cache for targeted invalidation: %w", err)
 	}
 	cache, err := parseCache(data)
 	if err != nil {
 		// An unusable cache is not a complete result that could satisfy the
 		// gate — treat it like a missing cache; a future full run rebuilds it.
-		return &TargetedInvalidation{Action: InvalidationNoCache, Path: relPath(repoRoot, cachePath)}, nil
+		return &TargetedInvalidation{Action: InvalidationNoCache, Path: relPath(repoRoot, cachePath)}, nil, nil
 	}
 	if cache.Command != command || cache.Unit != targetName {
-		return nil, fmt.Errorf("cache identity is %s@%s, expected %s@%s", cache.Command, cache.Unit, command, targetName)
+		return nil, nil, fmt.Errorf("cache identity is %s@%s, expected %s@%s", cache.Command, cache.Unit, command, targetName)
 	}
 	cacheTarget := cache.Target
 	if cacheTarget == "" {
 		cacheTarget = "candidate"
 	}
 	if cacheTarget != target {
-		return nil, fmt.Errorf("cache target is %q, expected %q", cacheTarget, target)
+		return nil, nil, fmt.Errorf("cache target is %q, expected %q", cacheTarget, target)
 	}
 
 	keys, err := normalizedInvalidationKeys(checkKeys)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if cache.Result == "pass" && !cache.Blocking {
-		if err := os.Remove(cachePath); err != nil && !os.IsNotExist(err) {
-			return nil, fmt.Errorf("delete pass cache after targeted P0/P1: %w", err)
-		}
-		return &TargetedInvalidation{Action: InvalidationCacheDeleted, Path: relPath(repoRoot, cachePath)}, nil
-	}
-	if cache.Result != "fail" || !cache.blockingSeen || !cache.Blocking {
-		return nil, fmt.Errorf("cache declarations cannot be invalidated safely (result: %q, blocking: %t)", cache.Result, cache.Blocking)
+	if !(cache.Result == "pass" && !cache.Blocking || cache.Result == "fail" && cache.blockingSeen && cache.Blocking) {
+		return nil, nil, fmt.Errorf("cache declarations cannot be invalidated safely (result: %q, blocking: %t)", cache.Result, cache.Blocking)
 	}
 
 	existing := make(map[string]bool, len(cache.InvalidatedChecks))
@@ -1121,16 +1128,13 @@ func InvalidateGateCache(repoRoot, targetKind, targetName, command, target strin
 	sort.Strings(all)
 	rewritten, err := rewriteInvalidatedChecks(string(data), all)
 	if err != nil {
-		return nil, err
-	}
-	if _, err := PublishCache(repoRoot, targetKind, targetName, command, []byte(rewritten)); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	return &TargetedInvalidation{
 		Action: InvalidationRecordUpdated,
 		Path:   relPath(repoRoot, cachePath),
 		Added:  added,
-	}, nil
+	}, []byte(rewritten), nil
 }
 
 func normalizedInvalidationKeys(checkKeys []string) ([]string, error) {
@@ -1371,6 +1375,11 @@ func classifyCache(repoRoot, targetKind, targetName, command string, validResult
 			}, nil
 		}
 	}
+	if targetKind == "unit" {
+		if reason := checkClauses(repoRoot, cache); reason != "" {
+			return CheckResult{Category: CategoryStale, Reason: reason}, nil
+		}
+	}
 	liveConclusions := 0
 	// Pending invalidations on a salvaged PASS cache are the state itself: the
 	// cache deliberately publishes no record for an invalidated key, so the
@@ -1390,7 +1399,7 @@ func classifyCache(repoRoot, targetKind, targetName, command string, validResult
 			if targetKind == "rule" {
 				reason += fmt.Sprintf(" — run `%s` (the full confirmation run; rules have no partial run)", recovery)
 			} else {
-				reason += fmt.Sprintf(" — run `%s` (the tool derives the scope; this baseline recovers with the full run)", recovery)
+				reason += fmt.Sprintf(" — run `%s` (the tool derives the affected checks)", recovery)
 			}
 		} else {
 			reason += fmt.Sprintf(" — run `%s`", recovery)
@@ -1522,7 +1531,7 @@ func classifyCache(repoRoot, targetKind, targetName, command string, validResult
 		var staleFiles []string
 		var missingFiles []string
 		for _, entry := range cache.Files {
-			if providerSubjects[resolveEntryPath(repoRoot, entry.Path)] {
+			if targetKind == "unit" && strings.HasPrefix(entry.Path, "rule:") || providerSubjects[resolveEntryPath(repoRoot, entry.Path)] {
 				continue
 			}
 			state, err := fileFreshness(repoRoot, entry)

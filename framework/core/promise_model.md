@@ -422,10 +422,10 @@ Freshness rules:
 
 The provider's own `verify` checks code and evidence against acceptance
 items. Consumers do not verify provider code; they pin provider promise
-fingerprints. A consumer's item and unit alignment judgments pin the provider
-promise fingerprints they read, so a provider contract change re-runs those
-judgments instead of leaving a stale verification reusable; the provider spec
-text itself is not a freshness pin.
+fingerprints. Each item and each consuming `decl:promise:<id>` row pins
+the provider contracts it reads. A changed contract reopens those judgments.
+Unrelated rows and other units can continue independently. Provider prose
+alone does not change a contract pin. Publication still requires closure.
 
 ## Done
 

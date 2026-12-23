@@ -47,6 +47,9 @@ func runGatePlan(args []string, stdout, stderr io.Writer) error {
 		inputsFile = v
 		return nil
 	})
+	preview := fs.Bool("preview", false, "print the read-only scope before evidence discovery (JSON)")
+	focus := repeatedString{}
+	fs.Var(&focus, "focus", "exact unit judgment to prioritize for a targeted review (repeatable)")
 	rerunPtr := repeatedString{}
 	fs.Var(&rerunPtr, "rerun", "force the named check/key to execute instead of importing a pending judgment (repeatable; applies to full and delta; an explicit unit-scan key re-judges the whole row catalog)")
 	if err := fs.Parse(args); err != nil {
@@ -110,11 +113,18 @@ func runGatePlan(args []string, stdout, stderr io.Writer) error {
 		}
 		extraInputs = loaded
 	}
+	if len(focus) > 0 && targetKind != "unit" {
+		return errors.New("--focus requires a unit")
+	}
+	rerunPtr = append(rerunPtr, focus...)
 	run, err := gaterun.PlanWithOptions(absRoot, gate, targetKind, targetName, target, mode, extraInputs, rerunPtr, relationships, time.Now().UTC(), gaterun.PlanOptions{
-		ReplaceOpen: *replaceOpenPtr,
+		ReplaceOpen: *replaceOpenPtr, Preview: *preview, Focus: focus,
 	})
 	if err != nil {
 		return err
+	}
+	if *preview {
+		return writeGateJSON(stdout, map[string]any{"mode": run.Mode, "coverage": run.Coverage, "carried": run.CarriedKeys, "clause_keys": run.ClauseKeys(), "scan_rows": run.ScanRows, "objects": run.RerunObjects, "focus": run.Focus, "notices": run.Notices})
 	}
 	if *formatPtr == "json" {
 		view, err := gateRunSnapshot(absRoot, run)
@@ -197,7 +207,7 @@ func requireGateTarget(gate, unitName, ruleID, target string, stderr io.Writer) 
 
 func writeGatePlanUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage:")
-	fmt.Fprintln(w, "  specflowctl gate-plan --gate validate|verify (--unit NAME | --rule ID) --target candidate|stable [--relationships NAMES|none] [--mode full|delta] [--inputs-file PATH] [--rerun CHECK_KEY]... [--replace-open] [--format text|json] [--repo-root PATH]")
+	fmt.Fprintln(w, "  specflowctl gate-plan --gate validate|verify (--unit NAME | --rule ID) --target candidate|stable [--relationships NAMES|none] [--mode full|delta] [--inputs-file PATH] [--rerun CHECK_KEY]... [--focus KEY]... [--preview] [--replace-open] [--format text|json] [--repo-root PATH]")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Fixes the immutable input snapshot and computes the coverage set for a")
 	fmt.Fprintln(w, "quality-gate run before any executor reads input. The tooling resolves the")
@@ -239,9 +249,9 @@ func writeGatePlanUsage(w io.Writer) {
 	fmt.Fprintln(w, "its objects re-runs, but its session receives only the re-run objects and")
 	fmt.Fprintln(w, "every other object carries. Every evidence-record `##` section declares a")
 	fmt.Fprintln(w, "`Keys:` block with exactly one `item:` key. A clean unit validate failure")
-	fmt.Fprintln(w, "record derives a repair: every object of a failed check re-runs, persisted")
+	fmt.Fprintln(w, "record derives a repair: failed objects or unattributed checks re-run,")
 	fmt.Fprintln(w, "invalidations and baseline-finding checks are forced, and unchanged pass")
-	fmt.Fprintln(w, "checks carry. A salvaged pass cache, moved standard, unusable baseline,")
+	fmt.Fprintln(w, "checks carry. A moved shared standard, unusable baseline,")
 	fmt.Fprintln(w, "unrecorded current input, or an input the plan cannot attribute to the")
 	fmt.Fprintln(w, "unit's own spec union covers the full scope, and the plan upgrades to")
 	fmt.Fprintln(w, "full when the estimated delta/repair cost is not lower. verify: the re-run")
@@ -284,6 +294,8 @@ func writeGatePlanUsage(w io.Writer) {
 	fmt.Fprintln(w, "                   directory, or a logical reference (unit:{name} /")
 	fmt.Fprintln(w, "                   unit:{name}:evidence / rule:{id}); the file must not be")
 	fmt.Fprintln(w, "                   a repository-content file")
+	fmt.Fprintln(w, "  --preview        print the derived scope as JSON without creating or replacing a run")
+	fmt.Fprintln(w, "  --focus KEY      prioritize this exact unit report key and force re-execution (repeatable)")
 	fmt.Fprintln(w, "  --rerun KEY      force the named check/key to execute instead of importing a pending judgment (full or delta); repeatable")
 	fmt.Fprintln(w, "  --relationships NAMES|none  required for full unit runs: relationships touched by the current change;")
 	fmt.Fprintln(w, "                   optional for delta runs")

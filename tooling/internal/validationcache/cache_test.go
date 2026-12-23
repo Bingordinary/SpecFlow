@@ -4,14 +4,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/judgments"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
 
+	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/clauses"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/contenthash"
+	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/judgments"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/specpaths"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/specvalidation"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/testsupport"
@@ -423,8 +424,8 @@ func TestCheckValidateStalesOnNewEvidenceRecord(t *testing.T) {
 
 // TestCheckValidateCatalogRulesMatchPlanner pins issue #115: the current
 // catalog must derive the same rule inputs the planner recorded — the bound
-// rules from the spec, the current stable global rules, and the
-// manifest-supplied rule files recorded in the cache's input surface.
+// rules from the spec and the current stable global rules. Supplemental
+// rule entries in the input surface do not add obligations.
 func TestCheckValidateCatalogRulesMatchPlanner(t *testing.T) {
 	repoRoot := t.TempDir()
 	unit := "test"
@@ -441,12 +442,12 @@ func TestCheckValidateCatalogRulesMatchPlanner(t *testing.T) {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, []byte("---\nrule_id: "+rule+"\n---\nConstraint.\n"), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte("---\nrule_id: "+rule+"\n---\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Constraint.\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
 	globalPath := filepath.Join(repoRoot, filepath.FromSlash(specpaths.RuleStableFileRef("g_rule_global")))
-	globalContent := "---\nrule_id: g_rule_global\n---\nGlobal constraint.\n"
+	globalContent := "---\nrule_id: g_rule_global\n---\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Global constraint.\n"
 	if err := os.MkdirAll(filepath.Dir(globalPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -454,7 +455,7 @@ func TestCheckValidateCatalogRulesMatchPlanner(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	write := issue115ValidateCacheWrite(t, repoRoot, unit, issue115ValidateJudgments(t, repoRoot, unit, []string{"g_rule_global", "b_rule_manifest"}))
+	write := issue115ValidateCacheWrite(t, repoRoot, unit, issue115ValidateJudgments(t, repoRoot, unit, []string{"g_rule_global"}))
 	if _, err := WriteCache(repoRoot, "unit", unit, write); err != nil {
 		t.Fatal(err)
 	}
@@ -523,7 +524,7 @@ func TestCheckValidateCatalogRulesMatchPlanner(t *testing.T) {
 		t.Fatalf("restored global rule must match the recorded hash: %s", result.Reason)
 	}
 
-	// Modifying a manifest-supplied rule stales the cache too.
+	// Modifying a reference-only rule does not change the formal obligations.
 	manifestPath := filepath.Join(repoRoot, filepath.FromSlash(specpaths.RuleCandidateFileRef("b_rule_manifest")))
 	if err := os.WriteFile(manifestPath, []byte("---\nrule_id: b_rule_manifest\n---\nChanged.\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -532,8 +533,8 @@ func TestCheckValidateCatalogRulesMatchPlanner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Fresh {
-		t.Fatal("a changed manifest rule must stale the cache")
+	if !result.Fresh {
+		t.Fatalf("a reference-only rule must not stale the cache: %s", result.Reason)
 	}
 }
 
@@ -552,7 +553,7 @@ func issue115ValidateJudgments(t *testing.T, repoRoot, unit string, rules []stri
 		t.Fatal(err)
 	}
 	catalog := validatekeys.BuildCatalog(graph, validatekeys.CatalogInput{Unit: unit, Rules: rules}, contract).Keys
-	out, err := json.Marshal(validateObjectJudgments{SchemaVersion: RecordStateSchemaValidate, ValidateObjects: catalog})
+	out, err := json.Marshal(validateObjectJudgments{Clauses: fixtureClauseJudgments(repoRoot, append(rules, graph.Rules...)), SchemaVersion: RecordStateSchemaValidate, ValidateObjects: catalog})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1080,7 +1081,7 @@ func TestDeriveChangeReportAddsNewRequiredInputs(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(rulePath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(rulePath, []byte("---\nrule_id: g_rule_new\nrule_scope: global\n---\n"), 0o644); err != nil {
+	if err := os.WriteFile(rulePath, []byte("---\nrule_id: g_rule_new\nrule_scope: global\n---\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Use HTTPS.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -2532,7 +2533,7 @@ func TestCheckValidateStable(t *testing.T) {
 	// The rule file is an external dependency of the stable content: when it
 	// changes, the validate@stable confirmation goes stale.
 	rulePath := filepath.Join(rulesStableDir, "g_rule_http.md")
-	writeCacheFixtureFile(t, rulePath, []byte("---\nid: g_rule_http\n---\nAll APIs must use HTTPS.\n"), 0644)
+	writeCacheFixtureFile(t, rulePath, []byte("---\nid: g_rule_http\n---\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: All APIs must use HTTPS.\n"), 0644)
 
 	specHash, _ := fileHash(specPath)
 	ruleHash, _ := fileHash(rulePath)
@@ -2904,7 +2905,7 @@ func TestGlobalRuleLogicalRefUsesStableOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	stableRulePath := filepath.Join(stableRuleDir, "g_rule_http.md")
-	stableRuleContent := "---\nrule_id: g_rule_http\nrule_scope: global\n---\nStable constraint.\n"
+	stableRuleContent := "---\nrule_id: g_rule_http\nrule_scope: global\n---\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Stable constraint.\n"
 	if err := writeCacheFixtureFile(t, stableRulePath, []byte(stableRuleContent), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -2943,7 +2944,7 @@ func TestGlobalRuleLogicalRefUsesStableOnly(t *testing.T) {
 		t.Fatalf("candidate global change must not stale the unit cache: %s", result.Reason)
 	}
 
-	if err := writeCacheFixtureFile(t, stableRulePath, []byte(stableRuleContent+"Changed stable constraint.\n"), 0o644); err != nil {
+	if err := writeCacheFixtureFile(t, stableRulePath, []byte(strings.ReplaceAll(stableRuleContent, "Stable constraint.", "Changed stable constraint.")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	result, err = CheckValidate(repoRoot, "self")
@@ -3926,7 +3927,7 @@ func writeCacheFixtureFile(t *testing.T, p string, data []byte, mode os.FileMode
 							}
 						}
 						catalog := validatekeys.BuildCatalog(graph, validatekeys.CatalogInput{Unit: cache.Unit, Rules: rules, EvidenceBase: evidenceBase, EvidenceSections: evidenceSections}, contract).Keys
-						block, err := json.Marshal(validateObjectJudgments{SchemaVersion: RecordStateSchemaValidate, ValidateObjects: catalog})
+						block, err := json.Marshal(validateObjectJudgments{Clauses: fixtureClauseJudgments(root, rules), SchemaVersion: RecordStateSchemaValidate, ValidateObjects: catalog})
 						if err == nil {
 							data = append(data, []byte("\n<!-- GATE_JUDGMENTS_BEGIN\n"+string(block)+"\nGATE_JUDGMENTS_END -->\n")...)
 						}
@@ -4035,3 +4036,16 @@ func writeCacheFixture(t *testing.T, root, kind, name string, w CacheWrite) (str
 // named ### subsection records the enclosing ## section region's dep — the
 // same dep the ## heading itself records — and an ambiguous subsection still
 // fails closed.
+
+func fixtureClauseJudgments(root string, ids []string) clauses.Set {
+	out := clauses.Set{}
+	for _, id := range ids {
+		terms, _ := clauses.Load(id, specpaths.ResolveRuleFile(root, id))
+		for k, p := range terms {
+			p.Result = "PASS"
+			p.Evidence = "fixture"
+			out[k] = p
+		}
+	}
+	return out
+}

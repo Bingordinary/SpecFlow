@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/judgments"
+	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validationcache"
 )
 
 // plannedWrite is one file a gate-submission transition commits. A record write
@@ -184,6 +185,32 @@ func PrepareAcceptedSubmission(repoRoot string, run *Run, spec *SessionSpec, sta
 		plan.writes = append(plan.writes, plannedWrite{path: runPath, data: data, perm: 0644})
 	}
 
+	// A focused review may stop before synthesis. Its contradicting evidence
+	// must make the prior pass stale even if the coordinator is interrupted.
+	if len(run.Focus) > 0 && spec.Kind != SessionKindCross {
+		var keys []string
+		for _, f := range state.Result.Findings {
+			if f.Severity != "P0" && f.Severity != "P1" {
+				continue
+			}
+			if f.SourceKey != "" {
+				keys = append(keys, f.SourceKey)
+			}
+			keys = append(keys, f.AffectedKeys...)
+			if f.SourceKey == "" && len(f.AffectedKeys) == 0 {
+				keys = append(keys, spec.CheckKeys...)
+			}
+		}
+		if len(keys) > 0 {
+			change, content, err := validationcache.PrepareGateInvalidation(repoRoot, run.TargetKind, run.TargetName, run.Gate, run.Target, dedupeSorted(keys))
+			if err != nil {
+				return nil, WrapInputFailure(err)
+			}
+			if content != nil {
+				plan.writes = append(plan.writes, plannedWrite{path: filepath.Join(repoRoot, filepath.FromSlash(change.Path)), data: content, perm: 0644})
+			}
+		}
+	}
 	sessionData, err := marshalSessionState(state)
 	if err != nil {
 		return nil, WrapInputFailure(err)

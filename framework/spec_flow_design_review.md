@@ -404,7 +404,7 @@ The `entry_robustness_probe` must use abstract prompt families that test the hoo
 5. `clean_implementation_only_control_prompt`
 6. `missing_hooks_prompt` — tests behavior when hooks injection files are absent
 7. `stale_concepts_prompt` — tests behavior when `concepts.md` content is outdated
-8. `targeted_gate_prompt` — verifies direct main-session execution without `gate-plan` or complete-cache publication
+8. `targeted_gate_prompt` — checks focused unit submissions, checkpoint persistence and complete coverage before publication. Targeted rule checks remain direct feedback
 9. `rule_promote_prompt` — verifies that rule promotion requires validate only and does not invent extra gates
 10. `read_only_design_prompt` — verifies that discussing design does not grant write authority
 11. `stable_exception_prompt` — verifies normal design uses promote while the `spec_flow_update` update exception and whole-object deletion retain their narrow stable writes

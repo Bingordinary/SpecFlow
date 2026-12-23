@@ -28,6 +28,8 @@ type gateSessionView struct {
 }
 
 type gateRunView struct {
+	FocusKeys         []string                  `json:"focus_keys,omitempty"`
+	ClauseKeys        []string                  `json:"clause_keys,omitempty"`
 	SchemaVersion     int                       `json:"schema_version"`
 	RunID             string                    `json:"run_id"`
 	Gate              string                    `json:"gate"`
@@ -63,7 +65,7 @@ func gateRunSnapshot(root string, run *gaterun.Run) (gateRunView, error) {
 	if err != nil {
 		return gateRunView{}, err
 	}
-	view := gateRunView{
+	view := gateRunView{FocusKeys: run.FocusKeys(), ClauseKeys: run.ClauseKeys(),
 		SchemaVersion: 3, RunID: run.RunID, Gate: run.Gate,
 		TargetKind: run.TargetKind, TargetName: run.TargetName, Target: run.Target,
 		Mode: run.Mode, Status: run.Status,

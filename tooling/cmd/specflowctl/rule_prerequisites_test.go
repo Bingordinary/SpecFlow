@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/clauses"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/specpaths"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validatekeys"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validationcache"
@@ -54,9 +55,10 @@ func validateJudgmentsForSpec(t *testing.T, specPath, unitName string) string {
 	}
 	catalog := validatekeys.BuildCatalog(graph, validatekeys.CatalogInput{Unit: unitName, Rules: globalRules, EvidenceBase: evidenceBase, EvidenceSections: evidenceSections}, contract).Keys
 	out, err := json.Marshal(struct {
+		Clauses         clauses.Set        `json:"rule_clauses,omitempty"`
 		SchemaVersion   int                `json:"schema_version"`
 		ValidateObjects []validatekeys.Key `json:"validate_objects"`
-	}{SchemaVersion: validationcache.RecordStateSchemaValidate, ValidateObjects: catalog})
+	}{Clauses: fixtureClauseJudgments(root, append(globalRules, graph.Rules...)), SchemaVersion: validationcache.RecordStateSchemaValidate, ValidateObjects: catalog})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +66,7 @@ func validateJudgmentsForSpec(t *testing.T, specPath, unitName string) string {
 }
 
 func publicationRuleText(id, scope, constraint string) string {
-	return fmt.Sprintf("---\nrule_id: %s\nrule_scope: %s\n---\n%s\n", id, scope, constraint)
+	return fmt.Sprintf("---\nrule_id: %s\nrule_scope: %s\n---\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: %q\n", id, scope, constraint)
 }
 
 func writePublicationUnit(t *testing.T, root, name, ruleRefs string, ruleInputs []string) {
@@ -351,4 +353,17 @@ func TestRulePublicationEndToEndPreservesUnitGateEvidence(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, specpaths.CandidateUnitSpecFileRef("consumer"))); !os.IsNotExist(err) {
 		t.Fatalf("candidate unit was not cleaned up: %v", err)
 	}
+}
+
+func fixtureClauseJudgments(root string, ids []string) clauses.Set {
+	out := clauses.Set{}
+	for _, id := range ids {
+		terms, _ := clauses.Load(id, specpaths.ResolveRuleFile(root, id))
+		for k, p := range terms {
+			p.Result = "PASS"
+			p.Evidence = "fixture"
+			out[k] = p
+		}
+	}
+	return out
 }

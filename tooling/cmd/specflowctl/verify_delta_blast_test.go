@@ -196,14 +196,10 @@ func TestVerifyDeltaBlastRadius(t *testing.T) {
 		deltaAssertRelationship(t, "D", run, false)
 	})
 
-	t.Run("E_provider_contract_edit_reopens_the_whole_scan", func(t *testing.T) {
+	t.Run("E_provider_contract_edit_reopens_its_consuming_row", func(t *testing.T) {
 		root, main := deltaDependentBaseline(t)
 
-		// One delta kills a record-level promise pin (the provider contract
-		// changed) and exactly one row pin (the non-runnable item's text).
-		// The record-level pins are not rows: the scan re-runs whole —
-		// row-scoping the re-run would carry row verdicts judged under the
-		// old provider contract.
+		// The provider edit reopens only its consuming promise. The item edit also changes coverage.
 		providerSpec := filepath.Join(root, "docs", "specs", "units", "candidate", "unit_provider.md")
 		data, err := os.ReadFile(providerSpec)
 		if err != nil {
@@ -217,8 +213,8 @@ func TestVerifyDeltaBlastRadius(t *testing.T) {
 		}
 		run := deltaPlan(t, root)
 		deltaAssert(t, "E", run, []string{"unit:auth"}, nil)
-		if len(run.ScanRows) != 0 {
-			t.Fatalf("a provider-contract change must re-run the whole scan, got a row-scoped re-run %v", run.ScanRows)
+		if len(run.ScanRows) != 3 || !strings.HasPrefix(run.ScanRows[0], "coverage:") || run.ScanRows[1] != "decl:promise:auth.core" || run.ScanRows[2] != "non_runnable:auth.manual" {
+			t.Fatalf("unexpected rows after provider and manual item changes: %v", run.ScanRows)
 		}
 	})
 

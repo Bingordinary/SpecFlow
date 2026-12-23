@@ -287,13 +287,15 @@ type missionSession struct {
 	ReadInputs        []missionReadInput `json:"read_inputs"`
 	DependsOn         []string           `json:"depends_on"`
 	Context           []string           `json:"context,omitempty"`
+	ClauseKeys        []string           `json:"clause_keys,omitempty"`
 	// ScanRows is the unit-scan session's assigned checklist row set and
 	// ScanRowScoped marks a row-scoped delta/repair report shape. Other
 	// session kinds leave both empty.
+
 	ScanRows      []string `json:"scan_rows,omitempty"`
 	ScanRowScoped bool     `json:"scan_row_scoped,omitempty"`
 	// ValidateObjects is the per-object judgment batch for a unit validate
-	// delta check session. Each key is one object this session judges; the
+	// check session. Each key is one object this session judges; the
 	// report carries the check verdict and findings, not a per-object table.
 	ValidateObjects  []validatekeys.Key        `json:"validate_objects,omitempty"`
 	Dependencies     []missionDependency       `json:"dependency_results"`
@@ -359,7 +361,7 @@ func buildGateMission(root string, run *gaterun.Run, spec *gaterun.SessionSpec, 
 		return gateMission{}, fmt.Errorf("unsupported gate %q", run.Gate)
 	}
 	var sessionObjects []validatekeys.Key
-	if run.IsPartial() {
+	if spec.Kind == gaterun.SessionKindChecks || run.IsPartial() {
 		sessionObjects = append([]validatekeys.Key{}, spec.ValidateObjects...)
 	}
 	session := missionSession{
@@ -381,6 +383,9 @@ func buildGateMission(root string, run *gaterun.Run, spec *gaterun.SessionSpec, 
 		ProtocolRef:      specflowlayout.Relative(layout.FrameworkRoot, protocol),
 		ProtocolScope:    protocolScopeFor(spec.Kind, spec.CheckKeys),
 		ReportContract:   reportContractFor(run, spec),
+	}
+	if run.JudgesClauses(spec) {
+		session.ClauseKeys = run.ClauseKeys()
 	}
 	if err := os.MkdirAll(filepath.Dir(filepath.Join(root, filepath.FromSlash(session.ReportPath))), 0755); err != nil {
 		return gateMission{}, fmt.Errorf("create mission report directory: %w", err)
@@ -588,13 +593,27 @@ func writeGatePrompt(w io.Writer, mission gateMission) {
 		}
 		fmt.Fprintln(w)
 	}
+	if len(p.ClauseKeys) > 0 {
+		fmt.Fprintln(w, "Append one line per assigned clause: Clause: <rule/id> PASS|NA|FAIL <concrete evidence or exclusion reason>")
+		for _, key := range p.ClauseKeys {
+			fmt.Fprintf(w, "  - %s\n", key)
+		}
+	}
+	if len(p.ValidateObjects) > 0 && mission.Mode == gaterun.ModeFull {
+		ids := make([]string, 0, len(p.ValidateObjects))
+		for _, object := range p.ValidateObjects {
+			ids = append(ids, object.ID)
+		}
+		fmt.Fprintln(w, "Object IDs for optional failure attribution:", strings.Join(ids, ", "))
+		fmt.Fprintln(w, "If a check fails and all failures can be attributed, append one Failed object: <id> line for each failed object.")
+	}
 	if len(p.ValidateObjects) > 0 && (mission.Mode == gaterun.ModeDelta || mission.Mode == gaterun.ModeRepair) {
 		fmt.Fprintln(w, "Assigned objects for this delta/repair session (judge these; the rest of the group carries):")
 		for _, object := range p.ValidateObjects {
 			fmt.Fprintf(w, "  - %s (check %s)\n", object.ID, object.Check)
 			fmt.Fprintf(w, "    reads: %s\n", strings.Join(object.Reads, ", "))
 		}
-		fmt.Fprintln(w, "The report carries the check verdict and findings only; no per-object verdict table is required.")
+		fmt.Fprintln(w, "When all failures can be attributed, append Failed object: <id> for every failed object of that check. Otherwise omit attribution for the entire check.")
 	}
 	if len(p.Context) > 0 {
 		fmt.Fprintln(w, "Session context (plan-time facts; state these verbatim where the report contract requires):")

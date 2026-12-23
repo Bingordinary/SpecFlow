@@ -42,9 +42,10 @@ type RowPin = judgments.RowPin
 // it instead of the whole unit-wide conclusion
 // (framework/validation_cache.md §Unit-scan row bookkeeping).
 type UnitScanRow struct {
-	ID     string
-	Kind   string
-	Anchor string
+	ID        string
+	Kind      string
+	Anchor    string
+	Providers []string
 }
 
 // unitScanRowCatalog lists the unit-level scan's checklist rows from the unit
@@ -68,8 +69,11 @@ func UnitScanRowCatalog(root string, run *Run) ([]UnitScanRow, error) {
 		return nil, fmt.Errorf("the unit-scan row catalog cannot be derived: %w", err)
 	}
 	var rows []UnitScanRow
+	if len(run.Clauses) > 0 {
+		rows = append(rows, UnitScanRow{ID: "decl:rules", Kind: judgments.RowKindDeclaration})
+	}
 	for _, p := range graph.Promises {
-		rows = append(rows, UnitScanRow{ID: "decl:promise:" + p.ID, Kind: judgments.RowKindDeclaration, Anchor: p.ID})
+		rows = append(rows, UnitScanRow{ID: "decl:promise:" + p.ID, Kind: judgments.RowKindDeclaration, Anchor: p.ID, Providers: p.DependsOn})
 	}
 	record, err := specpaths.UnitEvidenceRecord(root, run.TargetName, run.Target)
 	if err != nil {
@@ -111,6 +115,20 @@ func UnitScanRowCatalog(root string, run *Run) ([]UnitScanRow, error) {
 	rows = append(rows, UnitScanRow{ID: coverageID, Kind: judgments.RowKindCoverage})
 	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
 	return rows, nil
+}
+
+// refreshScanCatalog fixes the run's plan-time unit-scan row catalog so the
+// mission and submission read the same stored row set.
+func refreshScanCatalog(root string, run *Run) error {
+	catalog, err := UnitScanRowCatalog(root, run)
+	if err != nil {
+		return err
+	}
+	run.ScanCatalog = make([]string, 0, len(catalog))
+	for _, row := range catalog {
+		run.ScanCatalog = append(run.ScanCatalog, row.ID)
+	}
+	return nil
 }
 
 // unitScanCoverageRowID derives the Step 5 Part 2 coverage row's identity from
@@ -349,6 +367,7 @@ func buildUnitScanRows(root string, run *Run, ck CoverageKey, sessionRows []Scan
 		return nil, "", err
 	}
 
+	var currentContracts map[string]string
 	var rows []judgments.RowPin
 	for _, cr := range catalog {
 		if sessionRow, ok := reported[cr.ID]; ok {
@@ -358,6 +377,34 @@ func buildUnitScanRows(root string, run *Run, ck CoverageKey, sessionRows []Scan
 			pin := judgments.RowPin{ID: cr.ID, Kind: cr.Kind, Verdict: sessionRow.Verdict}
 			switch cr.Kind {
 			case judgments.RowKindDeclaration:
+				if cr.ID == "decl:rules" {
+					// A negative applicability ruling covers the complete declared behavior.
+					for _, file := range append(append([]string{}, run.OwnSpecFiles...), surfaceFiles(run, true)...) {
+						d, err := rowWholeFile(file)
+						if err != nil {
+							return nil, "", err
+						}
+						pin.Deps = append(pin.Deps, d)
+					}
+					break
+				}
+				for _, id := range cr.Providers {
+					snap, scope, ok := run.SnapshotPromisePinFor(id)
+					if !ok {
+						return nil, "", fmt.Errorf("missing provider pin %s", id)
+					}
+					if currentContracts == nil {
+						var issues []string
+						currentContracts, issues = specvalidation.PromiseFingerprintsForScope(root, scope)
+						if len(issues) > 0 {
+							return nil, "", fmt.Errorf("promise graph: %s", strings.Join(issues, "; "))
+						}
+					}
+					if currentContracts[id] != snap.Fingerprint {
+						return nil, "", fmt.Errorf("judgment input changed: promise %s", id)
+					}
+					pin.Deps = append(pin.Deps, judgments.Dependency{Promise: id, Scope: scope, Fingerprint: snap.Fingerprint})
+				}
 				var region unitRegionRef
 				if strings.HasPrefix(cr.ID, "decl:promise:") {
 					dep, ok := contenthash.SpecAnchorDep(specText, cr.Anchor)
@@ -515,8 +562,8 @@ type unitScanScope struct {
 // from the record itself — unconditionally, not only when the whole-record
 // verification fails:
 //
-//  1. The record-level pins — the session-class standard fingerprint and the
-//     row-independent promise pins — are not rows. Any one of them failing
+//  1. The session-class standard and invalidation status apply to every row.
+//     A change to either
 //     re-runs the whole conclusion even when every row's pins hold.
 //  2. Otherwise the scope is the rows whose own pins no longer hold plus the
 //     current catalog rows the baseline never judged. A change to the
@@ -561,17 +608,23 @@ func unitScanRowScope(root string, run *Run, record *judgments.Record, ref judgm
 	removedDeclaration := false
 	for _, row := range record.Rows {
 		baselineRows[row.ID] = true
-		if row.Kind == judgments.RowKindDeclaration && !currentRows[row.ID] {
+		if row.Kind == judgments.RowKindDeclaration && !currentRows[row.ID] && row.ID != "decl:rules" {
 			removedDeclaration = true
 		}
 	}
 	rerun := map[string]bool{}
+	if currentRows["decl:rules"] && run.ReviewRules {
+		rerun["decl:rules"] = true
+	}
 	for _, id := range dead {
 		// The re-run scope is the current catalog: a baseline row that left
 		// the catalog (its declaration was removed) is neither re-runnable
 		// nor carriable, and an assignment outside the catalog could never
 		// satisfy the scoped report contract. It simply leaves the record
 		// with the shrunken catalog.
+		if id == "decl:rules" {
+			run.resetClauses()
+		}
 		if currentRows[id] {
 			rerun[id] = true
 		}
@@ -584,7 +637,7 @@ func unitScanRowScope(root string, run *Run, record *judgments.Record, ref judgm
 		}
 		rerun[cr.ID] = true
 		grew = append(grew, cr.ID)
-		if cr.Kind == judgments.RowKindDeclaration {
+		if cr.Kind == judgments.RowKindDeclaration && cr.ID != "decl:rules" {
 			grewDeclaration = true
 		}
 	}

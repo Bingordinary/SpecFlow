@@ -341,6 +341,14 @@ func grSubmit(t *testing.T, repoRoot, runID, sessionID, report string) (string, 
 			report = grCompleteCrossReport(t, repoRoot, run, grAdaptReport(run, report))
 		}
 	}
+	if loadErr == nil && len(run.Clauses) > 0 {
+		spec, err := gaterun.BuildSessionSpec(repoRoot, run, grSessionKeys(run, sessionID))
+		if err == nil && run.JudgesClauses(spec) && !strings.Contains(report, "Clause: ") {
+			for _, k := range run.ClauseKeys() {
+				report += "\nClause: " + k + " PASS checked fixture behavior\n"
+			}
+		}
+	}
 	report = grCompleteFindingDetails(report)
 	return grSubmitRaw(t, repoRoot, runID, sessionID, report)
 }
@@ -1295,7 +1303,7 @@ func grRunSpec(t *testing.T, repoRoot, runID, key string) *gaterun.SessionSpec {
 
 func TestGatePlanRulePlan(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
-	grWriteFile(t, repoRoot, "docs/specs/rules/candidate/b_rule_http.md", "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n")
+	grWriteFile(t, repoRoot, "docs/specs/rules/candidate/b_rule_http.md", "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Must use TLS.\n")
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--rule", "b_rule_http", "--target", "candidate")
 	run, err := gaterun.Load(repoRoot, runID)
@@ -1725,7 +1733,7 @@ func TestGateRunLogicalReference(t *testing.T) {
 func TestGateRunGlobalRuleUsesStableTruth(t *testing.T) {
 	repoRoot := createValidateRepo(t)
 	mainPath := grWriteSpec(t, repoRoot, "self")
-	stableRulePath := grWriteFile(t, repoRoot, "docs/specs/rules/stable/g_rule_http.md", "---\nrule_id: g_rule_http\nrule_scope: global\n---\nStable constraint.\n")
+	stableRulePath := grWriteFile(t, repoRoot, "docs/specs/rules/stable/g_rule_http.md", "---\nrule_id: g_rule_http\nrule_scope: global\n---\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Stable constraint.\n")
 	grWriteFile(t, repoRoot, "docs/specs/rules/candidate/g_rule_http.md", "---\nrule_id: g_rule_http\nrule_scope: global\n---\nCandidate draft.\n")
 	grWriteFile(t, repoRoot, "docs/specs/rules/candidate/g_rule_draft.md", "---\nrule_id: g_rule_draft\nrule_scope: global\n---\nCandidate-only draft.\n")
 
@@ -1787,8 +1795,8 @@ func TestGateRunGlobalRuleUsesStableTruth(t *testing.T) {
 func TestGateRunGlobalRuleWithBoundRuleStaysFresh(t *testing.T) {
 	repoRoot := createValidateRepo(t)
 	mainPath := grWriteSpecWithRefs(t, repoRoot, "self", "none", "b_rule_local")
-	grWriteFile(t, repoRoot, "docs/specs/rules/stable/g_rule_http.md", "---\nrule_id: g_rule_http\nrule_scope: global\n---\nStable constraint.\n")
-	grWriteFile(t, repoRoot, "docs/specs/rules/candidate/b_rule_local.md", "---\nid: b_rule_local\nscope: unit\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n")
+	grWriteFile(t, repoRoot, "docs/specs/rules/stable/g_rule_http.md", "---\nrule_id: g_rule_http\nrule_scope: global\n---\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Stable constraint.\n")
+	grWriteFile(t, repoRoot, "docs/specs/rules/candidate/b_rule_local.md", "---\nid: b_rule_local\nscope: unit\n---\n\n# Rule\n\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Must use TLS.\n")
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "self", "--target", "candidate")
 	run, err := gaterun.Load(repoRoot, runID)
@@ -1843,7 +1851,7 @@ func TestGateRunGlobalRuleWithBoundRuleStaysFresh(t *testing.T) {
 
 	// A newly published global rule is a new required input: the cache stales
 	// so the rule objects re-run, even though the unit spec did not change.
-	grWriteFile(t, repoRoot, "docs/specs/rules/stable/g_rule_new.md", "---\nrule_id: g_rule_new\nrule_scope: global\n---\nNew constraint.\n")
+	grWriteFile(t, repoRoot, "docs/specs/rules/stable/g_rule_new.md", "---\nrule_id: g_rule_new\nrule_scope: global\n---\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: New constraint.\n")
 	result, err = validationcache.CheckValidate(repoRoot, "self")
 	if err != nil {
 		t.Fatal(err)
@@ -1860,11 +1868,11 @@ func TestGateRunGlobalRuleWithBoundRuleStaysFresh(t *testing.T) {
 func TestGateRunValidateExtendedRuleStaysFresh(t *testing.T) {
 	repoRoot := createValidateRepo(t)
 	mainPath := grWriteSpecWithRefs(t, repoRoot, "self", "none", "b_rule_local")
-	grWriteFile(t, repoRoot, "docs/specs/rules/stable/g_rule_http.md", "---\nrule_id: g_rule_http\nrule_scope: global\n---\nStable constraint.\n")
-	grWriteFile(t, repoRoot, "docs/specs/rules/candidate/b_rule_local.md", "---\nid: b_rule_local\nscope: unit\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n")
+	grWriteFile(t, repoRoot, "docs/specs/rules/stable/g_rule_http.md", "---\nrule_id: g_rule_http\nrule_scope: global\n---\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Stable constraint.\n")
+	grWriteFile(t, repoRoot, "docs/specs/rules/candidate/b_rule_local.md", "---\nid: b_rule_local\nscope: unit\n---\n\n# Rule\n\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Must use TLS.\n")
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "self", "--target", "candidate")
-	grWriteFile(t, repoRoot, "docs/specs/rules/candidate/b_rule_extra.md", "---\nid: b_rule_extra\nscope: unit\n---\n\n# Rule\n\n## Constraint\n\nRead-only extra evidence.\n")
+	grWriteFile(t, repoRoot, "docs/specs/rules/candidate/b_rule_extra.md", "---\nid: b_rule_extra\nscope: unit\n---\n\n# Rule\n\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Read-only extra evidence.\n")
 	var extendOut, extendErr bytes.Buffer
 	if err := runGateExtend([]string{"--repo-root", repoRoot, "--run", runID, "--paths", "rule:b_rule_extra"}, &extendOut, &extendErr); err != nil {
 		t.Fatalf("gate-extend: %v %s", err, extendErr.String())
@@ -1935,7 +1943,7 @@ func TestGateRunVerifyFlow(t *testing.T) {
 func TestGateRunRuleTarget(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
 	rulePath := "docs/specs/rules/candidate/b_rule_http.md"
-	grWriteFile(t, repoRoot, rulePath, "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n")
+	grWriteFile(t, repoRoot, rulePath, "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Must use TLS.\n")
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--rule", "b_rule_http", "--target", "candidate")
 	var b strings.Builder
@@ -1965,7 +1973,7 @@ func TestGateRunRuleTarget(t *testing.T) {
 func TestGateRunRuleCacheExcludesConsumerUnits(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
 	rulePath := "docs/specs/rules/candidate/b_rule_http.md"
-	ruleContent := "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n"
+	ruleContent := "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Must use TLS.\n"
 	grWriteFile(t, repoRoot, rulePath, ruleContent)
 	grWriteSpecWithRefs(t, repoRoot, "auth", "none", "b_rule_http")
 
@@ -3220,12 +3228,11 @@ func TestGateRunSalvageRepairRecovery(t *testing.T) {
 
 	grFinalizeOK(t, repoRoot, runID, "--result", "pass")
 
-	// The salvaged baseline's pending invalidations make the delta plan cover
-	// the full scope.
+	// Recover only the affected checks.
 	deltaRun := grPlan(t, repoRoot, "--gate", "validate", "--unit", "self", "--target", "candidate", "--mode", "delta")
 	run := mustLoadRun(t, repoRoot, deltaRun)
-	if run.Mode != gaterun.ModeFull || len(run.Coverage) != 4 {
-		t.Fatalf("a salvaged baseline recovers with the full scope, got mode %q / %v", run.Mode, coverageKeysOf(run))
+	if run.Mode != gaterun.ModeDelta || len(run.Coverage) != 1 || run.Coverage[0].Key != "external" {
+		t.Fatalf("a salvaged baseline recovers only affected checks, got mode %q / %v", run.Mode, coverageKeysOf(run))
 	}
 	if !strings.Contains(strings.Join(run.Notices, " "), "pending invalidations") {
 		t.Fatalf("expected the pending-invalidation notice, got %v", run.Notices)
@@ -3234,8 +3241,8 @@ func TestGateRunSalvageRepairRecovery(t *testing.T) {
 	grFinalizeOK(t, repoRoot, deltaRun, "--result", "pass")
 
 	cache := grReadCache(t, repoRoot, "docs/specs/meta/validation/unit/self/validate_result.md")
-	if !strings.Contains(cache, "basis: full") || strings.Contains(cache, "invalidated_checks:") {
-		t.Fatalf("expected the full recovery cache to clear the invalidations, got:\n%s", cache)
+	if !strings.Contains(cache, "basis: delta") || strings.Contains(cache, "invalidated_checks:") {
+		t.Fatalf("expected the delta recovery cache to clear the invalidations, got:\n%s", cache)
 	}
 	if !strings.Contains(cache, `check: "2"`) {
 		t.Fatalf("expected the carried check 2 evidence, got:\n%s", cache)
@@ -4635,7 +4642,7 @@ func TestGatePlanRejectsUnresolvedLogicalInput(t *testing.T) {
 func TestGateRuleValidateSessionSeverityDrivesResult(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
 	rulePath := "docs/specs/rules/candidate/b_rule_http.md"
-	grWriteFile(t, repoRoot, rulePath, "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n")
+	grWriteFile(t, repoRoot, rulePath, "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Must use TLS.\n")
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--rule", "b_rule_http", "--target", "candidate")
 	var b strings.Builder
@@ -4670,7 +4677,7 @@ func TestGateRuleValidateSessionSeverityDrivesResult(t *testing.T) {
 func TestGateRunRuleValidateCandidateFailWritesFailureRecord(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
 	rulePath := "docs/specs/rules/candidate/b_rule_http.md"
-	grWriteFile(t, repoRoot, rulePath, "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n")
+	grWriteFile(t, repoRoot, rulePath, "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Must use TLS.\n")
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--rule", "b_rule_http", "--target", "candidate")
 	var b strings.Builder
@@ -4716,7 +4723,7 @@ func TestGateRunRuleValidateCandidateFailWritesFailureRecord(t *testing.T) {
 func TestFreshNeedsDecisionUsesNormalRecoveryAdvice(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
 	rulePath := "docs/specs/rules/candidate/b_rule_http.md"
-	grWriteFile(t, repoRoot, rulePath, "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n")
+	grWriteFile(t, repoRoot, rulePath, "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Must use TLS.\n")
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--rule", "b_rule_http", "--target", "candidate")
 	var b strings.Builder
@@ -5017,7 +5024,7 @@ func TestGatePlanRecoveryRejudgesBlockingVerifyDecision(t *testing.T) {
 func TestPromoteRuleBlockedAdvisesFullConfirmation(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
 	rulePath := "docs/specs/rules/candidate/b_rule_http.md"
-	grWriteFile(t, repoRoot, rulePath, "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n")
+	grWriteFile(t, repoRoot, rulePath, "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Must use TLS.\n")
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--rule", "b_rule_http", "--target", "candidate")
 	var b strings.Builder

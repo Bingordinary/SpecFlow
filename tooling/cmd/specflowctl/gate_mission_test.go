@@ -29,7 +29,7 @@ func TestRuleMissionIncludesTargetLayerApplicability(t *testing.T) {
 			const id = "b_rule_consistency"
 			for layer, present := range map[string]bool{"candidate": tc.candidate, "stable": tc.stable} {
 				if present {
-					grWriteFile(t, root, "docs/specs/rules/"+layer+"/"+id+".md", "---\nrule_id: "+id+"\nrule_scope: bound\n---\n\n# Constraint\n\nValidate input before processing.\n")
+					grWriteFile(t, root, "docs/specs/rules/"+layer+"/"+id+".md", "---\nrule_id: "+id+"\nrule_scope: bound\n---\n\n# Constraint\n\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Validate input before processing.\n")
 				}
 			}
 			runID := grPlan(t, root, "--gate", "validate", "--rule", id, "--target", tc.target)
@@ -441,7 +441,7 @@ func missionJSON(t *testing.T, root, runID string, assignments ...string) gateMi
 func TestGateMissionsCoverRuleVerifyAndCross(t *testing.T) {
 	root := createCLITestRepo(t)
 	grEnableMissionLayout(t, root)
-	grWriteFile(t, root, "docs/specs/rules/candidate/b_rule_http.md", "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Constraint\n\nMust use TLS.\n")
+	grWriteFile(t, root, "docs/specs/rules/candidate/b_rule_http.md", "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n\n# Rule\n\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Must use TLS.\n")
 	ruleRun := grPlan(t, root, "--gate", "validate", "--rule", "b_rule_http", "--target", "candidate")
 	rule := missionJSON(t, root, ruleRun, "checks")
 	if rule.Sessions[0].ProtocolRef != "framework/rule_validate_checklist.md" || len(rule.Sessions[0].ReportContract.Verdicts) != 6 {
@@ -902,7 +902,7 @@ func TestValidateCheckVerdictAllowsColonInCheckName(t *testing.T) {
 func TestRuleAdvisoryAndSubmissionCounts(t *testing.T) {
 	root := createCLITestRepo(t)
 	grEnableMissionLayout(t, root)
-	grWriteFile(t, root, "docs/specs/rules/candidate/b_rule_http.md", "---\nrule_id: b_rule_http\nrule_scope: bound\npromotion_owner_unit: missing\n---\n\n# TLS\n")
+	grWriteFile(t, root, "docs/specs/rules/candidate/b_rule_http.md", "---\nrule_id: b_rule_http\nrule_scope: bound\npromotion_owner_unit: missing\n---\n\n# TLS\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Use TLS.\n")
 	id := grPlan(t, root, "--gate", "validate", "--rule", "b_rule_http", "--target", "candidate")
 	if err := grMission(t, root, id, "1,2,3,4,5,6"); err != nil {
 		t.Fatal(err)

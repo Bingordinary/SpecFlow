@@ -783,7 +783,7 @@ func verifyRecord(root string, r *Record, ref Reference, layer string, seen map[
 			return err
 		}
 		for _, d := range row.Deps {
-			if err := checkRowDependency(root, r, d, layer); err != nil {
+			if err := checkRowDependency(root, r, d, layer, promises); err != nil {
 				return fmt.Errorf("judgment %s row %s: %w", ref.ID, row.ID, err)
 			}
 		}

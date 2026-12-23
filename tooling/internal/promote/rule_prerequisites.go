@@ -7,7 +7,9 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/clauses"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/specpaths"
+	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validationcache"
 )
 
 // RulePrerequisite explains one unpublished or missing rule dependency.
@@ -68,7 +70,25 @@ func CheckUnitRulePrerequisites(repoRoot, unitName string) (RulePrerequisites, e
 		case stableHash == "":
 			reason = "rule_refs target exists only in candidate layer — promote it first"
 		case !strings.HasPrefix(id, "g_rule_") && candidateHash != "" && candidateHash != stableHash:
-			reason = "candidate content differs from stable — promote the rule first"
+			candidate, err := clauses.Load(id, filepath.Join(repoRoot, specpaths.RuleCandidateFileRef(id)))
+			if err != nil {
+				return report, err
+			}
+			stable, err := clauses.Load(id, filepath.Join(repoRoot, specpaths.RuleStableFileRef(id)))
+			if err != nil {
+				return report, err
+			}
+			var gates []clauses.Set
+			for _, gate := range []string{"validate", "verify"} {
+				baseline, err := validationcache.ReadGateBaseline(repoRoot, "unit", unitName, gate)
+				if err != nil {
+					return report, err
+				}
+				gates = append(gates, clauses.Recorded(baseline.Judgments))
+			}
+			if !clauses.Equivalent(id, candidate, stable, gates...) {
+				reason = "candidate content differs from stable — promote the rule first"
+			}
 		}
 		if reason != "" {
 			report.Blockers = append(report.Blockers, RulePrerequisite{RuleID: id, Reason: reason})

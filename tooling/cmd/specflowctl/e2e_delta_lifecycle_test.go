@@ -11,7 +11,7 @@ import (
 )
 
 func e2eRuleContent(constraint string) string {
-	return "---\nrule_id: b_rule_auth\nrule_scope: bound\n---\n\n# b_rule_auth\n\n## Constraint\n\n" + constraint + "\n"
+	return "---\nrule_id: b_rule_auth\nrule_scope: bound\n---\n\n# b_rule_auth\n\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: " + constraint + "\n"
 }
 
 // grCheckMarkerCounts reads a published unit cache back as a baseline and

@@ -15,7 +15,7 @@ import (
 func TestPlannedPhysicalRuleInputDoesNotDeadlockSubmit(t *testing.T) {
 	root := createCLITestRepo(t)
 	grWriteFile(t, root, "docs/specs/rules/stable/g_rule_logging.md",
-		"---\nid: g_rule_logging\nscope: unit\n---\n\n# g_rule_logging\n\n## Constraint\n\nMust log.\n")
+		"---\nid: g_rule_logging\nscope: unit\n---\n\n# g_rule_logging\n\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Must log.\n")
 	grWriteFile(t, root, "docs/specs/units/candidate/unit_auth.md",
 		"---\nid: auth\nrule_refs: g_rule_logging\n---\n\n# auth\n\n"+
 			"## Design Narrative\n### Narrative\n\nProse.\n\n"+
@@ -39,8 +39,8 @@ func TestPlannedPhysicalRuleInputDoesNotDeadlockSubmit(t *testing.T) {
 			t.Fatalf("public read refs carry the physical rule path: %v", ck.ReadRefs)
 		}
 	}
-	if !stringInList(ck.ReadRefs, "rule:g_rule_logging") {
-		t.Fatalf("public read refs must carry the logical rule reference, got %v", ck.ReadRefs)
+	if stringInList(ck.ReadRefs, "rule:g_rule_logging") || len(run.Clauses) == 0 {
+		t.Fatalf("public read refs must keep the rule in unit judgments only, got %v", ck.ReadRefs)
 	}
 
 	// The public session's report carries facts only; the tooling records its
@@ -66,7 +66,7 @@ func TestPlannedPhysicalRuleInputDoesNotDeadlockSubmit(t *testing.T) {
 			t.Fatalf("directory expansion leaked the physical rule path into the read refs: %v", ck.ReadRefs)
 		}
 	}
-	if !stringInList(ck.ReadRefs, "rule:g_rule_logging") {
-		t.Fatalf("directory expansion must carry the logical rule reference, got %v", ck.ReadRefs)
+	if stringInList(ck.ReadRefs, "rule:g_rule_logging") || len(run.Clauses) == 0 {
+		t.Fatalf("directory expansion must keep the rule in unit judgments only, got %v", ck.ReadRefs)
 	}
 }

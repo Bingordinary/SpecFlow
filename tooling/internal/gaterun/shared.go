@@ -30,7 +30,7 @@ func reviewKey(kind, unit, subject string) string {
 	return kind + ":" + unit + ":" + subject
 }
 
-// Resolve contradicted evidence before deleting a pass cache. Current item
+// Resolve contradicted evidence before marking the baseline stale. Current item
 // heads remain authoritative even when the unit cache has already gone;
 // open runs may also have published newer public evidence independently.
 func targetedVerifyReferences(root, unit, target string, keys []string) ([]judgments.Reference, error) {
@@ -543,7 +543,7 @@ func snapshotFileHash(root string, run *Run, p string) (string, error) {
 		return "", WrapInputFailure(fmt.Errorf("judgment input %s absent from snapshot", p))
 	}
 	current := refreshRef(root, Ref{Ref: p})
-	if current.Hash != h {
+	if current.Hash != h && !run.ClauseRefCurrent(root, current) {
 		return "", WrapInputFailure(fmt.Errorf("judgment input changed: %s", p))
 	}
 	return h, nil
@@ -783,7 +783,7 @@ func emitJudgmentRecordWith(root string, run *Run, ck CoverageKey, result *Sessi
 	// fingerprint is verified against the plan-time run snapshot before it is
 	// recorded: a consumed contract that moved mid-run is rejected here, while
 	// an unrelated provider edit leaves the pin intact. The caller supplies
-	// the exact dependency set: the unit-level scan uses every promise edge,
+	// the exact dependency set: unit declaration rows pin their own edges,
 	// an item pins only the promise it verifies, and a validate check group
 	// pins the providers its read surface includes.
 	loadedScope := ""
@@ -844,7 +844,7 @@ func emitJudgmentRecordWith(root string, run *Run, ck CoverageKey, result *Sessi
 	switch ck.Kind {
 	case SessionKindCode:
 		// A public record's invalidation surface is the conclusion's own
-		// object: the file itself plus the applicable rules. The run's input
+		// object: the file itself. The unit scan judges rules. The run's input
 		// manifest stays readable (record.Inputs) but never defines the
 		// record's dependencies — an unrelated supplied evidence file must
 		// not invalidate every code judgment of the run
@@ -984,12 +984,7 @@ func emitJudgmentRecordWith(root string, run *Run, ck CoverageKey, result *Sessi
 		if err != nil {
 			return judgments.Reference{}, err
 		}
-		// The provider contracts stay row-independent pins: a provider
-		// contract change reopens the whole scan, a provider narrative or
-		// acceptance-item edit does not.
-		if err := addPromisePins(specvalidation.PromiseDependencyIDs(text)); err != nil {
-			return judgments.Reference{}, err
-		}
+		// Provider pins belong to the declaration rows that actually consume them.
 		if carriedRows != nil {
 			// A carried record re-save keeps the record's merged row pins:
 			// the scan did not re-run, and result.Rows only records the

@@ -198,7 +198,15 @@ func submitGateSession(absRoot, runID, sessionID string, keys []string, reportPa
 		}
 		return fmt.Errorf("gate-submit: session %q declared it is over capacity (%s) — split these keys into smaller sessions of the same lens and mission each; this assignment is terminal: %s", sessionID, detail, gateList(keys))
 	}
-	parsed, perr := parseSessionReport(absRoot, run, spec, report)
+	body, decisions, err := run.ClauseReport(spec, report)
+	if err != nil {
+		return reject(gaterun.RejectionKindReport, err.Error())
+	}
+	body, failedObjects, err := gaterun.SplitObjectFailures(spec, body)
+	if err != nil {
+		return reject(gaterun.RejectionKindReport, err.Error())
+	}
+	parsed, perr := parseSessionReport(absRoot, run, spec, body)
 	if perr != nil {
 		return reject(rejectionKindFor(perr), perr.Error())
 	}
@@ -206,7 +214,7 @@ func submitGateSession(absRoot, runID, sessionID string, keys []string, reportPa
 	if derr := validateReviewDependencies(absRoot, run, spec, parsed); derr != nil {
 		return reject(rejectionKindFor(derr), derr.Error())
 	}
-	if derr := validateSessionSemantics(absRoot, run, spec, parsed, report); derr != nil {
+	if derr := validateSessionSemantics(absRoot, run, spec, parsed, body); derr != nil {
 		return reject(rejectionKindFor(derr), derr.Error())
 	}
 
@@ -216,6 +224,26 @@ func submitGateSession(absRoot, runID, sessionID string, keys []string, reportPa
 	acceptedState.Status = gaterun.SessionAccepted
 	acceptedState.Report = report
 	acceptedState.Result = sessionResult(spec, parsed, digest)
+	for id, check := range failedObjects {
+		if acceptedState.Result.Verdicts[check] != "FAIL" {
+			return reject(gaterun.RejectionKindReport, "failed object requires FAIL for its check: "+id)
+		}
+	}
+	acceptedState.Result.FailedObjects = failedObjects
+	acceptedState.Result.Clauses = decisions
+	for k, p := range decisions {
+		if p.Result == "FAIL" {
+			blocked := false
+			for _, f := range acceptedState.Result.Findings {
+				if f.Severity == "P0" || f.Severity == "P1" {
+					blocked = true
+				}
+			}
+			if !blocked {
+				return reject(gaterun.RejectionKindReport, "clause failure requires a blocking finding: "+k)
+			}
+		}
+	}
 	semanticData, _ := json.Marshal(acceptedState.Result)
 	acceptedState.SemanticDigest = judgments.Digest(semanticData)
 	acceptedState.ConsumedResultDigests = consumedResultDigests(absRoot, run, spec, states)

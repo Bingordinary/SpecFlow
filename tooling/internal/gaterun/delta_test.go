@@ -142,7 +142,7 @@ func TestDeltaPlanExternalChangeRunsExternalGroup(t *testing.T) {
 	ruleEntry := evidenceEntryWithChecks(t, repoRoot, "rule:b_rule_x", nil)
 	writeValidateBaseline(t, repoRoot, []validationcache.FileEntry{authEntry, ruleEntry}, "pass", false, "full")
 
-	writeFile(t, repoRoot, "docs/specs/rules/candidate/b_rule_x.md", "---\nid: b_rule_x\nscope: unit\n---\n\n# b_rule_x\n\n## Constraint\n\nMust use mTLS.\n")
+	writeFile(t, repoRoot, "docs/specs/rules/candidate/b_rule_x.md", "---\nid: b_rule_x\nscope: unit\n---\n\n# b_rule_x\n\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Must use mTLS.\n")
 
 	run, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeDelta, nil, nil, nil, time.Now())
 	if err != nil {
@@ -196,7 +196,7 @@ func TestDeltaPlanDerivedRuleChangeRunsExternalGroup(t *testing.T) {
 		t.Fatalf("the derived rule is missing from the full-run catalog: %+v", full.ValidateObjects)
 	}
 
-	writeFile(t, repoRoot, "docs/specs/rules/stable/g_rule_x.md", "---\nid: g_rule_x\nscope: unit\n---\n\n# g_rule_x\n\n## Constraint\n\nMust use mTLS.\n")
+	writeFile(t, repoRoot, "docs/specs/rules/stable/g_rule_x.md", "---\nid: g_rule_x\nscope: unit\n---\n\n# g_rule_x\n\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Must use mTLS.\n")
 
 	run, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeDelta, nil, nil, nil, time.Now())
 	if err != nil {
@@ -329,7 +329,7 @@ func TestDeltaPlanExternalChangeChecksAffectedRelationship(t *testing.T) {
 	ruleEntry := evidenceEntryWithChecks(t, repoRoot, "rule:b_rule_x", nil)
 	writeValidateBaselineWithRelationships(t, repoRoot, []validationcache.FileEntry{authEntry, ruleEntry}, []string{"design_constraints", "coverage_scope", "cross_unit_cohesion"})
 
-	writeFile(t, repoRoot, "docs/specs/rules/candidate/b_rule_x.md", "---\nid: b_rule_x\nscope: unit\n---\n\n# b_rule_x\n\n## Constraint\n\nMust use mTLS.\n")
+	writeFile(t, repoRoot, "docs/specs/rules/candidate/b_rule_x.md", "---\nid: b_rule_x\nscope: unit\n---\n\n# b_rule_x\n\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Must use mTLS.\n")
 
 	run, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeDelta, nil, nil, nil, time.Now())
 	if err != nil {

@@ -82,17 +82,19 @@ func (p RowPin) Validate() error {
 		return fmt.Errorf("row %s pins no dependency", p.ID)
 	}
 	for _, d := range p.Deps {
-		if d.Promise != "" {
-			return fmt.Errorf("row %s: promise pins belong to the record's contract pins, not to a row", p.ID)
+		if d.Promise != "" && (d.Scope == "" || d.Fingerprint == "" || p.Kind != RowKindDeclaration) {
+			return fmt.Errorf("row %s: invalid contract pin", p.ID)
 		}
 	}
 	return nil
 }
 
 // checkRowDependency verifies one row pin against current content. It applies
-// the same rules as the record-level dependency walk, minus the promise-pin
-// branch rows never carry.
-func checkRowDependency(root string, r *Record, d Dependency, layer string) error {
+// the same contract and content checks as record-level dependencies.
+func checkRowDependency(root string, r *Record, d Dependency, layer string, promises *promiseLiveness) error {
+	if d.Promise != "" {
+		return promises.verify(d.Promise, d.Fingerprint, layer)
+	}
 	canonical, err := ResolveInputPath(root, d, r.Unit, layer)
 	if err != nil {
 		return err
@@ -121,13 +123,14 @@ func DeadUnitScanRows(root string, r *Record, layer string) ([]string, error) {
 		return nil, fmt.Errorf("row liveness is defined for unit-scan records only, got kind %q", r.Kind)
 	}
 	var dead []string
+	promises := &promiseLiveness{root: root}
 	for _, row := range r.Rows {
 		if err := row.Validate(); err != nil {
 			return nil, err
 		}
 		live := true
 		for _, d := range row.Deps {
-			if err := checkRowDependency(root, r, d, layer); err != nil {
+			if err := checkRowDependency(root, r, d, layer, promises); err != nil {
 				live = false
 				break
 			}

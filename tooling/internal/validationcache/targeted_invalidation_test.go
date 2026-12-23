@@ -45,7 +45,7 @@ func writeInvalidationFixture(t *testing.T, repoRoot, result string, blocking bo
 	return cachePath
 }
 
-func TestInvalidateGateCacheDeletesPassCache(t *testing.T) {
+func TestInvalidateGateCachePreservesPassEvidence(t *testing.T) {
 	repoRoot := t.TempDir()
 	cachePath := writeInvalidationFixture(t, repoRoot, "pass", false)
 
@@ -53,11 +53,9 @@ func TestInvalidateGateCacheDeletesPassCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Action != InvalidationCacheDeleted {
-		t.Fatalf("action = %q, want %q", result.Action, InvalidationCacheDeleted)
-	}
-	if _, err := os.Stat(cachePath); !os.IsNotExist(err) {
-		t.Fatalf("pass cache still exists after targeted P0/P1: %v", err)
+	data, err := os.ReadFile(cachePath)
+	if err != nil || result.Action != InvalidationRecordUpdated || !strings.Contains(string(data), "ORIGINAL BODY") || !strings.Contains(string(data), "invalidated_checks:") {
+		t.Fatalf("targeted recovery lost its baseline: %s %v", data, err)
 	}
 }
 

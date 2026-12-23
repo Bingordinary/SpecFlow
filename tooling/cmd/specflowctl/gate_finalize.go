@@ -281,7 +281,12 @@ func finalizeGateRun(absRoot, runID, now string, stdout io.Writer) error {
 	if cross != nil && run.Gate == gaterun.GateVerify {
 		synthesisPins = gaterun.SynthesisEvidencePins(absRoot, run, cross.text)
 	}
+	decisions, err := run.CompletedClauses(states, result == "pass")
+	if err != nil {
+		return err
+	}
 	judgmentData, err := json.Marshal(gaterun.JudgmentBaseline{
+		Clauses: decisions, ObjectStatus: run.ObjectStatus(states, outcome.EffectiveStatus),
 		SchemaVersion:        schema,
 		Records:              run.Records,
 		Relationships:        run.AllRelationships(),
@@ -1284,7 +1289,7 @@ func deriveCrossOutcome(run *gaterun.Run, reports []reportRef, cross *reportRef,
 func evidenceSnapshotDivergences(absRoot string, run *gaterun.Run, entries []validationcache.FileEntry) []string {
 	var divergences []string
 	for _, entry := range entries {
-		if ref, ok := run.SnapshotRef(absRoot, entry.Path); ok && (ref.PinMode == gaterun.RefPinPromises || ref.PinMode == gaterun.RefPinNone) {
+		if ref, ok := run.SnapshotRef(absRoot, entry.Path); ok && (ref.PinMode == gaterun.RefPinPromises || ref.PinMode == gaterun.RefPinNone || run.ClauseRefCurrent(absRoot, ref)) {
 			// A provider main spec is bound by its consumed promise contract
 			// fingerprints (validated by the snapshot comparison), not its
 			// whole-file hash; a comparison copy is read-only evidence with no

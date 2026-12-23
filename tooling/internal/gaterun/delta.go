@@ -167,6 +167,12 @@ func (d *Derivation) buildMechanicalVerifyPlan(run *Run) ([]CoverageKey, []strin
 
 	var notices []string
 	forced := map[string]bool{}
+	if len(run.ClauseKeys()) > 0 || len(state.Clauses) != len(run.Clauses) {
+		run.ReviewRules = true
+		if len(run.Clauses) == 0 {
+			forced["unit:"+run.TargetName] = true
+		}
+	}
 	for _, raw := range run.RerunKeys {
 		key, ok := normalizeGateKey(run, raw, currentSet)
 		if !ok {
@@ -226,7 +232,7 @@ func (d *Derivation) buildMechanicalVerifyPlan(run *Run) ([]CoverageKey, []strin
 		// The unit-scan record's delta scope is derived from its row
 		// bookkeeping before the record verdict is consulted — not only when
 		// the verification fails: the record-level pins (the class standard,
-		// the promise pins) are not rows and re-run the whole conclusion when
+		// the invalidation marker) are not rows and re-run the whole conclusion when
 		// any one of them fails, while a proper subset of dead or new rows
 		// scopes the re-run to exactly those rows
 		// (framework/validation_cache.md §Unit-scan row bookkeeping → Delta
@@ -556,6 +562,15 @@ func applyValidateRepairForcedSet(run *Run, state JudgmentBaseline, invalidated 
 	for _, object := range run.ValidateObjects {
 		checkHasObject[object.Check] = true
 	}
+	scoped := map[string]bool{}
+	for _, o := range run.ValidateObjects {
+		if state.ObjectStatus[o.ID] == "fail" {
+			scoped[o.Check] = true
+		}
+	}
+	for _, raw := range invalidated {
+		delete(scoped, raw)
+	}
 	forceCheck := func(check string) {
 		forcedChecks[check] = true
 		if check == "8" {
@@ -565,7 +580,7 @@ func applyValidateRepairForcedSet(run *Run, state JudgmentBaseline, invalidated 
 			selection.ProviderChanged = true
 		}
 		for _, object := range run.ValidateObjects {
-			if object.Check != check {
+			if object.Check != check || scoped[check] && state.ObjectStatus[object.ID] == "pass" {
 				continue
 			}
 			selection.RerunObjects[object.ID] = true
@@ -722,17 +737,12 @@ func (d *Derivation) buildDeltaPlan(run *Run) ([]CoverageKey, []string, []string
 	// A unit validate failure record is a repair baseline, not a
 	// full-scope-only baseline: the failed judgments re-run unconditionally
 	// and the unchanged pass checks carry by their recorded read sets — the
-	// same object-level evidence a delta uses. A salvaged pass cache has no
-	// per-check status map (nothing failed); it remains full-scope for
-	// validate, and only verify derives a repair from it.
+	// same object-level evidence a delta uses. A pass with invalidations forces just those checks below.
 	repair := baseline.Result == "fail"
 	if repair {
 		run.Mode = ModeRepair
 		run.BaselineFindings = blockingBaselineFindings(state)
 	} else {
-		if len(baseline.InvalidatedChecks) > 0 {
-			return upgrade("the baseline carries pending invalidations ("+strings.Join(baseline.InvalidatedChecks, ", ")+")", standing)
-		}
 		if baseline.Result != "pass" {
 			return upgrade(fmt.Sprintf("baseline cache result is %q, expected pass", baseline.Result), standing)
 		}
@@ -823,6 +833,10 @@ func (d *Derivation) buildDeltaPlan(run *Run) ([]CoverageKey, []string, []string
 		return upgrade("a current own input was not recorded in the baseline: "+path, standing)
 	}
 	for _, path := range extraInputPaths(d.root, run) {
+		// Supplemental rule reading alone does not require a new formal judgment.
+		if strings.HasPrefix(path, "rule:") {
+			continue
+		}
 		if !recorded[changeReportKey(path)] {
 			return upgrade("a current declared input was not recorded in the baseline: "+path, standing)
 		}
@@ -842,6 +856,22 @@ func (d *Derivation) buildDeltaPlan(run *Run) ([]CoverageKey, []string, []string
 		currentSet[key] = true
 	}
 	rerunSet := map[string]bool{}
+	if len(run.ClauseKeys()) > 0 || len(state.Clauses) != len(run.Clauses) {
+		rerunSet["8"] = true
+	}
+	if !repair {
+		for _, raw := range baseline.InvalidatedChecks {
+			key, ok := normalizeGateKey(run, raw, currentSet)
+			if !ok {
+				return upgrade("the invalidated key is no longer in scope: "+raw, standing)
+			}
+			if IsRelationshipKey(key) {
+				addRelationships(run, strings.TrimPrefix(key, "relationship:"))
+				continue
+			}
+			rerunSet[key] = true
+		}
+	}
 	for _, raw := range run.RerunKeys {
 		key, ok := normalizeGateKey(run, raw, currentSet)
 		if !ok {
@@ -895,6 +925,9 @@ func (d *Derivation) buildDeltaPlan(run *Run) ([]CoverageKey, []string, []string
 	}
 	sort.Strings(run.RerunObjects)
 	var notices []string
+	if len(baseline.InvalidatedChecks) > 0 {
+		notices = append(notices, "pending invalidations: "+strings.Join(baseline.InvalidatedChecks, ", "))
+	}
 	if len(movedGroups) > 0 {
 		notices = append(notices, "the validate standard changed for group(s) "+strings.Join(movedGroups, ", ")+" — every object of those groups re-runs")
 	}
@@ -975,7 +1008,7 @@ func (d *Derivation) buildDeltaPlan(run *Run) ([]CoverageKey, []string, []string
 	}
 	fullCost := validatePlanCost(full, run.ValidateObjects, nil)
 	deltaCost := validatePlanCost(rest, run.ValidateObjects, rerunObjects) + validateDeltaOverhead
-	if deltaCost >= fullCost {
+	if deltaCost >= fullCost && len(run.Focus) == 0 {
 		saved := len(run.ValidateObjects) - len(selection.RerunObjects)
 		reason := fmt.Sprintf("the %s plan's estimated cost (%.2f) is not lower than the full run's (%.2f); re-run object(s) %d, carried object(s) %d, session(s) %d, overhead %.2f; full session(s) %d, object(s) %d",
 			planName, deltaCost, fullCost, len(selection.RerunObjects), saved, len(rest), validateDeltaOverhead, len(full), len(run.ValidateObjects))

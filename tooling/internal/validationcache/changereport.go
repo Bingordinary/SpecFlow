@@ -84,6 +84,13 @@ func DeriveChangeReport(repoRoot, targetKind, targetName, command string) (*Chan
 		return nil, err
 	}
 	report := &ChangeReport{}
+	var changesByRule map[string][]string
+	if targetKind == "unit" {
+		changesByRule, err = clauseChanges(repoRoot, cache)
+		if err != nil {
+			return nil, err
+		}
+	}
 	providerSubjects := promiseProviderSubjectPaths(repoRoot, cache)
 	if cache.Command == "validate" && len(cache.PromisePins) > 0 {
 		scope := specvalidation.PromiseScopeForLayer(cache.Target)
@@ -109,6 +116,12 @@ func DeriveChangeReport(repoRoot, targetKind, targetName, command string) (*Chan
 		}
 	}
 	for _, entry := range cache.Files {
+		if targetKind == "unit" && strings.HasPrefix(entry.Path, "rule:") {
+			if keys := changesByRule[entry.Path]; len(keys) > 0 {
+				report.Entries = append(report.Entries, ChangeReportEntry{Path: entry.Path, Kind: "changed", Reason: strings.Join(keys, ", ")})
+			}
+			continue
+		}
 		if providerSubjects[resolveEntryPath(repoRoot, entry.Path)] {
 			continue
 		}

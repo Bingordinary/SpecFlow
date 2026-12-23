@@ -658,7 +658,7 @@ var scanRowVerdicts = map[string][]string{
 
 func scanRowKind(id string) string {
 	switch {
-	case strings.HasPrefix(id, "decl:promise:"), strings.HasPrefix(id, "decl:evidence:"):
+	case id == "decl:rules", strings.HasPrefix(id, "decl:promise:"), strings.HasPrefix(id, "decl:evidence:"):
 		return gaterun.RowKindDeclaration
 	case strings.HasPrefix(id, "surplus:"):
 		return gaterun.RowKindSurplus

@@ -23,7 +23,7 @@ func writePrerequisiteFile(t *testing.T, root, ref, content string) string {
 }
 
 func TestUnitRulePrerequisitesPublication(t *testing.T) {
-	stable := "---\nrule_id: b_rule_http\nrule_scope: bound\n---\nUse HTTPS.\n"
+	stable := "---\nrule_id: b_rule_http\nrule_scope: bound\n---\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Use HTTPS.\n"
 	for _, tc := range []struct {
 		name      string
 		stable    string

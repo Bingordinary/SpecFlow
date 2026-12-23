@@ -207,6 +207,8 @@ func gateNextStep(run *gaterun.Run, states []*gaterun.SessionState, uncovered []
 	switch gateNextAction(run, states, uncovered) {
 	case "replan":
 		return fmt.Sprintf("replan the run — the last rejection was an input/run-state failure and the rejected session cannot be re-missioned; plan a new run from the current input surface with `specflowctl gate-plan` for %s@%s and `--replace-open`", run.Gate, run.TargetName)
+	case "checkpoint":
+		return "focused judgments saved. Other keys remain uncovered. Stop here and report the outstanding keys."
 	case "execute":
 		// One command per computed reviewer unit: a unit shares one lens, with
 		// the verify quality code+design co-batch as the kind exception. Keys
@@ -250,6 +252,7 @@ func gateNextStep(run *gaterun.Run, states []*gaterun.SessionState, uncovered []
 // for mixing report kinds or lenses. The returned slices are never nil, so an
 // empty result serializes as `[]`.
 func nextStepBatches(run *gaterun.Run, states []*gaterun.SessionState, uncovered []string) (batches [][]string, splitKeys []string) {
+	uncovered = focusedUncovered(run, uncovered)
 	splitKeys = overCapacityKeys(run, states, uncovered)
 	if splitKeys == nil {
 		splitKeys = []string{}
@@ -307,6 +310,20 @@ func overCapacityKeys(run *gaterun.Run, states []*gaterun.SessionState, uncovere
 	return out
 }
 
+func focusedUncovered(run *gaterun.Run, uncovered []string) []string {
+	if len(run.Focus) == 0 {
+		return uncovered
+	}
+	focus := run.FocusKeys()
+	var selected []string
+	for _, key := range uncovered {
+		if stringInList(focus, key) {
+			selected = append(selected, key)
+		}
+	}
+	return selected
+}
+
 // gateNextAction is shared by JSON status and every text next-step hint.
 func gateNextAction(run *gaterun.Run, states []*gaterun.SessionState, uncovered []string) string {
 	if run.Status != gaterun.StatusOpen {
@@ -318,6 +335,9 @@ func gateNextAction(run *gaterun.Run, states []*gaterun.SessionState, uncovered 
 		}
 	}
 	if len(uncovered) > 0 {
+		if len(focusedUncovered(run, uncovered)) == 0 {
+			return "checkpoint"
+		}
 		return "execute"
 	}
 	if gateRequiresSynthesis(run, states) {

@@ -321,7 +321,7 @@ If the body says the unit relies on another unit's official behavior, declare th
 
 Stable global rules are default inputs for every current-layer unit and are not repeated in each unit's `rule_refs`.
 
-`rule_refs` is the only formal consumer binding for bound shared rules.
+`rule_refs` is the only formal consumer binding for bound shared rules. Rules supplied as evidence through `--inputs-file` or `gate-extend` remain reference material unless already applicable through a formal binding or stable global scope.
 
 Rules:
 
@@ -346,6 +346,18 @@ rule_scope: global|bound
 
 A rule may exist without formal consumers. Record useful retention rationale in its body; absence of consumers does not determine deletion. Retiring a rule is an ordinary file edit.
 
+Every global and bound rule ends with exactly one `## Clauses` section. Place raw YAML directly after the heading, without a code fence in the rule itself.
+
+```markdown
+## Clauses
+clauses:
+  - id: deletion
+    applies_when: The unit deletes persisted records outside test fixtures.
+    constraint: Preserve a deletion timestamp.
+```
+
+Each clause has exactly these fields. Use a stable ID unique in this rule, with lowercase dot-separated segments matching `[a-z][a-z0-9_]*`. Put every condition and exclusion that determines who is covered in `applies_when`. Put the complete obligation in `constraint`. Definitions and exceptions that affect applicability must change the condition itself. Keep examples and rationale above this section explanatory only. Neither the unit nor a promise lists clause IDs. A full gate reads each selected rule in full and records its own decisions for every clause.
+
 ### 6.1 Rule Creation
 
 When creating a new rule:
@@ -354,7 +366,7 @@ When creating a new rule:
 2. Check that the same formal rule truth is not already present in another rule file or duplicated as unit-local truth.
 3. Choose the smallest stable rule boundary. One rule file must carry one coherent shared constraint.
 4. If the target bound shared rule already has a stable sibling, derive the current consumer set from current-layer unit `rule_refs`.
-5. Create the candidate rule file at `docs/specs/rules/candidate/{rule_id}.md`.
+5. Create the candidate rule file at `docs/specs/rules/candidate/{rule_id}.md` with the final `## Clauses` section defined above.
 6. A rule may remain without consumers. Explain its independent or future value in body prose when useful.
 7. Do not write consumer lists or `bound_objects` into the rule file.
 
@@ -369,7 +381,7 @@ When extracting existing unit-local formal truth into a rule:
 5. Create or update the target candidate rule file.
 6. `promotion_owner_unit` may be written as an optional documentation field if desired.
 7. Rewrite each source candidate unit so the extracted truth no longer remains as duplicated unit-local formal truth.
-8. Update each affected candidate unit's `rule_refs` and body explanation.
+8. Update the affected units’ explanations. Add only bound rules to `rule_refs`. Leave clause applicability to the gates.
 9. Do not write consumer lists or `bound_objects` into any rule file.
 
 ### 6.3 Consumer Discovery Constraint

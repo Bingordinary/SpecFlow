@@ -1390,27 +1390,19 @@ func dependencySpecRefs(run *Run) []string {
 	return out
 }
 
-// ruleRefNames lists the run's logical rule references. Rules are governance
-// constraints named as part of a judgment's basis, whether declared in the
-// spec (rule_refs, global rules) or listed explicitly in the input manifest.
+// ruleRefNames lists formal rule inputs. Supplemental rule references remain readable through extraInputPaths.
 func ruleRefNames(run *Run) []string {
 	var out []string
 	for _, ref := range run.Refs {
-		if strings.HasPrefix(ref.Ref, "rule:") {
+		if ref.Source == SourceDerived && strings.HasPrefix(ref.Ref, "rule:") {
 			out = append(out, ref.Ref)
 		}
 	}
 	return out
 }
 
-// codeReadRefs is a public code key's read surface base: the file itself plus
-// the run's applicable rule references. It replaces the removed repository-wide
-// name-token evidence closure: a code file's evidence is the file and the
-// rules that constrain it; related tests, callers and callees are supplied
-// explicitly through the input manifest or gate-extend.
-func codeReadRefs(run *Run, file string) []string {
-	return append([]string{file}, ruleRefNames(run)...)
-}
+// Public code facts are shared. Unit-specific rule judgments belong to the unit scan.
+func codeReadRefs(run *Run, file string) []string { return []string{file} }
 
 // gateTargetFlags renders the unit/rule flag combination of a run for
 // guidance text.

@@ -83,5 +83,6 @@ func writeGateExtendUsage(w io.Writer) {
 	fmt.Fprintln(w, "surfaces, and logical references stay logical. Coverage keys and accepted")
 	fmt.Fprintln(w, "sessions stay fixed — a supplement broadens what sessions may read, not what")
 	fmt.Fprintln(w, "their plan required — so only uncovered keys re-run with the extended read")
-	fmt.Fprintln(w, "refs. A new `gate-plan` would replace the run instead.")
+	fmt.Fprintln(w, "refs. Supplemental rule files are reference material; only the unit's")
+	fmt.Fprintln(w, "formal bindings and published global rules define clause coverage.")
 }
