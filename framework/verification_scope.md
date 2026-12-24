@@ -644,7 +644,7 @@ Key counts: Findings: 1 (P0: 0 | P1: 1 | P2: 0 | P3: 0)
 Resolution counts: Actionable: 0 | Needs decision: 1
 ────────────────────────────────────────────
 Findings:
-  Decision group (1 item) — need confirmation:
+  Individual group (1 item) — presented one at a time:
     1. [P1] AUTH-AC-003 — SessionErrorCode enumeration disagrees between the spec body and the acceptance item (needs_decision)
       problem: the body declares six SessionErrorCode values (including session_not_ready) while the item's pass_condition claims exactly five (without session_not_ready).
       evidence:

@@ -167,7 +167,7 @@ Next step: {concrete next command with reason, or "None"}
   - `fix:` — actionable findings: the concrete repair action. `decision:` — needs_decision findings: the question the user must answer, with `options:` sub-lines listing the candidate choices.
   - The block's detail lines are contiguous indented lines directly under the entry line — no blank lines inside the block (the block is stored and re-rendered verbatim when a finding is carried into a partial run).
   - `{gate-specific detail lines}` — gate-specific extras follow the shared fields: alignment `root_cause:`, `direction:`, and `confidence:`; quality `spec_context:` and its mechanically required `fact_anchor:` for P3 findings; unit validate its mechanically required `fact_anchor:` for P3 findings. Rule validate adds none.
-  - Findings are grouped into the batch group and decision group defined in this file's batch classification section when this file defines one; flat when this file defines no batch classification or grouping is inactive. Batch-group entries carry the same fields; terse one-line values are fine.
+  - Findings are grouped into the **batch group** and **individual group** defined in this file's batch classification section when this file defines one; when this file defines no batch classification or grouping is inactive, present them flat with no group heading. These group names are presentation grouping only and are not the same thing as a finding's `(actionable)` / `(needs_decision)` resolution label: `needs_decision` findings always go to the individual group, while an actionable finding may sit in either group. Batch-group entries carry the same fields; terse one-line values are fine.
   - Findings whose recorded ownership routes them to another unit are presented in a `Deferred to {unit}:` section after the Findings section, with the same block fields plus an `ownership:` line. They are retained and routed but do not count toward `Key counts`, `Resolution counts`, `Blocking promote`, or the gate result (see `framework/verification_scope.md` §Deferred findings).
 - `Evidence recording:` — reports carry no dependency declarations. `gate-finalize` records the run's whole input surface: one cache entry per input-surface file with its whole-file `hash` and ordered chunk sequence, plus a per-check marker (`check` + lens, and the failure status on failure records) for every executed judgment. Spec objects resolved by name are recorded as logical references so a layer move does not stale the cache (see `framework/validation_cache.md` §Format → Entries). Partial runs record the re-run keys' markers alongside the carried keys' snapshotted markers; focused checkpoints persist only reviewer results.
 - `Next step:` — the concrete command to run next with its reason; `None` when nothing further is needed. A finding's fix lifecycle has three states with fixed wording: `finding_open` → "Resolve the findings, then re-run the target-appropriate re-check command (`validate@{target}:check-{n}`; unit targets also `verify@{target}:{keyword}`) to confirm"; `fixed_pending_recheck` → "Fixes applied; re-run the target-appropriate re-check command to confirm." — only after the approved fix was actually written; `verified` → "Re-check passed." — only after a re-check confirmed the fix. A gate report is always produced before any fix is applied (nothing is implemented before the user approves the findings), so an actionable finding's report-time `Next step` is always the `finding_open` wording. Other guidance: both gates green → "if the design is finalized, run `promote@{target}`"; needs_decision → "awaiting your decision on {item}"; nothing further → `None`.
@@ -220,7 +220,7 @@ Failed checks: N | Advisory findings: K
 - `Findings: N (P0: a | P1: b | P2: c | P3: d)` — N is the number of retained non-deferred findings (a + b + c + d) across all executed checks (quality-bar findings merged per the per-item merge rule, see Per-item merge rule below); a/b/c/d the count per severity. validate grades blocking findings P0/P1 and non-blocking advisories P2/P3 (`framework/severity_policy.md` §11) — P1 is the raising session's default for blocking findings, the §11.5 structural classes are contract-decided per class, and a P0 grade requires the §9 boundary check (see Severity handling below). P2/P3 advisories are listed in the Findings section with full blocks, recorded in the cache, and carried; they are included in N and the resolution counts, but never count toward `Result` or `Blocking promote`. `Resolution counts` partitions the same N findings by their `(actionable)` / `(needs_decision)` label. In targeted runs, only executed checks are counted.
 - `Failed checks` is the number of FAIL checks among executed checks, shown in the body's check lines. WARNING is not a failed check.
 - `Advisory findings` (Check 1 step 3 hygiene WARNING) are presented on the check line's reason and counted separately as `Advisory findings: K` in the body. They are never counted in `Findings` and never affect `Failed checks`.
-- The same counts are reused in the Present Findings summary (`Findings` N = batch group items + decision group items).
+- The same counts are reused in the Present Findings summary (`Findings` N = batch group items + individual group items).
 
 **Multi-finding enumeration:** When a FAIL reason contains multiple distinct findings, list each finding under the check line as its own entry in the unified finding format `[{severity}] {location} — {finding} (actionable | needs_decision)`, followed by the shared finding block (§Output Format). The entry line must begin with the bracketed severity after optional indentation — the parser accepts indentation or a single leading `-`, but not a numbered prefix, so the session report keeps entries as standalone lines; the presented summary may re-number them (`5a-1`, `5a-2`, ...) as presentation only. Each entry carries a location reference (the contradicting information sources, per Execution Rules), the finding statement, its resolution type, and the block fields:
 
@@ -802,18 +802,18 @@ Candidate targets, plus stable-only targets with a usable baseline — a delta r
 
 ## Present Findings
 
-Check 1 hygiene WARNINGs are presented for awareness only — they enter neither the batch group nor the decision group, need no decision, and do not block the flow. They are presented on their check line's reason even when all checks PASS, and are never emitted as bracketed findings. P2/P3 findings (`framework/severity_policy.md` §11) ARE bracketed findings with full blocks, listed in the Findings section after the blocking ones; like hygiene WARNINGs they never count toward `Result` or `Blocking promote`, never trigger `gate-invalidate`, never reject the synthesis at `gate-finalize`, and never require a final synthesis of their own. Each P2/P3 finding is recorded in the validate cache with the check key it was raised under and carried with that check's judgment across delta runs (`framework/validation_cache.md` §Advisory carry), so a finding the user chose not to fix now does not re-fire on every later pass — it is re-judged only when its owning check re-runs.
+Check 1 hygiene WARNINGs are presented for awareness only — they enter neither the batch group nor the individual group, need no decision, and do not block the flow. They are presented on their check line's reason even when all checks PASS, and are never emitted as bracketed findings. P2/P3 findings (`framework/severity_policy.md` §11) ARE bracketed findings with full blocks, listed in the Findings section after the blocking ones; like hygiene WARNINGs they never count toward `Result` or `Blocking promote`, never trigger `gate-invalidate`, never reject the synthesis at `gate-finalize`, and never require a final synthesis of their own. Each P2/P3 finding is recorded in the validate cache with the check key it was raised under and carried with that check's judgment across delta runs (`framework/validation_cache.md` §Advisory carry), so a finding the user chose not to fix now does not re-fire on every later pass — it is re-judged only when its owning check re-runs.
 
 ### Batch classification (validate)
 
-When FAIL items exist, the main agent classifies each finding into a **batch group** or a **decision group** before presenting. Classification uses each FAIL's resolution type (actionable / needs_decision) and the check definition — it adds no new analysis; for batch group candidates it only runs lightweight assertion re-verification (see Assertion re-verification below).
+When FAIL items exist, the main agent classifies each finding into a **batch group** or an **individual group** before presenting. These group names are presentation grouping only and are not the same thing as each finding's resolution type (`actionable` / `needs_decision`): `needs_decision` items always go to the individual group, while an actionable finding may sit in either group (`Needs decision: 0` can coexist with actionable findings presented in the individual group). Classification uses each FAIL's resolution type (actionable / needs_decision) and the check definition — it adds no new analysis; for batch group candidates it only runs lightweight assertion re-verification (see Assertion re-verification below).
 
 **Batch group eligibility:** A finding enters the batch group only if its fix is fully determined by an objective standard — no interpretation of design intent is required. The batch group is limited to these fix types:
 - Check 1: missing required frontmatter fields (standard: the required fields list)
 - Check 1: rule_refs / evidence references to non-existent files (standard: file existence)
 - Check 1: the evidence record's path, name, or declared owner not following the convention (standard: the deterministic path and ownership rule)
 
-All other FAIL findings — including 5e item-substance rewrites, Checks 2/3/4/6/7/8, and every needs_decision item — go to the decision group. **needs_decision items always go to the decision group.**
+All other FAIL findings — including 5e item-substance rewrites, Checks 2/3/4/6/7/8, and every needs_decision item — go to the individual group. **needs_decision items always go to the individual group.**
 
 No activation threshold: findings are aggregated at check level rather than presented flat per item, so splitting out the batch group adds constant cost and always reduces the decisions the user must make — there is no over-splitting scenario. The batch group is inherently limited by the fix-type list above.
 
@@ -823,16 +823,16 @@ No activation threshold: findings are aggregated at check level rather than pres
 - Sub-agent claims "the cited source states X explicitly" → read the cited line, confirm X is really written there, without vague wording ("or", "suggested", alternatives)
 - Sub-agent claims "the correct pattern exists elsewhere" → confirm that reference really exists
 
-Re-verification failure → item moves to the decision group. This runs before execution because a post-execution check re-run cannot detect a wrong-direction fix — once the documents are made consistent, the re-run passes and the error is cemented.
+Re-verification failure → item moves to the individual group. This runs before execution because a post-execution check re-run cannot detect a wrong-direction fix — once the documents are made consistent, the re-run passes and the error is cemented.
 
-**Execution boundary:** Classification is presentation only — it is not an authorization to act. Nothing is implemented until the user explicitly agrees to the whole batch group. The user may approve the batch, release it without changes, or move individual items out to the decision group. Before confirming, the user may ask to expand any batch item (full analysis plus on-the-spot re-check); expanded items move to the decision group and are decided individually.
+**Execution boundary:** Classification is presentation only — it is not an authorization to act. Nothing is implemented until the user explicitly agrees to the whole batch group. The user may approve the batch, release it without changes, or move individual items out to the individual group. Before confirming, the user may ask to expand any batch item (full analysis plus on-the-spot re-check); expanded items move to the individual group and are decided individually.
 
-**Batch group presentation note:** When batch grouping is active, add: "This grouping is a classification suggestion only — nothing is applied until you confirm. Each item shows its judgment basis; ask to expand any item if in doubt — expanded items move to the decision group."
+**Batch group presentation note:** When batch grouping is active, add: "This grouping is a classification suggestion only — nothing is applied until you confirm. Each item shows its judgment basis; ask to expand any item if in doubt — expanded items move to the individual group."
 ==ATOM_END:batch_findings_mechanism==
 
 After classification, present the findings (§Summary format) and wait for the user's decision per HARD RULE 3a:
 - **Batch group:** one decision on the whole group per §Batch classification.
-- **Decision group:** present each finding with its resolution type (actionable / needs_decision) and wait for the user's decision per HARD RULE 3a. Do not offer a structured resolution menu.
+- **Individual group:** present each finding with its resolution type (actionable / needs_decision) and wait for the user's decision per HARD RULE 3a. Do not offer a structured resolution menu.
 
 ### Severity handling
 
@@ -863,7 +863,7 @@ Findings:
       impact: {what goes wrong if unresolved}
       fix: {concrete repair action}
     ...
-  Decision group (M items) — need confirmation:
+  Individual group (M items) — presented one at a time:
     1. [{severity}] {location} — {issue} (actionable | needs_decision)
       problem: ...
       evidence:
@@ -882,11 +882,11 @@ Next step: {actionable (finding_open) → "Resolve the findings, then re-run `va
 ────────────────────────────────────────────
 ```
 
-`Findings` (N) equals the sum of batch group items and decision group items, and the resolution counts partition those same findings (x + y = N).
+`Findings` (N) equals the sum of batch group items and individual group items, and the resolution counts partition those same findings (x + y = N). Group membership and resolution label are not the same thing: `needs_decision` findings always go to the individual group, and an actionable finding can sit in either group.
 
 Suppressed findings from the extraction re-verification (Check 2 Step 1, Check 5) are dispositioned in the cross report's audit artifact (see §Extraction re-verification) and do not appear in the report or its counts.
 
-When no finding qualifies for the batch group, present flat:
+When no finding qualifies for the batch group, present flat with no group headings:
 
 ```
 Findings:

@@ -366,7 +366,7 @@ Next step: {concrete next command with reason, or "None"}
   - `fix:` — actionable findings: the concrete repair action. `decision:` — needs_decision findings: the question the user must answer, with `options:` sub-lines listing the candidate choices.
   - The block's detail lines are contiguous indented lines directly under the entry line — no blank lines inside the block (the block is stored and re-rendered verbatim when a finding is carried into a partial run).
   - `{gate-specific detail lines}` — gate-specific extras follow the shared fields: alignment `root_cause:`, `direction:`, and `confidence:`; quality `spec_context:` and its mechanically required `fact_anchor:` for P3 findings; unit validate its mechanically required `fact_anchor:` for P3 findings. Rule validate adds none.
-  - Findings are grouped into the batch group and decision group defined in this file's batch classification section when this file defines one; flat when this file defines no batch classification or grouping is inactive. Batch-group entries carry the same fields; terse one-line values are fine.
+  - Findings are grouped into the **batch group** and **individual group** defined in this file's batch classification section when this file defines one; when this file defines no batch classification or grouping is inactive, present them flat with no group heading. These group names are presentation grouping only and are not the same thing as a finding's `(actionable)` / `(needs_decision)` resolution label: `needs_decision` findings always go to the individual group, while an actionable finding may sit in either group. Batch-group entries carry the same fields; terse one-line values are fine.
   - Findings whose recorded ownership routes them to another unit are presented in a `Deferred to {unit}:` section after the Findings section, with the same block fields plus an `ownership:` line. They are retained and routed but do not count toward `Key counts`, `Resolution counts`, `Blocking promote`, or the gate result (see `framework/verification_scope.md` §Deferred findings).
 - `Evidence recording:` — reports carry no dependency declarations. `gate-finalize` records the run's whole input surface: one cache entry per input-surface file with its whole-file `hash` and ordered chunk sequence, plus a per-check marker (`check` + lens, and the failure status on failure records) for every executed judgment. Spec objects resolved by name are recorded as logical references so a layer move does not stale the cache (see `framework/validation_cache.md` §Format → Entries). Partial runs record the re-run keys' markers alongside the carried keys' snapshotted markers; focused checkpoints persist only reviewer results.
 - `Next step:` — the concrete command to run next with its reason; `None` when nothing further is needed. A finding's fix lifecycle has three states with fixed wording: `finding_open` → "Resolve the findings, then re-run the target-appropriate re-check command (`validate@{target}:check-{n}`; unit targets also `verify@{target}:{keyword}`) to confirm"; `fixed_pending_recheck` → "Fixes applied; re-run the target-appropriate re-check command to confirm." — only after the approved fix was actually written; `verified` → "Re-check passed." — only after a re-check confirmed the fix. A gate report is always produced before any fix is applied (nothing is implemented before the user approves the findings), so an actionable finding's report-time `Next step` is always the `finding_open` wording. Other guidance: both gates green → "if the design is finalized, run `promote@{target}`"; needs_decision → "awaiting your decision on {item}"; nothing further → `None`.
@@ -1074,7 +1074,7 @@ changed).
 
 ### Batch classification (main agent)
 
-When MISMATCH items exist, the main agent classifies each finding into a **batch group** or a **decision group** before presenting. Classification aggregates fields the item reviewers already returned with their Step 7 analyses (root cause, suggested direction, confidence, severity, files involved) — it adds no new analysis; for batch group candidates it only runs lightweight assertion re-verification (see Assertion re-verification below).
+When MISMATCH items exist, the main agent classifies each finding into a **batch group** or an **individual group** before presenting. These group names are presentation grouping only and are not the same thing as each finding's resolution label (`actionable` / `needs_decision`): `needs_decision` items always go to the individual group, while an actionable finding may sit in either group (`Needs decision: 0` can coexist with actionable findings presented in the individual group). Classification aggregates fields the item reviewers already returned with their Step 7 analyses (root cause, suggested direction, confidence, severity, files involved) — it adds no new analysis; for batch group candidates it only runs lightweight assertion re-verification (see Assertion re-verification below).
 
 **Activation threshold:** Batch grouping is enabled only when the total MISMATCH count ≥ 10 AND the batch group would contain ≥ 3 items. Below the threshold, present findings flat (§Summary format without grouping).
 
@@ -1095,7 +1095,7 @@ C. **No user decision needed:**
    - The fix does not change currently-working behavior (it repairs a dead branch or a missing piece that never took effect)
    - No boundary verdict, no "shrink spec vs change code" either/or
 
-Any item failing any criterion → decision group. **P0/P1 items always go to the decision group** — the batch group only contains P2/P3.
+Any item failing any criterion → individual group. **P0/P1 items always go to the individual group** — the batch group only contains P2/P3.
 
 ==ATOM_BEGIN:batch_findings_mechanism==
 **Assertion re-verification:** After eligibility passes, the main agent re-verifies each batch group candidate's core assertion with 1-2 deterministic checks:
@@ -1103,11 +1103,11 @@ Any item failing any criterion → decision group. **P0/P1 items always go to th
 - Sub-agent claims "the cited source states X explicitly" → read the cited line, confirm X is really written there, without vague wording ("or", "suggested", alternatives)
 - Sub-agent claims "the correct pattern exists elsewhere" → confirm that reference really exists
 
-Re-verification failure → item moves to the decision group. This runs before execution because a post-execution check re-run cannot detect a wrong-direction fix — once the documents are made consistent, the re-run passes and the error is cemented.
+Re-verification failure → item moves to the individual group. This runs before execution because a post-execution check re-run cannot detect a wrong-direction fix — once the documents are made consistent, the re-run passes and the error is cemented.
 
-**Execution boundary:** Classification is presentation only — it is not an authorization to act. Nothing is implemented until the user explicitly agrees to the whole batch group. The user may approve the batch, release it without changes, or move individual items out to the decision group. Before confirming, the user may ask to expand any batch item (full analysis plus on-the-spot re-check); expanded items move to the decision group and are decided individually.
+**Execution boundary:** Classification is presentation only — it is not an authorization to act. Nothing is implemented until the user explicitly agrees to the whole batch group. The user may approve the batch, release it without changes, or move individual items out to the individual group. Before confirming, the user may ask to expand any batch item (full analysis plus on-the-spot re-check); expanded items move to the individual group and are decided individually.
 
-**Batch group presentation note:** When batch grouping is active, add: "This grouping is a classification suggestion only — nothing is applied until you confirm. Each item shows its judgment basis; ask to expand any item if in doubt — expanded items move to the decision group."
+**Batch group presentation note:** When batch grouping is active, add: "This grouping is a classification suggestion only — nothing is applied until you confirm. Each item shows its judgment basis; ask to expand any item if in doubt — expanded items move to the individual group."
 ==ATOM_END:batch_findings_mechanism==
 
 ### Final synthesis (only when relationships are assigned, findings exist, or the final-synthesis standard moved)
@@ -1132,7 +1132,7 @@ When the plan assigns relationships, the primary pass produced findings, or the 
 4. Present the tool-derived consolidated findings summary (§Summary format)
 5. Wait for the user's decision per HARD RULE 3a:
    - **Batch group:** one decision on the whole group per §Batch classification.
-   - **Decision group:** present each finding with its suggested direction and wait for the user's decision. Do not offer a structured resolution menu.
+   - **Individual group:** present each finding with its suggested direction and wait for the user's decision. Do not offer a structured resolution menu.
 
 ### Summary format
 
@@ -1160,18 +1160,20 @@ Findings:
       root_cause: ...
       direction: {spec_gap | code_gap} (confidence: {level})
     - ...
-  Decision group (M items) — decided one by one:
+  Individual group (M items) — presented one at a time:
     - [{severity}] {location} — {issue} (actionable | needs_decision)
       problem: ...
       evidence:
         - spec: ...
         - code: ...
       impact: ...
-      decision: ...
+      fix: ...   # actionable
+      # or
+      decision: ...   # needs_decision
       options:
         - ...
       root_cause: ...
-      direction: {needs_design | blocked} (confidence: {level})
+      direction: {spec_gap | code_gap | needs_design | blocked} (confidence: {level})
     - ...
 ────────────────────────────────────────────
 {body — Items / Scope / Coverage / divergence analysis}
@@ -1180,9 +1182,9 @@ Next step: {per direction table — spec_gap → "update the candidate spec, the
 ────────────────────────────────────────────
 ```
 
-The resolution label maps from the suggested direction: `spec_gap` / `code_gap` → `actionable`; `needs_design` / `blocked` → `needs_decision`.
+The resolution label maps from the suggested direction: `spec_gap` / `code_gap` → `actionable`; `needs_design` / `blocked` → `needs_decision`. Group membership and resolution label are not the same thing: `needs_decision` findings always go to the individual group, and an actionable finding can sit in either group.
 
-When batch grouping is inactive (threshold not met), the Findings section uses the flat format:
+When batch grouping is inactive (threshold not met), the Findings section uses the flat format with no group headings:
 
 ```
 Findings:
@@ -1243,7 +1245,7 @@ Executing quality-gate commands is user-triggered only (see HARD RULE 2 in `fram
 - Until a re-check is triggered, do NOT claim the fix is verified — report "fixed, pending re-confirmation" (`fixed_pending_recheck`). A finding confirmed resolved by the re-check is reported as `verified` ("Re-check passed.") — this confirms the fix, not cache freshness. Check `fresh` after complete finalization. A checkpoint alone leaves the gate unconfirmed.
 
 After presenting the summary:
-- If batch grouping is active: stop and wait for the user's decision on the batch group (approve / release / move items out) and on each decision-group finding. Nothing is implemented without explicit user agreement.
+- If batch grouping is active: stop and wait for the user's decision on the batch group (approve / release / move items out) and on each individual-group finding. Nothing is implemented without explicit user agreement.
 - If batch grouping is inactive: present each finding with its suggested direction and stop. The user decides the next step per HARD RULE 3a. Do not offer a structured resolution menu.
 
 ### Stable-only mode
