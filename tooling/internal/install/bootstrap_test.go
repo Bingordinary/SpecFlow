@@ -264,13 +264,26 @@ func TestBatchGateProtocolPresent(t *testing.T) {
 		"verify@all",
 		"reverify@all",
 		"current layer",
+		"executes exactly one round",
 		"No truth file is edited while any gate run is in flight.",
 		"recorded as a **round blocker**",
 		"collect every confirmation and answer for the whole round before any fix is applied",
 		"Stable truth is never edited.",
+		"Round Re-check Boundary",
+		"authorizes writing that approved change only",
+		"no target is re-checked merely because a round ran",
 		"never promotes automatically",
 	} {
 		requireText(t, text, required)
+	}
+	for _, forbidden := range []string{
+		"Automatic Re-check Authorization",
+		"the next round's automatic re-check",
+		"automatically re-runs the affected targets",
+	} {
+		if strings.Contains(text, forbidden) {
+			t.Fatalf("framework/operations/batch_gates.md must not contain %q: single-round batches end without automatic re-check", forbidden)
+		}
 	}
 	for _, name := range []string{"commands.md", "verification_scope.md"} {
 		file, err := os.ReadFile(filepath.Join(repoRoot, "framework", name))
