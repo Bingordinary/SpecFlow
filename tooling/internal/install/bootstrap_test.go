@@ -264,13 +264,15 @@ func TestBatchGateProtocolPresent(t *testing.T) {
 		"verify@all",
 		"reverify@all",
 		"current layer",
-		"executes exactly one round",
-		"No truth file is edited while any gate run is in flight.",
+		"executes exactly one review-only round",
+		"No truth file is edited during the round.",
 		"recorded as a **round blocker**",
-		"collect every confirmation and answer for the whole round before any fix is applied",
+		"No finding is fixed, forked, or re-checked in the round.",
+		"each finalized target still writes its standard report to its result file",
 		"Stable truth is never edited.",
 		"Round Re-check Boundary",
-		"authorizes writing that approved change only",
+		"authorizes only the current review round",
+		"never authorizes a truth edit, fix, fork, or re-check",
 		"no target is re-checked merely because a round ran",
 		"never promotes automatically",
 	} {
@@ -280,6 +282,10 @@ func TestBatchGateProtocolPresent(t *testing.T) {
 		"Automatic Re-check Authorization",
 		"the next round's automatic re-check",
 		"automatically re-runs the affected targets",
+		"approved by default",
+		"serial application of the round's P0/P1 fixes",
+		"apply the round's P0/P1 fixes",
+		"fixes applied (pending re-check)",
 	} {
 		if strings.Contains(text, forbidden) {
 			t.Fatalf("framework/operations/batch_gates.md must not contain %q: single-round batches end without automatic re-check", forbidden)

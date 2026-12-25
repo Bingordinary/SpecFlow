@@ -77,7 +77,7 @@ Project entry instructions, not this router, own meta-governance commands.
 
 **3. Gates do not edit truth.** `validate`/`verify` write cache only. Normal stable changes use promote, a mirror publication. `spec_flow_update` owns its documented update exception. `next`, `deps`, `doctor`, and `init` are not gates.
 
-**3a. Never resolve divergence yourself.** Follow `framework/unit_verify_checklist.md` Step 7, present the analysis, and wait for the user's decision.
+**3a. Never resolve divergence yourself.** Follow `framework/unit_verify_checklist.md` Step 7, present the analysis, and wait for the user's decision; `@all` rounds follow `framework/operations/batch_gates.md`.
 
 **4. Stop and reassess.** Ask when target, mode, package, permission, or next step is unclear. If execution reveals possible impact on recorded behavior, ownership, rules, acceptance, or implementation permission, pause affected implementation mutations and follow `framework/recovery_patterns.md`; read-only diagnosis may continue. Never invent a substitute audit or reconciliation flow.
 
