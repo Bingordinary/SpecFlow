@@ -1,7 +1,9 @@
 package validatekeys
 
 import (
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"fmt"
 	"sort"
 	"strings"
@@ -149,7 +151,8 @@ var validReads = map[string]bool{
 	"promises_sourced_by_section": true, "file_items": true,
 	"evidence_sections_for_items_sourced_by_section": true,
 	"all_sections": true, "all_items": true, "all_promises": true,
-	"all_rules": true, "all_files": true, "unit": true,
+	"all_rules": true, "all_files": true, "all_affects": true,
+	"item_affects_ref": true, "rule_declarations": true, "structure": true, "unit": true,
 }
 
 var validWhen = map[string]bool{
@@ -388,8 +391,13 @@ func (b *builder) buildUnit(check string, unit Unit) {
 			b.add(check, unit, "evidence:"+b.in.EvidenceBase+":"+unit.Suffix, b.reads(unit.Reads, buildContext{evidence: b.in.EvidenceBase}))
 		}
 	case "contradiction":
-		for _, pair := range b.contradictionPairs() {
-			b.add(check, unit, "contradiction:"+pair[0]+":"+pair[1], []string{itemRef(pair[0]), itemRef(pair[1])})
+		for _, cluster := range b.contradictionClusters() {
+			// Each member item's declaration is paired across the cluster, and
+			// Check 5b also compares every item against referenced or matching
+			// promise contracts. Reading all unit promises keeps that semantic
+			// matching fail-closed without guessing subjects mechanically.
+			ctx := buildContext{items: cluster}
+			b.add(check, unit, contradictionClusterID(cluster), b.reads(unit.Reads, ctx))
 		}
 	case "file":
 		for _, file := range b.files {
@@ -507,6 +515,18 @@ func (b *builder) reads(names []string, ctx buildContext) []string {
 				out = append(out, fileRef(ctx.file))
 			}
 		case "sources":
+			if len(ctx.items) > 0 {
+				for _, id := range ctx.items {
+					item, ok := b.itemsByID[id]
+					if !ok {
+						continue
+					}
+					for _, source := range item.Sources {
+						out = append(out, sectionRef(source))
+					}
+				}
+				break
+			}
 			switch {
 			case ctx.promiseOK:
 				for _, source := range ctx.promise.Sources {
@@ -522,9 +542,13 @@ func (b *builder) reads(names []string, ctx buildContext) []string {
 				for _, file := range ctx.item.Files {
 					out = append(out, fileRef(file))
 				}
+				for _, file := range ctx.item.EvidenceFiles {
+					out = append(out, fileRef(file))
+				}
 				for _, rule := range ctx.item.Rules {
 					out = append(out, ruleRef(rule))
 				}
+				out = append(out, "affects:"+ctx.item.ID+":implementation_surface:"+ctx.item.ImplementationSurface)
 			}
 		case "dependencies":
 			if ctx.promiseOK {
@@ -576,6 +600,40 @@ func (b *builder) reads(names []string, ctx buildContext) []string {
 			for _, file := range b.files {
 				out = append(out, fileRef(file))
 			}
+		case "all_affects":
+			for _, item := range b.g.Items {
+				for _, file := range item.Files {
+					out = append(out, "affects:"+item.ID+":file:"+file)
+				}
+				for _, rule := range item.Rules {
+					out = append(out, "affects:"+item.ID+":rule:"+rule)
+				}
+				out = append(out, "affects:"+item.ID+":implementation_surface:"+item.ImplementationSurface)
+			}
+		case "item_affects_ref":
+			if ctx.itemOK {
+				ref := "affects_scope:" + ctx.item.ID
+				if digest := b.g.affectsDigest[ctx.item.ID]; digest != "" {
+					ref += ":" + digest
+				}
+				out = append(out, ref)
+			}
+		case "rule_declarations":
+			// Check 6 validates affects.rules membership against frontmatter
+			// rule_refs and the stable global rule set. Fingerprint those two
+			// declaration sets together so changing either membership side
+			// re-runs every item affects object without coupling it to
+			// unrelated spec structure.
+			declared := dedupeStrings(append([]string(nil), b.g.Rules...))
+			global := dedupeStrings(append([]string(nil), b.in.Rules...))
+			sum := sha256.Sum256([]byte(strings.Join(declared, "\x00") + "\x01" + strings.Join(global, "\x00")))
+			out = append(out, "rule_declarations:"+b.in.Unit+":"+hex.EncodeToString(sum[:8]))
+		case "structure":
+			ref := "structure:" + b.in.Unit
+			if b.g.structureDigest != "" {
+				ref += ":" + b.g.structureDigest
+			}
+			out = append(out, ref)
 		case "unit":
 			out = append(out, unitRef(b.in.Unit))
 		}
@@ -583,16 +641,49 @@ func (b *builder) reads(names []string, ctx buildContext) []string {
 	return out
 }
 
-func (b *builder) contradictionPairs() [][2]string {
-	pairs := map[[2]string]bool{}
+// maxContradictionClusterItems bounds one contradiction cluster's read set.
+// Above this size a connected group is split into smaller covering clusters:
+// every item pair from the original group still appears together in at least
+// one cluster, so no required comparison is dropped, while a large component
+// no longer forces one session to read every member at once.
+const maxContradictionClusterItems = 24
+
+// contradictionClusters replaces the historical pairwise contradiction
+// objects with connected groups of items related by a shared promise, source,
+// verification surface, or affects file. A normal group is one cluster reading
+// every member item and judging every pair; an oversized group is split into
+// covering clusters no larger than maxContradictionClusterItems while keeping
+// every original pair covered.
+func (b *builder) contradictionClusters() [][]string {
+	parent := map[string]string{}
+	var find func(string) string
+	find = func(x string) string {
+		if parent[x] == "" {
+			parent[x] = x
+			return x
+		}
+		if parent[x] != x {
+			parent[x] = find(parent[x])
+		}
+		return parent[x]
+	}
+	union := func(a, c string) {
+		ra, rc := find(a), find(c)
+		if ra == rc {
+			return
+		}
+		if ra < rc {
+			parent[rc] = ra
+		} else {
+			parent[ra] = rc
+		}
+	}
 	addGroups := func(groups map[string][]string) {
 		for _, ids := range groups {
 			ids = append([]string(nil), ids...)
 			sort.Strings(ids)
-			for i := 0; i < len(ids); i++ {
-				for j := i + 1; j < len(ids); j++ {
-					pairs[[2]string{ids[i], ids[j]}] = true
-				}
+			for i := 1; i < len(ids); i++ {
+				union(ids[0], ids[i])
 			}
 		}
 	}
@@ -600,17 +691,115 @@ func (b *builder) contradictionPairs() [][2]string {
 	addGroups(b.itemsBySource)
 	addGroups(b.itemsBySurface)
 	addGroups(b.itemsByFile)
-	var out [][2]string
-	for pair := range pairs {
-		out = append(out, pair)
+	groups := map[string][]string{}
+	for _, item := range b.g.Items {
+		root := find(item.ID)
+		groups[root] = append(groups[root], item.ID)
+	}
+	var out [][]string
+	for _, ids := range groups {
+		if len(ids) < 2 {
+			continue
+		}
+		sort.Strings(ids)
+		if len(ids) <= maxContradictionClusterItems {
+			out = append(out, ids)
+			continue
+		}
+		out = append(out, coveringClusters(ids, maxContradictionClusterItems)...)
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i][0] != out[j][0] {
-			return out[i][0] < out[j][0]
-		}
-		return out[i][1] < out[j][1]
+		return strings.Join(out[i], "\x00") < strings.Join(out[j], "\x00")
 	})
 	return out
+}
+
+// coveringClusters splits one oversized contradiction group into deterministic
+// clusters of at most limit items whose pairwise coverage equals the original
+// group's complete pair set. Greedy blocks start from the member with the most
+// uncovered pairs and add the member covering the most still-uncovered pairs
+// with the block; every original pair therefore appears in at least one block.
+func coveringClusters(ids []string, limit int) [][]string {
+	if limit < 2 || len(ids) <= limit {
+		return [][]string{append([]string(nil), ids...)}
+	}
+	members := append([]string(nil), ids...)
+	sort.Strings(members)
+	type pair struct{ a, b int }
+	uncovered := map[pair]bool{}
+	for i := 0; i < len(members); i++ {
+		for j := i + 1; j < len(members); j++ {
+			uncovered[pair{i, j}] = true
+		}
+	}
+	hasPair := func(a, b int) bool {
+		if a > b {
+			a, b = b, a
+		}
+		return uncovered[pair{a, b}]
+	}
+	var out [][]string
+	for len(uncovered) > 0 {
+		degree := make([]int, len(members))
+		for p := range uncovered {
+			degree[p.a]++
+			degree[p.b]++
+		}
+		seed := -1
+		for i, d := range degree {
+			if seed == -1 || d > degree[seed] {
+				seed = i
+			}
+		}
+		if seed == -1 || degree[seed] == 0 {
+			break
+		}
+		block := []int{seed}
+		inBlock := map[int]bool{seed: true}
+		for len(block) < limit {
+			best, bestGain := -1, 0
+			for c := 0; c < len(members); c++ {
+				if inBlock[c] {
+					continue
+				}
+				gain := 0
+				for _, b := range block {
+					if hasPair(b, c) {
+						gain++
+					}
+				}
+				if gain > bestGain {
+					best, bestGain = c, gain
+				}
+			}
+			if best < 0 {
+				break
+			}
+			block = append(block, best)
+			inBlock[best] = true
+		}
+		for i := 0; i < len(block); i++ {
+			for j := i + 1; j < len(block); j++ {
+				a, b := block[i], block[j]
+				if a > b {
+					a, b = b, a
+				}
+				delete(uncovered, pair{a, b})
+			}
+		}
+		cluster := make([]string, 0, len(block))
+		for _, idx := range block {
+			cluster = append(cluster, members[idx])
+		}
+		sort.Strings(cluster)
+		out = append(out, cluster)
+	}
+	return out
+}
+
+func contradictionClusterID(ids []string) string {
+	digest := sha256.Sum256([]byte(strings.Join(ids, "\x00")))
+	return "contradiction:cluster:" + hex.EncodeToString(digest[:6])
 }
 
 func familyFor(kind string) Family {

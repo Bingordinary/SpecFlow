@@ -207,7 +207,7 @@ func TestBuildCatalogFromContract(t *testing.T) {
 // TestContractReadmeKinds pins the vocabulary the generic engine supports.
 // A new kind or read is a deliberate engine change, not a checklist edit.
 func TestContractReadmeKinds(t *testing.T) {
-	if len(validKinds) != 10 || len(validReads) != 22 {
+	if len(validKinds) != 10 || len(validReads) != 26 {
 		t.Fatalf("selector vocabulary changed: kinds=%d reads=%d — update the contract documentation and this test deliberately", len(validKinds), len(validReads))
 	}
 }

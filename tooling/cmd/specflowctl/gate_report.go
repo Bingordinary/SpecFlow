@@ -37,6 +37,12 @@ type parsedReport struct {
 	// (narrative-block headings and promise entry ids). The design record's
 	// spec pins are derived from them.
 	SpecBasis map[string][]string
+	// CodeBasis records, per verify item key, the code anchors the item block
+	// declared (`path#symbol`).
+	CodeBasis map[string][]string
+	// RelationshipConsumed records the Cross item keys declaration of one
+	// final-synthesis relationship.
+	RelationshipConsumed map[string][]string
 	// Rows is a unit-scan session's checklist row results
 	// (framework/validation_cache.md §Unit-scan row bookkeeping).
 	Rows []gaterun.ScanRowResult
@@ -64,10 +70,13 @@ var (
 	dispositionRe       = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*Finding disposition:\s*(\S+)\s*=\s*(` + strings.Join(crossDispositions, "|") + `)(?:\s*->\s*(\S+))?(?:\s+[—-]\s+(.+))?\s*$`)
 	baselineRe          = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*Baseline finding:\s*(\S+)\s*=\s*(fixed|not fixed|superseded)(?:\s+[—-]\s+(.+))?\s*$`)
 	findingAffectsRe    = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*Finding affects:\s*(\S+)\s*=\s*(.+?)\s*$`)
+	findingObjectsRe    = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*Finding objects:\s*(\S+)\s*=\s*(.+?)\s*$`)
+	codeBasisLineRe     = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*Code basis:\s*(\S[^\n]*?)\s*$`)
 	ownershipRe         = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*Finding ownership:\s*(\S+)\s*=\s*owned_by\s+(\S+)\s+[—-]\s+evidence:\s*(.+?)\s*;\s*reason:\s*(.+?)\s*$`)
 	ownershipLineRe     = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*Finding ownership:`)
 	crossItemLineRe     = regexp.MustCompile(`^Cross item:\s*([a-z][a-z0-9_]*)\s*=\s*(PASS|FAIL)\s+[—-]\s+(\S.*)$`)
 	crossItemFindingRe  = regexp.MustCompile(`^Cross item finding:\s*([a-z][a-z0-9_]*)\s*=\s*(\S+)\s*$`)
+	crossItemKeysRe     = regexp.MustCompile(`^Cross item keys:\s*([a-z][a-z0-9_]*)\s*=\s*(\S.*)$`)
 	crossSummaryRe      = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*Cross-check:[ \t]*(\d+)[ \t]*/[ \t]*(\d+)[ \t]+(PASS|FAIL)[ \t]+[—-][ \t]+(\S[^\n]*)$`)
 )
 
@@ -155,6 +164,9 @@ func parseSessionReport(absRoot string, run *gaterun.Run, spec *gaterun.SessionS
 		if err := parseFindingAffects(report, out); err != nil {
 			return nil, err
 		}
+		if err := parseFindingObjects(report, out, spec); err != nil {
+			return nil, err
+		}
 		seenBaseline := map[string]bool{}
 		for _, m := range baselineRe.FindAllStringSubmatch(report, -1) {
 			id := strings.TrimSpace(m[1])
@@ -203,6 +215,16 @@ func validateSessionBodyStructure(run *gaterun.Run, spec *gaterun.SessionSpec, r
 	}
 }
 
+func runHasCurrentOrCarriedKey(run *gaterun.Run, key string) bool {
+	if key == "" || key == gaterun.CrossKey || gaterun.IsRelationshipKey(key) {
+		return false
+	}
+	if ck := run.CoverageByKey(key); ck != nil {
+		return true
+	}
+	return stringInList(run.CarriedKeys, key)
+}
+
 func validateCrossItemBody(run *gaterun.Run, report string, out *parsedReport) error {
 	gate := run.Gate
 	items := crossItemsFor(run)
@@ -218,6 +240,35 @@ func validateCrossItemBody(run *gaterun.Run, report string, out *parsedReport) e
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "Cross-check:") || strings.HasPrefix(line, "- Cross-check:") {
 			summaryLines++
+		}
+		if strings.HasPrefix(line, "Cross item keys:") {
+			match := crossItemKeysRe.FindStringSubmatch(line)
+			if match == nil {
+				return fmt.Errorf("malformed Cross item keys line %q: expected `Cross item keys: <relationship_name> = <key>[,<key>...]`", line)
+			}
+			if !stringInList(items, match[1]) {
+				return fmt.Errorf("unknown Cross item keys key %q", match[1])
+			}
+			if out.RelationshipConsumed == nil {
+				out.RelationshipConsumed = map[string][]string{}
+			}
+			if _, exists := out.RelationshipConsumed[match[1]]; exists {
+				return fmt.Errorf("duplicate Cross item keys for %q", match[1])
+			}
+			keys, err := parseGateList(match[2])
+			if err != nil {
+				return fmt.Errorf("Cross item keys %q: %w", match[1], err)
+			}
+			if len(keys) == 0 {
+				return fmt.Errorf("Cross item keys %q declares no keys", match[1])
+			}
+			for _, key := range keys {
+				if !runHasCurrentOrCarriedKey(run, key) {
+					return fmt.Errorf("Cross item keys %q names key %q that is not a local coverage key in this run's coverage or carried keys", match[1], key)
+				}
+			}
+			out.RelationshipConsumed[match[1]] = keys
+			continue
 		}
 		if strings.HasPrefix(line, "Cross item finding:") {
 			match := crossItemFindingRe.FindStringSubmatch(line)
@@ -561,6 +612,21 @@ func parseVerifyItemReport(run *gaterun.Run, spec *gaterun.SessionSpec, report s
 		block := itemContinuationBlock(lines, lineIdx)
 		if err := validateVerifyItemBlock(block); err != nil {
 			return nil, fmt.Errorf("check %q: %w", item, err)
+		}
+		if matches := codeBasisLineRe.FindAllStringSubmatch(strings.Join(block, "\n"), -1); len(matches) > 0 {
+			for _, m := range matches {
+				// The documented value is one CSV record of path#symbol
+				// anchors. A malformed entry falls back to the whole declared
+				// surface, matching the checklist's absent/malformed rule.
+				anchors, err := parseGateList(m[1])
+				if err != nil || len(anchors) == 0 {
+					continue
+				}
+				if out.CodeBasis == nil {
+					out.CodeBasis = map[string][]string{}
+				}
+				out.CodeBasis[item] = append(out.CodeBasis[item], anchors...)
+			}
 		}
 		if token == "MISMATCH" {
 			if err := parseAlignmentFindings(run, spec, item, block, out); err != nil {
@@ -1095,6 +1161,65 @@ func parseFindingAffects(report string, out *parsedReport) error {
 		}
 	}
 	return nil
+}
+
+// parseFindingObjects attaches optional per-finding validate object ids. A
+// validate check can fail because of one local object; naming that object lets
+// the failure record and a later repair re-run only the affected object
+// instead of every object of the check. The ids are validated against the
+// session's assigned ValidateObjects and must belong to a check the finding
+// already affects.
+func parseFindingObjects(report string, out *parsedReport, spec *gaterun.SessionSpec) error {
+	byID := map[string]*gaterun.Finding{}
+	for i := range out.Findings {
+		byID[out.Findings[i].ID] = &out.Findings[i]
+	}
+	objectCheck := map[string]string{}
+	for _, object := range spec.ValidateObjects {
+		objectCheck[object.ID] = object.Check
+	}
+	seen := map[string]bool{}
+	for _, m := range findingObjectsRe.FindAllStringSubmatch(report, -1) {
+		id := strings.TrimSpace(m[1])
+		finding := byID[id]
+		if finding == nil {
+			return fmt.Errorf("report declares affected objects for unknown new finding %q", id)
+		}
+		if seen[id] {
+			return fmt.Errorf("report declares affected objects for finding %q more than once", id)
+		}
+		seen[id] = true
+		objects, err := parseGateList(m[2])
+		if err != nil {
+			return fmt.Errorf("finding %q affected objects: %w", id, err)
+		}
+		if len(objects) == 0 {
+			return fmt.Errorf("finding %q carries no affected objects", id)
+		}
+		affectedKeys := map[string]bool{}
+		for _, key := range gaterun.BaselineFindingKeys(*finding) {
+			affectedKeys[key] = true
+		}
+		for _, objectID := range objects {
+			check, ok := objectCheck[objectID]
+			if !ok {
+				return fmt.Errorf("finding %q names object %q that is not assigned to this session (assigned objects: %s)", id, objectID, strings.Join(assignedObjectIDs(spec), ", "))
+			}
+			if !affectedKeys[check] {
+				return fmt.Errorf("finding %q names object %q of check %q, which the finding does not affect", id, objectID, check)
+			}
+			finding.AffectedObjects = append(finding.AffectedObjects, objectID)
+		}
+	}
+	return nil
+}
+
+func assignedObjectIDs(spec *gaterun.SessionSpec) []string {
+	out := make([]string, 0, len(spec.ValidateObjects))
+	for _, object := range spec.ValidateObjects {
+		out = append(out, object.ID)
+	}
+	return out
 }
 
 // extractGateFindings parses the quality file session's `gate_findings:` line.

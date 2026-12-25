@@ -168,6 +168,7 @@ func resolveCrossFindings(input, cross []gaterun.Finding, dispositions []gaterun
 				keys[key] = true
 			}
 			prior.AffectedKeys = sortedFindingKeys(keys, prior.SourceKey)
+			prior.AffectedObjects = mergeAffectedObjects(prior.AffectedObjects, finding.AffectedObjects)
 			inputByID[finding.ID] = prior
 			continue
 		}
@@ -261,6 +262,35 @@ func resolveCrossFindings(input, cross []gaterun.Finding, dispositions []gaterun
 	}
 
 	groupKeys := map[string]map[string]bool{}
+	groupObjects := map[string]map[string]bool{}
+	groupUnbound := map[string]bool{}
+	addAffectedObjects := func(group string, objects []string) {
+		if len(objects) == 0 {
+			// A merged group that contains an unattributed finding is
+			// check-wide: one bound member cannot narrow the group's repair to
+			// its objects, so the terminal finding stays unbound.
+			groupUnbound[group] = true
+			return
+		}
+		if groupUnbound[group] {
+			return
+		}
+		for _, object := range objects {
+			if object == "" {
+				continue
+			}
+			if groupObjects[group] == nil {
+				groupObjects[group] = map[string]bool{}
+			}
+			groupObjects[group][object] = true
+		}
+	}
+	terminalObjects := func(group string) []string {
+		if groupUnbound[group] {
+			return nil
+		}
+		return sortedFindingObjects(groupObjects[group])
+	}
 	// groupSeverity records the canonical severity of each terminal retained
 	// group: the most severe effective grade among the findings retained,
 	// regraded, or merged into it (conservative — disagreement raises, never
@@ -301,6 +331,7 @@ func resolveCrossFindings(input, cross []gaterun.Finding, dispositions []gaterun
 		for key := range findingKeySet(inputByID[id]) {
 			groupKeys[terminal][key] = true
 		}
+		addAffectedObjects(terminal, inputByID[id].AffectedObjects)
 		raiseSeverity(terminal, effectiveSeverity(id))
 	}
 	for _, id := range crossOrder {
@@ -310,6 +341,7 @@ func resolveCrossFindings(input, cross []gaterun.Finding, dispositions []gaterun
 		for key := range findingKeySet(crossByID[id]) {
 			groupKeys[id][key] = true
 		}
+		addAffectedObjects(id, crossByID[id].AffectedObjects)
 		raiseSeverity(id, crossByID[id].Severity)
 	}
 
@@ -325,11 +357,13 @@ func resolveCrossFindings(input, cross []gaterun.Finding, dispositions []gaterun
 		}
 		finding = withRaisedSeverity(finding, groupSeverity[id])
 		finding.AffectedKeys = sortedFindingKeys(groupKeys[id], finding.SourceKey)
+		finding.AffectedObjects = terminalObjects(id)
 		out = append(out, finding)
 	}
 	for _, id := range crossOrder {
 		finding := withRaisedSeverity(crossByID[id], groupSeverity[id])
 		finding.AffectedKeys = sortedFindingKeys(groupKeys[id], finding.SourceKey)
+		finding.AffectedObjects = terminalObjects(id)
 		out = append(out, finding)
 	}
 	return out, nil
@@ -389,6 +423,40 @@ func sortedFindingKeys(keys map[string]bool, sourceKey string) []string {
 	return values
 }
 
+func sortedFindingObjects(objects map[string]bool) []string {
+	if len(objects) == 0 {
+		return nil
+	}
+	values := make([]string, 0, len(objects))
+	for object := range objects {
+		if object != "" {
+			values = append(values, object)
+		}
+	}
+	sort.Strings(values)
+	return values
+}
+
+func mergeAffectedObjects(lists ...[]string) []string {
+	if len(lists) == 0 {
+		return nil
+	}
+	objects := map[string]bool{}
+	for _, list := range lists {
+		if len(list) == 0 {
+			// An unbound duplicate cannot be narrowed by a bound one: the
+			// merged finding stays check-wide and the repair fails closed.
+			return nil
+		}
+		for _, object := range list {
+			if object != "" {
+				objects[object] = true
+			}
+		}
+	}
+	return sortedFindingObjects(objects)
+}
+
 // mergeFindingsByID treats accepted-session findings as one set keyed by the
 // run-scoped finding id. A pending import decomposes one multi-check validate
 // session into single-key sessions, so a finding that affects several checks
@@ -411,6 +479,7 @@ func mergeFindingsByID(findings []gaterun.Finding) ([]gaterun.Finding, error) {
 				keys[key] = true
 			}
 			merged[i].AffectedKeys = sortedFindingKeys(keys, prior.SourceKey)
+			merged[i].AffectedObjects = mergeAffectedObjects(prior.AffectedObjects, finding.AffectedObjects)
 			continue
 		}
 		index[finding.ID] = len(merged)

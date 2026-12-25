@@ -522,7 +522,7 @@ func buildGateMission(root string, run *gaterun.Run, spec *gaterun.SessionSpec, 
 			session.CarriedResults = append(session.CarriedResults, missionJudgmentFor(run.CarriedResults[i].SessionID, "", &run.CarriedResults[i]))
 		}
 	}
-	constraints := []string{"independent reviewer session that is read-only on repository content, without the author's context", "the read surface is derived deterministically from the assigned keys; judge the same evidence regardless of execution order", "read files, search by pattern, and run read-only commands only (git queries and the framework inspection subcommands the checks instruct: specflowctl deps, specflowctl surfaces, specflowctl validate candidate)", "write only your report file at the mission's Report path and run the single submission command shown below; do not modify repository files, run other state-changing commands, or launch sub-agents", "submit your own report: if the submission is rejected for a report defect, correct the report and resubmit; an input/run-state rejection cannot be fixed from the report — return it to the coordinator for replanning; return the submission result (accepted or rejected) instead of leaving the report for the coordinator to submit", "if you cannot complete, return the incomplete-completion line to the coordinator without writing or submitting a report; only a complete report is submitted", "report evidence only from session read_refs; protocol text (inlined or read from the shared standard) is instruction, not evidence", "the main agent verifies the accepted state and does not re-litigate the verdicts"}
+	constraints := []string{"independent reviewer session that is read-only on repository content, without the author's context", "the read surface is derived deterministically from the assigned keys; judge the same evidence regardless of execution order", "read files, search by pattern, and run read-only commands only (git queries and the framework inspection subcommands the checks instruct: specflowctl deps, specflowctl surfaces, specflowctl validate candidate, specflowctl validate promise-model, specflowctl lint)", "write only your report file at the mission's Report path and run the single submission command shown below; do not modify repository files, run other state-changing commands, or launch sub-agents", "submit your own report: if the submission is rejected for a report defect, correct the report and resubmit; an input/run-state rejection cannot be fixed from the report — return it to the coordinator for replanning; return the submission result (accepted or rejected) instead of leaving the report for the coordinator to submit", "if you cannot complete, return the incomplete-completion line to the coordinator without writing or submitting a report; only a complete report is submitted", "report evidence only from session read_refs; protocol text (inlined or read from the shared standard) is instruction, not evidence", "the main agent verifies the accepted state and does not re-litigate the verdicts"}
 	// The over-capacity declaration is the recovery signal for a batch that can
 	// be split. A single-key batch is atomic, so the mission does not offer the
 	// escape and the session must carry its report (see
@@ -606,6 +606,7 @@ func writeGatePrompt(w io.Writer, mission gateMission) {
 		}
 		fmt.Fprintln(w, "Object IDs for optional failure attribution:", strings.Join(ids, ", "))
 		fmt.Fprintln(w, "If a check fails and all failures can be attributed, append one Failed object: <id> line for each failed object.")
+		fmt.Fprintln(w, "For each finding confined to specific assigned objects, also append `Finding objects: <finding_id> = <object_id>[,...]` so later repair re-runs only those objects.")
 	}
 	if len(p.ValidateObjects) > 0 && (mission.Mode == gaterun.ModeDelta || mission.Mode == gaterun.ModeRepair) {
 		fmt.Fprintln(w, "Assigned objects for this delta/repair session (judge these; the rest of the group carries):")
@@ -614,6 +615,7 @@ func writeGatePrompt(w io.Writer, mission gateMission) {
 			fmt.Fprintf(w, "    reads: %s\n", strings.Join(object.Reads, ", "))
 		}
 		fmt.Fprintln(w, "When all failures can be attributed, append Failed object: <id> for every failed object of that check. Otherwise omit attribution for the entire check.")
+		fmt.Fprintln(w, "For each finding confined to specific assigned objects, also append `Finding objects: <finding_id> = <object_id>[,...]` so later repair re-runs only those objects.")
 	}
 	if len(p.Context) > 0 {
 		fmt.Fprintln(w, "Session context (plan-time facts; state these verbatim where the report contract requires):")

@@ -132,6 +132,123 @@ func TestVerifySuppressionExtendsCarriedItemEvidence(t *testing.T) {
 	}
 }
 
+// TestVerifyDeltaDropsSynthesisPinsWithoutCarriedConclusion pins the pin-carry
+// predicate: when a verify delta carries local keys but no synthesis conclusion
+// (no carried relationship and no carried cross finding), the rewritten
+// baseline must not keep the previous synthesis's supplied-evidence pins. A
+// retained orphan pin would mark the cache stale when a background file that
+// no current conclusion depends on changes.
+func TestVerifyDeltaDropsSynthesisPinsWithoutCarriedConclusion(t *testing.T) {
+	root := createCLITestRepo(t)
+	main := grWriteSpecSurface(t, root, "auth", "src", "")
+	grWriteFile(t, root, "src/auth.go", "package auth\n\nfunc Login() string { return \"ok\" }\n\nfunc Logout() {}\n")
+	proof := "evidence/decision.md"
+	grWriteFile(t, root, proof, "decision resolves the finding\n")
+	id := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--relationships", "none", "--inputs-file", grInputsManifest(t, proof))
+	run := mustLoadRun(t, root, id)
+	var itemKey string
+	for _, ck := range run.Coverage {
+		if ck.Kind == gaterun.SessionKindItem {
+			itemKey = ck.Key
+		}
+	}
+	itemReport := grVerifyMismatchReport("auth.core", main, "src/auth.go", "P1")
+	itemReport = strings.Replace(itemReport, "  Part A: No concerns", "  Part A: No concerns\n  Code basis: src/auth.go#Login", 1)
+	grSubmitOK(t, root, id, itemKey, itemReport)
+	grAutoSubmitRemaining(t, root, id)
+	findingID := grRunFindingID(id, "auth.core", 1)
+	cross := "Cross-check: PASS — suppressed the unfaithful local finding\nFinding disposition: " + findingID + " = suppressed — the decision evidence resolves the finding\ncross: " + proof + ": all\n"
+	cross = grCompleteCrossReport(t, root, mustLoadRun(t, root, id), cross)
+	grSubmitOK(t, root, id, "cross", cross)
+	grFinalizeOK(t, root, id)
+
+	full := grReadJudgmentBaseline(t, root, "unit", "auth", "verify")
+	if full.LogicalStatus[gaterun.CrossKey] == "" || len(full.SynthesisEvidence) == 0 {
+		t.Fatalf("fixture did not record a synthesis conclusion with pins: cross=%q pins=%v", full.LogicalStatus[gaterun.CrossKey], full.SynthesisEvidence)
+	}
+
+	grWriteFile(t, root, "src/auth.go", "package auth\n\nfunc Login() string { return \"ok\" }\n\nfunc Logout() { println(\"bye\") }\n")
+	delta := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--mode", "delta", "--relationships", "none", "--inputs-file", grInputsManifest(t, proof))
+	drun := mustLoadRun(t, root, delta)
+	if len(drun.Relationships) != 0 || len(drun.CarriedKeys) == 0 {
+		t.Fatalf("fixture delta must carry local keys with no relationship scope: relationships=%v carried=%v", drun.Relationships, drun.CarriedKeys)
+	}
+	grAutoSubmitRemaining(t, root, delta)
+	grFinalizeOK(t, root, delta)
+	after := grReadJudgmentBaseline(t, root, "unit", "auth", "verify")
+	if len(after.SynthesisEvidence) != 0 {
+		t.Fatalf("a delta carrying no synthesis conclusion must drop synthesis pins: %+v", after.SynthesisEvidence)
+	}
+
+	grWriteFile(t, root, proof, "changed decision evidence\n")
+	check, err := validationcache.CheckVerify(root, "auth")
+	if err != nil || !check.Fresh {
+		t.Fatalf("background evidence change must not stale the carried delta cache: %+v %v", check, err)
+	}
+}
+
+// TestVerifyCarriedRelationshipKeepsSynthesisEvidence pins the carried
+// synthesis dependency: when a verify delta carries a standing relationship
+// conclusion without running the final synthesis, the rewritten baseline must
+// keep the synthesis's supplied-evidence pins so a later change to cited
+// evidence still stales the cache and re-runs the synthesis.
+func TestVerifyCarriedRelationshipKeepsSynthesisEvidence(t *testing.T) {
+	root := createCLITestRepo(t)
+	grWriteSpec(t, root, "auth")
+	grWriteFile(t, root, "src/auth.go", "package auth\n\nfunc Login() string { return \"ok\" }\n\nfunc Logout() {}\n")
+	proof := "evidence/decision.md"
+	grWriteFile(t, root, proof, "decision evidence\n")
+	id := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--relationships", "contract_consistency", "--inputs-file", grInputsManifest(t, proof))
+	itemReport := grVerifyItemReport("auth.core", "docs/specs/units/candidate/unit_auth.md", "src/auth.go")
+	itemReport = strings.Replace(itemReport, "  Part A: No concerns", "  Part A: No concerns\n  Code basis: src/auth.go#Login", 1)
+	grSubmitOK(t, root, id, "auth.core", itemReport)
+	grAutoSubmitRemaining(t, root, id)
+	report := relationshipReport(t, root, id, map[string]string{"contract_consistency": proof}, "")
+	report += "Cross item keys: contract_consistency = item:auth:auth.core\n"
+	grSubmitOK(t, root, id, "cross", report)
+	grFinalizeOK(t, root, id)
+	before := grReadJudgmentBaseline(t, root, "unit", "auth", "verify")
+	if len(before.SynthesisEvidence) == 0 {
+		t.Fatalf("full synthesis did not record its supplied-evidence pins: %+v", before.SynthesisEvidence)
+	}
+
+	// An unrelated function-body edit reruns code/design/unit keys while the
+	// item's Code basis stays valid and the recorded consumed key carries.
+	grWriteFile(t, root, "src/auth.go", "package auth\n\nfunc Login() string { return \"ok\" }\n\nfunc Logout() { println(\"bye\") }\n")
+	delta := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--mode", "delta", "--relationships", "none", "--inputs-file", grInputsManifest(t, proof))
+	run := mustLoadRun(t, root, delta)
+	if grContainsString(run.Relationships, "contract_consistency") {
+		t.Fatalf("fixture relationship should carry, got assigned %v", run.Relationships)
+	}
+	if !grContainsString(run.CarriedKeys, "relationship:contract_consistency") {
+		t.Fatalf("fixture did not carry the standing relationship: %v", run.CarriedKeys)
+	}
+	grAutoSubmitRemaining(t, root, delta)
+	grFinalizeOK(t, root, delta)
+	after := grReadJudgmentBaseline(t, root, "unit", "auth", "verify")
+	found := false
+	for _, pin := range after.SynthesisEvidence {
+		if pin.Path == proof && pin.Hash != "" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("carried synthesis lost its supplied-evidence pins: %+v", after.SynthesisEvidence)
+	}
+
+	grWriteFile(t, root, proof, "changed decision evidence\n")
+	check, err := validationcache.CheckVerify(root, "auth")
+	if err != nil || check.Fresh {
+		t.Fatalf("changed cited synthesis evidence must stale the carried synthesis cache: %+v %v", check, err)
+	}
+	next := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--mode", "delta", "--relationships", "none", "--inputs-file", grInputsManifest(t, proof))
+	nextRun := mustLoadRun(t, root, next)
+	if !grContainsString(nextRun.Relationships, "contract_consistency") {
+		t.Fatalf("changed cited evidence must re-run the carried relationship synthesis, got %v", nextRun.Relationships)
+	}
+}
+
 // TestVerifySynthesisPinsLogicalEvidenceRef pins the rule that a logical
 // reference the final synthesis cites is part of its recorded evidence: a
 // change to the resolved dependency spec stales the verify cache, exactly as

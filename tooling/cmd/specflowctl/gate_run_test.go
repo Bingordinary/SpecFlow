@@ -178,22 +178,14 @@ var grFrameworkFixtureSections = map[string][]struct {
 	},
 }
 
-// grFrameworkFixtureDoc renders one fixture framework document: the mapping
-// headings first, then every mechanism section the fingerprint contract
-// declares for the real document.
+// grFrameworkFixtureDoc renders one fixture framework document from the
+// explicit protocol section manifest, so every declared judging and
+// non-judging heading resolves for both missions and fingerprint checks.
 func grFrameworkFixtureDoc(file string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Fixture %s\n\n", strings.TrimSuffix(file, ".md"))
-	seen := map[string]bool{}
-	for _, section := range grFrameworkFixtureSections[file] {
-		fmt.Fprintf(&b, "%s %s\n\nFixture %s.\n\n", strings.Repeat("#", section.level), section.title, section.title)
-		seen[section.title] = true
-	}
-	for _, name := range judgments.MechanismSectionNames(file) {
-		if seen[name] {
-			continue
-		}
-		fmt.Fprintf(&b, "## %s\n\nFixture %s.\n\n", name, name)
+	for _, decl := range judgments.DeclaredProtocolSections(file) {
+		fmt.Fprintf(&b, "%s %s\n\nFixture %s.\n\n", strings.Repeat("#", decl.Level), decl.Heading, decl.Heading)
 	}
 	return b.String()
 }
@@ -1379,11 +1371,11 @@ func TestGateRunValidateGroupStandardMoveRerunsOnlyThatGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := "## Check 5\n\nFixture."
+	old := "## Check 5 — Acceptance coverage & correctness\n\nFixture."
 	if !strings.Contains(string(data), old) {
 		t.Fatalf("fixture checklist has no Check 5 section:\n%s", data)
 	}
-	edited := strings.Replace(string(data), old, "## Check 5\n\nFixture edited.", 1)
+	edited := strings.Replace(string(data), old, "## Check 5 — Acceptance coverage & correctness\n\nFixture edited.", 1)
 	if err := os.WriteFile(docPath, []byte(edited), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -1441,6 +1433,59 @@ func TestGateRunValidateGroupStandardMoveRerunsOnlyThatGroup(t *testing.T) {
 	_ = specPath
 }
 
+// TestGateRunFrameworkMechanismEditsKeepFresh proves the end-to-end
+// decoupling: editing non-judging framework sections (report, presentation,
+// workflow, tooling storage, validation command) does not move any deployed
+// standard, so existing validate and verify caches stay fresh instead of
+// becoming stale.
+func TestGateRunFrameworkMechanismEditsKeepFresh(t *testing.T) {
+	repoRoot := createValidateRepo(t)
+	deployFixtureStandard(t, repoRoot, "unit")
+	grWriteSpec(t, repoRoot, "auth")
+
+	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
+	grSubmitValidateSessions(t, repoRoot, runID, "docs/specs/units/candidate/unit_auth.md")
+	grFinalizeOK(t, repoRoot, runID, "--result", "pass")
+	currentVerifyFixture(t, repoRoot, "auth", "candidate", "")
+
+	edits := []struct{ doc, old, replacement string }{
+		{"unit_validate_checklist.md", "## Present Findings\n", "## Present Findings\n\nPresentation wording changed.\n"},
+		{"unit_verify_checklist.md", "## Unified Report Skeleton\n", "## Unified Report Skeleton\n\nReport layout changed.\n"},
+		{"spec_writing_guide.md", "## Guide Scope\n", "## Guide Scope\n\nFramework guide wording changed.\n"},
+		{"core/promise_model.md", "## Validation command\n", "## Validation command\n\nCommand wording changed.\n"},
+		{"verification_scope.md", "## Output Format\n", "## Output Format\n\nResult presentation changed.\n"},
+		{"severity_policy.md", "### 7. Finding Output Format\n", "### 7. Finding Output Format\n\nFinding presentation changed.\n"},
+		{"severity_policy.md", "### 5.1 Report Finding Block\n", "### 5.1 Report Finding Block\n\nGovernance report block changed.\n"},
+		{"shared_judgments.md", "### Association display\n", "### Association display\n\nAssociation display changed.\n"},
+		{"shared_judgments.md", "### Report and record shape\n", "### Report and record shape\n\nReport shape changed.\n"},
+		{"verification_scope.md", "#### Final Synthesis Mechanics\n", "#### Final Synthesis Mechanics\n\nFinal synthesis mechanics changed.\n"},
+	}
+	for _, edit := range edits {
+		path := filepath.Join(repoRoot, "framework", filepath.FromSlash(edit.doc))
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), edit.old) {
+			t.Fatalf("%s has no %q section", edit.doc, edit.old)
+		}
+		if err := os.WriteFile(path, []byte(strings.Replace(string(data), edit.old, edit.replacement, 1)), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	freshOut, err := freshRun(t, repoRoot, "--unit", "auth")
+	if err != nil {
+		t.Fatalf("fresh: %v", err)
+	}
+	for _, gate := range []string{"validate", "verify"} {
+		assertGateStatus(t, freshOut, gate, "FRESH")
+	}
+	if strings.Contains(freshOut, "STALE") {
+		t.Fatalf("non-judging framework edits made a cache stale:\n%s", freshOut)
+	}
+}
+
 // TestGateRunValidateSharedStandardMoveRerunsEveryGroup proves the shared
 // judging baseline: an edit to the guide's judging text moves every local
 // group standard, so fresh names all four groups stale and the delta plan
@@ -1460,11 +1505,11 @@ func TestGateRunValidateSharedStandardMoveRerunsEveryGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := "## Judging text\n\nFixture."
+	old := "### Reader Contract\n\nFixture."
 	if !strings.Contains(string(data), old) {
 		t.Fatalf("fixture guide has no judging text section:\n%s", data)
 	}
-	if err := os.WriteFile(docPath, []byte(strings.Replace(string(data), old, "## Judging text\n\nFixture edited.", 1)), 0644); err != nil {
+	if err := os.WriteFile(docPath, []byte(strings.Replace(string(data), old, "### Reader Contract\n\nFixture edited.", 1)), 0644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -2318,6 +2363,70 @@ func TestResolveCrossFindingsRaisesSeverityOnMerge(t *testing.T) {
 	}
 	if len(got[0].AffectedKeys) != 1 || got[0].AffectedKeys[0] != "1" {
 		t.Fatalf("expected the merged key to flow to the terminal finding, got %+v", got[0])
+	}
+}
+
+// TestResolveCrossFindingsMergesAffectedObjects pins object-level repair
+// attribution across a terminal retain/merge group: a finding merged into the
+// retained target keeps both findings' bound objects so the saved failure
+// record marks every affected object failed.
+func TestResolveCrossFindingsMergesAffectedObjects(t *testing.T) {
+	input := []gaterun.Finding{
+		{ID: "p/F1", Severity: "P1", Text: "source", Detail: "[P1] source — issue", SourceKey: "5", AffectedKeys: []string{"5"}, AffectedObjects: []string{"item:auth:b:substance"}},
+		{ID: "p/F2", Severity: "P1", Text: "target", Detail: "[P1] target — issue", SourceKey: "5", AffectedKeys: []string{"5"}, AffectedObjects: []string{"item:auth:a:substance"}},
+	}
+	got, err := resolveCrossFindings(input, nil, []gaterun.FindingDisposition{
+		{FindingID: "p/F1", Action: "merged", TargetID: "p/F2", Reason: "same root cause"},
+		{FindingID: "p/F2", Action: "retained"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("expected one terminal retained finding, got %+v", got)
+	}
+	if strings.Join(got[0].AffectedObjects, ",") != "item:auth:a:substance,item:auth:b:substance" {
+		t.Fatalf("merged affected objects = %v, want both bound objects", got[0].AffectedObjects)
+	}
+
+	merged, err := mergeFindingsByID([]gaterun.Finding{
+		{ID: "p/F3", Severity: "P1", Text: "same", Detail: "[P1] same — issue", SourceKey: "5", AffectedKeys: []string{"5"}, AffectedObjects: []string{"item:auth:b:substance"}},
+		{ID: "p/F3", Severity: "P1", Text: "same", Detail: "[P1] same — issue", SourceKey: "5", AffectedKeys: []string{"5"}, AffectedObjects: []string{"item:auth:a:substance"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(merged) != 1 || strings.Join(merged[0].AffectedObjects, ",") != "item:auth:a:substance,item:auth:b:substance" {
+		t.Fatalf("duplicate-session merge affected objects = %+v", merged)
+	}
+
+	// Merging a bound finding with an unattributed one stays check-wide; a
+	// merge must never narrow a check-wide finding to the bound member's
+	// objects.
+	input = append(input, gaterun.Finding{
+		ID: "p/F4", Severity: "P1", Text: "wide", Detail: "[P1] wide — issue",
+		SourceKey: "5", AffectedKeys: []string{"5"},
+	})
+	wide, err := resolveCrossFindings(input, nil, []gaterun.FindingDisposition{
+		{FindingID: "p/F1", Action: "merged", TargetID: "p/F4", Reason: "same root cause"},
+		{FindingID: "p/F2", Action: "suppressed", Reason: "duplicate"},
+		{FindingID: "p/F4", Action: "retained"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(wide) != 1 || len(wide[0].AffectedObjects) != 0 {
+		t.Fatalf("bound+unbound merge must stay check-wide, got %+v", wide)
+	}
+	dupWide, err := mergeFindingsByID([]gaterun.Finding{
+		{ID: "p/F5", Severity: "P1", Text: "same", Detail: "[P1] same — issue", SourceKey: "5", AffectedKeys: []string{"5"}, AffectedObjects: []string{"item:auth:a:substance"}},
+		{ID: "p/F5", Severity: "P1", Text: "same", Detail: "[P1] same — issue", SourceKey: "5", AffectedKeys: []string{"5"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dupWide) != 1 || len(dupWide[0].AffectedObjects) != 0 {
+		t.Fatalf("duplicate bound+unbound merge must stay check-wide, got %+v", dupWide)
 	}
 }
 
@@ -3400,24 +3509,18 @@ func TestGateRunDeltaFlow(t *testing.T) {
 
 	deltaRun := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--mode", "delta")
 	run := mustLoadRun(t, repoRoot, deltaRun)
-	if run.Mode != gaterun.ModeFull {
-		t.Fatalf("an own-content change must cover the full scope, got mode %q", run.Mode)
+	if run.Mode != gaterun.ModeDelta {
+		t.Fatalf("a section-local edit keeps the object-level delta, got mode %q", run.Mode)
 	}
-	if got := strings.Join(coverageKeysOf(run), ","); got != "document,design,acceptance,external" {
-		t.Fatalf("expected the four coverage groups, got %s", got)
+	if len(run.CarriedKeys) == 0 {
+		t.Fatalf("a delta plan must carry unaffected checks, got no carried keys")
 	}
-	if len(run.CarriedKeys) != 0 {
-		t.Fatalf("a full-scope plan carries nothing, got %v", run.CarriedKeys)
-	}
-	if !strings.Contains(strings.Join(run.Notices, " "), "every object has changed") {
-		t.Fatalf("expected the full-scope notice, got %v", run.Notices)
-	}
-	grSubmitValidateSessions(t, repoRoot, deltaRun, main)
+	grSubmitPlannedValidateSessions(t, repoRoot, deltaRun, main)
 	grFinalizeOK(t, repoRoot, deltaRun, "--result", "pass")
 
 	cache := grReadCache(t, repoRoot, "docs/specs/meta/validation/unit/auth/validate_result.md")
-	if !strings.Contains(cache, "basis: full") {
-		t.Fatalf("expected basis: full, got:\n%s", cache)
+	if !strings.Contains(cache, "basis: delta") {
+		t.Fatalf("expected basis: delta, got:\n%s", cache)
 	}
 	res, err := validationcache.CheckValidate(repoRoot, "auth")
 	if err != nil {
@@ -3600,8 +3703,8 @@ func TestValidateFailureRecordRecoversWithFullRun(t *testing.T) {
 	// An own-content change covers the full scope; the design group fails.
 	deltaRun := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--mode", "delta")
 	run := mustLoadRun(t, repoRoot, deltaRun)
-	if run.Mode != gaterun.ModeFull {
-		t.Fatalf("expected the full scope, got mode %q", run.Mode)
+	if run.Mode != gaterun.ModeDelta {
+		t.Fatalf("expected the object-level delta, got mode %q", run.Mode)
 	}
 	for _, ck := range run.Coverage {
 		checks := run.ReportKeys(ck)
@@ -3621,8 +3724,8 @@ func TestValidateFailureRecordRecoversWithFullRun(t *testing.T) {
 	grFinalizeOK(t, repoRoot, deltaRun)
 
 	cache := grReadCache(t, repoRoot, "docs/specs/meta/validation/unit/auth/validate_result.md")
-	if !strings.Contains(cache, "result: fail") || !strings.Contains(cache, "basis: full") || !strings.Contains(cache, "blocking: true") {
-		t.Fatalf("expected a full-run failure record, got:\n%s", cache)
+	if !strings.Contains(cache, "result: fail") || !strings.Contains(cache, "basis: delta") || !strings.Contains(cache, "blocking: true") {
+		t.Fatalf("expected a delta failure record, got:\n%s", cache)
 	}
 	if _, err := grPlanRaw(repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--mode", "repair"); err == nil || !strings.Contains(err.Error(), "must be full or delta") {
 		t.Fatalf("expected the repair value to be rejected, got %v", err)

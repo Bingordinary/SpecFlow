@@ -204,3 +204,17 @@ func RelationshipConsumesChangedKey(name string, changed map[string]bool) bool {
 	}
 	return false
 }
+
+// RelationshipConsumesChangedKeys reports whether any locally consumed key of
+// one relationship conclusion re-ran. This is the per-conclusion counterpart
+// of RelationshipConsumesChangedKey: a final synthesis that records the exact
+// keys it compared narrows the relationship re-check to those keys, while a
+// baseline without that record falls back to the coarse class mapping.
+func RelationshipConsumesChangedKeys(consumed []string, changed map[string]bool) bool {
+	for _, key := range consumed {
+		if changed[key] {
+			return true
+		}
+	}
+	return false
+}

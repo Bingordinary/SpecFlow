@@ -50,12 +50,13 @@ type ProtocolChunk struct {
 func ProtocolSectionsFor(gate, targetKind, kind string, keys []string) ([]ProtocolSection, error) {
 	switch {
 	case kind == ProtocolSessionCross:
-		// The final synthesis runs for every gate that can produce findings
-		// or relationships (only a rule target never synthesizes), so its
-		// core judging standard is gate-independent. Validate additionally
-		// re-verifies the extraction artifacts of its Check 2 Step 1 and
-		// Check 5 findings (unit_validate_checklist.md Step 9), so its mission
-		// carries that standard and the §15.2 boundary it classifies against.
+		// The final synthesis runs only when the plan assigns relationships,
+		// blocking P0/P1 findings exist, or the final-synthesis standard moved
+		// (rule targets never synthesize), so its core judging standard is
+		// gate-independent. Validate additionally re-verifies the extraction
+		// artifacts of its Check 2 Step 1 and Check 5 findings
+		// (unit_validate_checklist.md Step 9), so its mission carries that
+		// standard and the §15.2 boundary it classifies against.
 		sections := FinalSynthesisSections()
 		if gate == "validate" {
 			sections = append(sections,
@@ -156,9 +157,9 @@ func protocolChunks(root, frameworkRoot string, sections []ProtocolSection, judg
 			}
 			content = string(raw)
 			if judgingOnly {
-				content, err = withoutMechanismSections(content, mechanismSections[ref.File])
+				content, err = protocolJudgingText(content, ref.File)
 				if err != nil {
-					return nil, fmt.Errorf("framework/%s: %w", ref.File, err)
+					return nil, err
 				}
 			}
 			documents[ref.File] = content
@@ -243,9 +244,9 @@ func verifyClassSections() map[string][]ProtocolSection {
 }
 
 // VerifySessionFingerprint hashes one verify session class's judging standard:
-// the shared verify baseline — every verify protocol document's judging text
-// minus the mechanism sections and minus the sections that belong to one
-// session class — plus the judging text of the sections that class's mission inlines. A shared
+// the shared verify baseline — every verify protocol document's explicitly
+// declared judging text minus the sections that belong to one session class —
+// plus the judging text of the sections that class's mission inlines. A shared
 // document edit re-runs every class; a Step edit re-runs the item and unit
 // sessions that line it in; a Quality Lens Standard edit re-runs the quality
 // sessions; a final-synthesis section edit re-runs the synthesis.
@@ -268,9 +269,9 @@ func VerifySessionFingerprint(root, kind string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("read protocol document %s: %w", name, err)
 		}
-		criteria, err := withoutMechanismSections(string(raw), mechanismSections[name])
+		criteria, err := protocolJudgingText(string(raw), name)
 		if err != nil {
-			return "", fmt.Errorf("framework/%s: %w", name, err)
+			return "", err
 		}
 		if own := classSections[name]; len(own) > 0 {
 			criteria, err = withoutSections(criteria, own)
@@ -324,7 +325,7 @@ func stringInSlice(values []string, value string) bool {
 // UnitValidateGroupFingerprint hashes one unit validate coverage group's
 // judging standard: the shared judging baseline plus the group's own check
 // sections. The shared baseline is every unit validate protocol document's
-// judging text minus the mechanism sections, the per-check sections (each
+// explicitly declared judging text minus the per-check sections (each
 // group owns exactly one set), and the final-synthesis-only sections (bound by
 // the cross standard). A shared-document edit therefore invalidates every
 // group that applies it, while a check-section edit invalidates only its own
@@ -355,9 +356,9 @@ func unitValidateSharedChunks(root, frameworkRoot string) ([]ProtocolChunk, erro
 		if err != nil {
 			return nil, fmt.Errorf("read protocol document %s: %w", name, err)
 		}
-		criteria, err := withoutMechanismSections(string(raw), mechanismSections[name])
+		criteria, err := protocolJudgingText(string(raw), name)
 		if err != nil {
-			return nil, fmt.Errorf("framework/%s: %w", name, err)
+			return nil, err
 		}
 		if excluded := unitValidateSharedExclusions(name, criteria); len(excluded) > 0 {
 			criteria, err = withoutSections(criteria, excluded)

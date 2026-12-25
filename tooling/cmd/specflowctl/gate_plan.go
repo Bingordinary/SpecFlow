@@ -173,7 +173,7 @@ func runGatePlan(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintf(stdout, "Notice: %s\n", notice)
 	}
 	fmt.Fprintf(stdout, "Run state: %s\n", gaterun.StateRelPath(run.RunID))
-	fmt.Fprintf(stdout, "Next: run `specflowctl gate-status --run %s`; it reports the remaining reviewer units and the next action. For each unit, generate the mission with `specflowctl gate-mission --run %s --keys <k1,k2,...> --format prompt`; the reviewer writes the report to the mission's Report path and submits it with the mission's `gate-submit` command, and the coordinator verifies the accepted state. Assigned relationships or blocking P0/P1 findings require `gate-mission --run %s --final` before finalization (verify: any finding).\n", run.RunID, run.RunID, run.RunID)
+	fmt.Fprintf(stdout, "Next: run `specflowctl gate-status --run %s`; it reports the remaining reviewer units and the next action. For each unit, generate the mission with `specflowctl gate-mission --run %s --keys <k1,k2,...> --format prompt`; the reviewer writes the report to the mission's Report path and submits it with the mission's `gate-submit` command, and the coordinator verifies the accepted state. Assigned relationships or blocking P0/P1 findings require `gate-mission --run %s --final` before finalization (verify P2/P3-only runs finalize directly).\n", run.RunID, run.RunID, run.RunID)
 	return nil
 }
 

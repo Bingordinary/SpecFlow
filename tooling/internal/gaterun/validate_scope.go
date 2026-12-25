@@ -203,7 +203,25 @@ func (d *Derivation) selectValidateObjectScope(run *Run, state JudgmentBaseline,
 	for _, object := range state.ValidateObjects {
 		baselineReads[object.ID] = object.Reads
 	}
-	graphStructureChanged := len(state.ValidateObjects) == 0 || len(state.ValidateObjects) != len(run.ValidateObjects)
+	isSpecStructureObject := func(id string) bool {
+		return strings.HasPrefix(id, "section:") ||
+			strings.HasPrefix(id, "promise:") || strings.HasPrefix(id, "contradiction:")
+	}
+	graphStructureChanged := len(state.ValidateObjects) == 0
+	baseSpec, currentSpec := 0, 0
+	for _, object := range state.ValidateObjects {
+		if isSpecStructureObject(object.ID) {
+			baseSpec++
+		}
+	}
+	for _, object := range run.ValidateObjects {
+		if isSpecStructureObject(object.ID) {
+			currentSpec++
+		}
+	}
+	if baseSpec != currentSpec {
+		graphStructureChanged = true
+	}
 	anyItemOrPromiseChanged := false
 	for _, object := range run.ValidateObjects {
 		switch {
@@ -238,6 +256,8 @@ func (d *Derivation) selectValidateObjectScope(run *Run, state JudgmentBaseline,
 		case strings.HasPrefix(ref, "promise:"):
 			return regionChanged(promiseRange[strings.TrimPrefix(ref, "promise:")])
 		case strings.HasPrefix(ref, "contradiction:"):
+			return false
+		case strings.HasPrefix(ref, "structure:"), strings.HasPrefix(ref, "affects:"), strings.HasPrefix(ref, "affects_scope:"):
 			return false
 		case strings.HasPrefix(ref, "rule:"):
 			return changedRules[ref]
@@ -276,7 +296,9 @@ func (d *Derivation) selectValidateObjectScope(run *Run, state JudgmentBaseline,
 			// a changed promise provider list, or a changed rule binding can
 			// move the judgment's inputs without touching the object's text.
 			rerun = true
-			graphStructureChanged = true
+			if isSpecStructureObject(object.ID) {
+				graphStructureChanged = true
+			}
 		}
 		if !rerun {
 			for _, read := range object.Reads {
@@ -302,13 +324,40 @@ func (d *Derivation) selectValidateObjectScope(run *Run, state JudgmentBaseline,
 			}
 		}
 	}
+	// `global:graph` reads the spec's structural fingerprint, so a layout or
+	// declaration edit re-runs it through its own read set. A changed
+	// section/promise/contradiction object graph also forces it as a
+	// fail-closed supplement when that read set did not move.
+	if graphStructureChanged {
+		for _, object := range run.ValidateObjects {
+			if object.ID != "global:graph" || scope.RerunObjects[object.ID] {
+				continue
+			}
+			scope.RerunObjects[object.ID] = true
+			if group := validateObjectGroup(object); group != "" {
+				scope.SelectedGroups[group] = true
+			}
+		}
+	}
 	// An advisory is bound to its check key, not to one object (the report
-	// carries no per-object verdict table). A check with recorded P2/P3
-	// advisories is therefore atomic in a delta: when one of its objects
-	// re-runs, every object of that check re-runs so the owning session can
-	// re-judge the advisory instead of silently dropping it
+	// carries no per-object verdict table). When a check with recorded P2/P3
+	// advisories re-runs one of its objects, the delta also re-runs each
+	// advisory's bound objects (AffectedObjects); an unbound advisory falls
+	// back to every object of its check so the owning session re-judges the
+	// advisories instead of silently dropping them
 	// (framework/validation_cache.md §Advisory carry).
 	advisoryChecks := map[string]bool{}
+	advisoryObjects := map[string]map[string]bool{}
+	advisoryUnbound := map[string]bool{}
+	objectCheck := map[string]string{}
+	for _, object := range state.ValidateObjects {
+		objectCheck[object.ID] = object.Check
+	}
+	for _, object := range run.ValidateObjects {
+		if _, ok := objectCheck[object.ID]; !ok {
+			objectCheck[object.ID] = object.Check
+		}
+	}
 	for _, finding := range state.Findings {
 		if finding.Severity != "P2" && finding.Severity != "P3" {
 			continue
@@ -318,31 +367,81 @@ func (d *Derivation) selectValidateObjectScope(run *Run, state JudgmentBaseline,
 				continue
 			}
 			advisoryChecks[key] = true
+			objects, unboundForCheck := objectsBoundToCheck(finding.AffectedObjects, key, objectCheck)
+			if unboundForCheck {
+				advisoryUnbound[key] = true
+				continue
+			}
+			if advisoryObjects[key] == nil {
+				advisoryObjects[key] = map[string]bool{}
+			}
+			for _, id := range objects {
+				advisoryObjects[key][id] = true
+			}
 		}
 	}
 	if len(advisoryChecks) > 0 {
 		forcedChecks := map[string]bool{}
+		forceObjects := map[string]bool{}
 		for _, object := range run.ValidateObjects {
 			if scope.RerunObjects[object.ID] && advisoryChecks[object.Check] {
 				forcedChecks[object.Check] = true
 			}
 		}
+		for check := range forcedChecks {
+			if advisoryUnbound[check] || len(advisoryObjects[check]) == 0 {
+				for _, object := range run.ValidateObjects {
+					if object.Check == check {
+						forceObjects[object.ID] = true
+					}
+				}
+				continue
+			}
+			for id := range advisoryObjects[check] {
+				forceObjects[id] = true
+			}
+		}
+		rerunCount := 0
 		for _, object := range run.ValidateObjects {
-			if !forcedChecks[object.Check] || scope.RerunObjects[object.ID] {
+			if !forceObjects[object.ID] || scope.RerunObjects[object.ID] {
 				continue
 			}
 			scope.RerunObjects[object.ID] = true
+			rerunCount++
 			if group := validateObjectGroup(object); group != "" {
 				scope.SelectedGroups[group] = true
 			}
 		}
 		if len(forcedChecks) > 0 {
-			names := make([]string, 0, len(forcedChecks))
-			for name := range forcedChecks {
-				names = append(names, name)
+			var fullNames, partialParts []string
+			for check := range forcedChecks {
+				total, forced := 0, 0
+				for _, object := range run.ValidateObjects {
+					if object.Check != check {
+						continue
+					}
+					total++
+					if forceObjects[object.ID] {
+						forced++
+					}
+				}
+				if total > 0 && forced >= total {
+					fullNames = append(fullNames, check)
+				} else {
+					partialParts = append(partialParts, fmt.Sprintf("check %s (%d of %d object(s))", check, forced, total))
+				}
 			}
-			sort.Strings(names)
-			scope.Notices = append(scope.Notices, "checks with recorded P2/P3 advisories re-run fully: "+strings.Join(names, ", "))
+			sort.Strings(fullNames)
+			sort.Strings(partialParts)
+			if len(fullNames) > 0 {
+				scope.Notices = append(scope.Notices, "checks with recorded P2/P3 advisories re-run fully: "+strings.Join(fullNames, ", "))
+			}
+			if len(partialParts) > 0 {
+				scope.Notices = append(scope.Notices, "checks with recorded P2/P3 advisories re-run bound object(s) only: "+strings.Join(partialParts, ", "))
+			}
+			if rerunCount > 0 && len(forceObjects) < len(run.ValidateObjects) {
+				scope.Notices = append(scope.Notices, fmt.Sprintf("P2/P3 advisory scope re-runs affected object(s) only (%d)", rerunCount))
+			}
 		}
 	}
 	run.RerunObjects = make([]string, 0, len(scope.RerunObjects))
@@ -453,6 +552,64 @@ func formatValidateCarriedCounts(objects []validatekeys.Key, rerun map[string]bo
 		}
 	}
 	return formatValidateCheckCountMap(counts)
+}
+
+// formatValidateRepairForceCounts splits a repair's forced objects into the
+// checks whose whole current catalog is forced and the checks where only
+// specific objects (failed objects or a finding's AffectedObjects) are forced.
+func formatValidateRepairForceCounts(objects []validatekeys.Key, force validateRepairForce) (full string, partial string) {
+	totals := map[string]int{}
+	forced := map[string]int{}
+	for _, object := range objects {
+		if !force.Checks[object.Check] {
+			continue
+		}
+		totals[object.Check]++
+		if force.Objects[object.Check][object.ID] {
+			forced[object.Check]++
+		}
+	}
+	fullCounts := map[string]int{}
+	partialNames := make([]string, 0)
+	partialTotals := map[string]int{}
+	partialForced := map[string]int{}
+	for check, total := range totals {
+		if total == 0 {
+			continue
+		}
+		if forced[check] >= total {
+			fullCounts[check] = total
+			continue
+		}
+		partialNames = append(partialNames, check)
+		partialTotals[check] = total
+		partialForced[check] = forced[check]
+	}
+	full = formatValidateCheckCountMap(fullCounts)
+	if len(partialNames) == 0 {
+		return full, ""
+	}
+	sort.Strings(partialNames)
+	parts := make([]string, 0, len(partialNames))
+	for _, check := range partialNames {
+		parts = append(parts, fmt.Sprintf("check %s (%d of %d object(s))", check, partialForced[check], partialTotals[check]))
+	}
+	return full, strings.Join(parts, ", ")
+}
+
+// formatValidateRepairForce renders the forced set as an upgrade-notice
+// fragment, preserving the established "forced check(s): ..." spelling for
+// fully forced checks and naming partial checks with their actual fraction.
+func formatValidateRepairForce(objects []validatekeys.Key, force validateRepairForce) string {
+	full, partial := formatValidateRepairForceCounts(objects, force)
+	var parts []string
+	if full != "" {
+		parts = append(parts, "forced check(s): "+full)
+	}
+	if partial != "" {
+		parts = append(parts, "forced object(s): "+partial)
+	}
+	return strings.Join(parts, "; ")
 }
 
 func formatValidateCheckCountMap(counts map[string]int) string {

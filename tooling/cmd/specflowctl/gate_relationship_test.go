@@ -334,6 +334,82 @@ func TestGateVerifyDeltaNewRelationshipKeepsStandingCarried(t *testing.T) {
 	}
 }
 
+// TestGateVerifyDeltaPreservesCarriedRelationshipConsumedKeys pins the
+// consumed-key carry rule: a delta that carries a standing relationship keeps
+// its recorded Cross item keys in the rewritten baseline so a later delta can
+// still narrow that relationship's re-check to the recorded local keys.
+func TestGateVerifyDeltaPreservesCarriedRelationshipConsumedKeys(t *testing.T) {
+	root := createCLITestRepo(t)
+	main := grWriteSpec(t, root, "auth")
+	grWriteFile(t, root, "src/auth.go", "package auth\n")
+
+	full := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--relationships", "contract_consistency")
+	grSubmitOK(t, root, full, "auth.core", grVerifyItemReport("auth.core", main, "src/auth.go"))
+	grAutoSubmitRemaining(t, root, full)
+	report := relationshipReport(t, root, full, map[string]string{"contract_consistency": main}, "")
+	report += "Cross item keys: contract_consistency = item:auth:auth.core\n"
+	grSubmitOK(t, root, full, "cross", report)
+	grFinalizeOK(t, root, full)
+
+	before := grReadJudgmentBaseline(t, root, "unit", "auth", "verify")
+	if got := strings.Join(before.RelationshipConsumed["contract_consistency"], ","); got != "item:auth:auth.core" {
+		t.Fatalf("full run consumed keys = %q, want item:auth:auth.core", got)
+	}
+
+	delta := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--mode", "delta", "--relationships", "state_machine_coherence")
+	run := mustLoadRun(t, root, delta)
+	if !grContainsString(run.CarriedKeys, "relationship:contract_consistency") {
+		t.Fatalf("standing relationship did not carry: %v", run.CarriedKeys)
+	}
+	grSubmitOK(t, root, delta, "cross", relationshipReport(t, root, delta, map[string]string{"state_machine_coherence": main}, ""))
+	grFinalizeOK(t, root, delta)
+
+	after := grReadJudgmentBaseline(t, root, "unit", "auth", "verify")
+	if got := strings.Join(after.RelationshipConsumed["contract_consistency"], ","); got != "item:auth:auth.core" {
+		t.Fatalf("carried relationship consumed keys = %q, want item:auth:auth.core", got)
+	}
+}
+
+// TestGateVerifyDeltaRechecksRelationshipWithRetiredConsumedKey pins the
+// fail-closed consumed-key rule: when a local key recorded in `Cross item
+// keys` disappears from the current coverage surface, the standing
+// relationship must re-check instead of carrying over a comparison whose input
+// no longer exists.
+func TestGateVerifyDeltaRechecksRelationshipWithRetiredConsumedKey(t *testing.T) {
+	root := createCLITestRepo(t)
+	main := grWriteSpec(t, root, "auth")
+	grWriteFile(t, root, "src/auth.go", "package auth\n")
+
+	full := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--relationships", "contract_consistency")
+	grSubmitOK(t, root, full, "auth.core", grVerifyItemReport("auth.core", main, "src/auth.go"))
+	grAutoSubmitRemaining(t, root, full)
+	report := relationshipReport(t, root, full, map[string]string{"contract_consistency": main}, "")
+	report += "Cross item keys: contract_consistency = item:auth:auth.core\n"
+	grSubmitOK(t, root, full, "cross", report)
+	grFinalizeOK(t, root, full)
+
+	data, err := os.ReadFile(main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := strings.Replace(string(data), "acceptance_item_set:\n  - id: auth.core", "acceptance_item_set:\n  - id: auth.renamed", 1)
+	if updated == string(data) {
+		t.Fatal("fixture item id edit did not apply")
+	}
+	if err := os.WriteFile(main, []byte(updated), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	delta := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--mode", "delta", "--relationships", "none")
+	run := mustLoadRun(t, root, delta)
+	if !grContainsString(run.Relationships, "contract_consistency") {
+		t.Fatalf("a standing relationship whose recorded consumed key retired must re-check, got relationships %v", run.Relationships)
+	}
+	if grContainsString(run.CarriedKeys, "relationship:contract_consistency") {
+		t.Fatalf("a relationship with a retired consumed key must not carry, got %v", run.CarriedKeys)
+	}
+}
+
 // TestGateRepairDegradedFullScopeKeepsRelationshipScope verifies that a repair
 // plan that degrades to the full local scope (an unreadable per-check status
 // map) still re-runs the baseline's standing relationship conclusions. A full

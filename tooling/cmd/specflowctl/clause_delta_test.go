@@ -68,6 +68,27 @@ func TestClauseDeltaAndNegativeEvidence(t *testing.T) {
 		t.Fatal("a behavior change must revisit applicability")
 	}
 }
+func TestClauseDeltaReopensOnImplementationBodyEdit(t *testing.T) {
+	root := createCLITestRepo(t)
+	grWriteSpecSurface(t, root, "auth", "src", "")
+	codePath := grWriteFile(t, root, "src/main.go", "package main\n\nfunc Login() string { return helper() }\nfunc helper() string { return \"v1\" }\n")
+	grWriteFile(t, root, "docs/specs/rules/stable/g_rule_data.md", databaseTerms)
+
+	id := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate")
+	run := mustLoadRun(t, root, id)
+	if !stringInList(run.ScanCatalog, "decl:rules") {
+		t.Fatalf("full verify plan has no decl:rules row: %v", run.ScanCatalog)
+	}
+	sharedFinish(t, root, id)
+
+	replaceInFile(t, codePath, "return \"v1\"", "return \"v2\"")
+	delta := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--mode", "delta")
+	planned := mustLoadRun(t, root, delta)
+	if !stringInList(planned.ScanRows, "decl:rules") {
+		t.Fatalf("a function-body edit must re-run decl:rules rule compliance, got scan rows %v (notices %v)", planned.ScanRows, planned.Notices)
+	}
+}
+
 func TestFocusedRecoveryAndReadOnlyPreview(t *testing.T) {
 	root, _, _ := sharedFixture(t)
 	args := []string{"--gate", "verify", "--target", "candidate", "--unit", "auth"}

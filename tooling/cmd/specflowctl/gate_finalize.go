@@ -157,8 +157,7 @@ func finalizeGateRun(absRoot, runID, now string, stdout io.Writer) error {
 	// finalizes without it. The final synthesis is the optional `cross`
 	// session.
 	cross := crossReport(reports)
-	hasFindings := runHasInputFindings(run, reports)
-	if requiresFinalSynthesis(run, hasFindings, runHasBlockingFindings(run, reports)) && cross == nil {
+	if requiresFinalSynthesis(run, runHasBlockingFindings(run, reports)) && cross == nil {
 		return fmt.Errorf("gate-finalize rejected: the run requires a final synthesis but none is accepted — generate it with `specflowctl gate-mission --run %s --final --format prompt`, then submit it with `specflowctl gate-submit --run %s --session cross --keys cross --report PATH`", run.RunID, run.RunID)
 	}
 
@@ -278,18 +277,44 @@ func finalizeGateRun(absRoot, runID, now string, stdout io.Writer) error {
 	// Only verify reuse is conclusion-bound; a validate cache is judged by its
 	// whole-file list, so it writes no synthesis pins.
 	var synthesisPins []gaterun.EvidencePin
-	if cross != nil && run.Gate == gaterun.GateVerify {
-		synthesisPins = gaterun.SynthesisEvidencePins(absRoot, run, cross.text)
+	if run.Gate == gaterun.GateVerify {
+		if cross != nil {
+			synthesisPins = gaterun.SynthesisEvidencePins(absRoot, run, cross.text)
+		}
+		if carriesSynthesisConclusion(run) {
+			synthesisPins = mergeSynthesisPins(run.CarriedSynthesisEvidence, synthesisPins)
+		}
 	}
 	decisions, err := run.CompletedClauses(states, result == "pass")
 	if err != nil {
 		return err
 	}
+	var relationshipConsumed map[string][]string
+	if run.Gate == gaterun.GateVerify {
+		for name, keys := range run.CarriedRelationshipConsumed {
+			if len(keys) == 0 {
+				continue
+			}
+			if relationshipConsumed == nil {
+				relationshipConsumed = map[string][]string{}
+			}
+			relationshipConsumed[name] = append([]string(nil), keys...)
+		}
+		if cross != nil && cross.result != nil {
+			for name, keys := range cross.result.RelationshipConsumed {
+				if relationshipConsumed == nil {
+					relationshipConsumed = map[string][]string{}
+				}
+				relationshipConsumed[name] = append([]string(nil), keys...)
+			}
+		}
+	}
 	judgmentData, err := json.Marshal(gaterun.JudgmentBaseline{
-		Clauses: decisions, ObjectStatus: run.ObjectStatus(states, outcome.EffectiveStatus),
+		Clauses: decisions, ObjectStatus: run.ObjectStatus(states, outcome.Findings, outcome.EffectiveStatus),
 		SchemaVersion:        schema,
 		Records:              run.Records,
 		Relationships:        run.AllRelationships(),
+		RelationshipConsumed: relationshipConsumed,
 		LogicalStatus:        outcome.EffectiveStatus,
 		Findings:             outcome.Findings,
 		ValidateObjects:      run.ValidateObjects,
@@ -755,6 +780,45 @@ func runHasProviderRef(run *gaterun.Run, unit string) bool {
 	return false
 }
 
+// carriesSynthesisConclusion reports whether this run keeps a final-synthesis
+// conclusion from the baseline without re-deriving every relationship/finding.
+// A carried relationship key or a carried synthesis finding still depends on
+// the previous synthesis's supplied-evidence pins.
+func carriesSynthesisConclusion(run *gaterun.Run) bool {
+	for _, key := range run.CarriedKeys {
+		if gaterun.IsRelationshipKey(key) {
+			return true
+		}
+	}
+	for i := range run.CarriedResults {
+		for _, finding := range run.CarriedResults[i].Findings {
+			if finding.SourceKey == gaterun.CrossKey {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// mergeSynthesisPins unions two pin sets without duplicating the same
+// path/content pair, preserving stable order for deterministic cache output.
+func mergeSynthesisPins(base, extra []gaterun.EvidencePin) []gaterun.EvidencePin {
+	if len(base) == 0 && len(extra) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []gaterun.EvidencePin
+	for _, pin := range append(append([]gaterun.EvidencePin(nil), base...), extra...) {
+		key := pin.Path + "\x00" + pin.Hash
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, pin)
+	}
+	return out
+}
+
 // crossReport returns the accepted final-synthesis report, or nil.
 func crossReport(reports []reportRef) *reportRef {
 	for i := range reports {
@@ -765,30 +829,10 @@ func crossReport(reports []reportRef) *reportRef {
 	return nil
 }
 
-// runHasInputFindings reports whether the run's accepted non-final reports,
-// carried results, or pending deferrals carry any finding — the trigger for
-// the optional final synthesis.
-func runHasInputFindings(run *gaterun.Run, reports []reportRef) bool {
-	for _, rep := range reports {
-		if rep.spec.Kind == gaterun.SessionKindCross {
-			continue
-		}
-		if len(resultFindings(rep.result)) > 0 {
-			return true
-		}
-	}
-	for i := range run.CarriedResults {
-		if len(resultFindings(&run.CarriedResults[i])) > 0 {
-			return true
-		}
-	}
-	return len(run.DeferredFindings) > 0
-}
-
 // runHasBlockingFindings reports whether the run carries a blocking P0/P1
-// finding (or a pending deferral, which the synthesis must dispose). A
-// validate run's non-blocking P2/P3 advisories do not require a final
-// synthesis (framework/severity_policy.md §11).
+// finding (or a pending deferral, which the synthesis must dispose). P2/P3
+// advisories do not require a final synthesis for either gate
+// (framework/severity_policy.md §11).
 func runHasBlockingFindings(run *gaterun.Run, reports []reportRef) bool {
 	blocking := func(findings []gaterun.Finding) bool {
 		for _, finding := range findings {
@@ -816,14 +860,11 @@ func runHasBlockingFindings(run *gaterun.Run, reports []reportRef) bool {
 
 // requiresFinalSynthesis reports whether the run must carry an accepted final
 // synthesis before it can finalize. Any assigned relationship requires one.
-// Beyond that, a validate run (full or delta) requires one for
-// blocking P0/P1 findings — its P2/P3 findings are non-blocking advisories
-// presented directly (framework/severity_policy.md §11), and the synthesis is
-// also where Check 2 Step 1 / Check 5 extraction artifacts are re-verified
-// (framework/unit_validate_checklist.md §Extraction re-verification). Verify
-// requires one for any finding, or when a moved final-synthesis standard
-// forces it. Rule validate never synthesizes.
-func requiresFinalSynthesis(run *gaterun.Run, hasAnyFindings, hasBlockingFindings bool) bool {
+// Unit validate and verify also require one for blocking P0/P1 findings;
+// their P2/P3 findings are non-blocking advisories presented directly
+// (framework/severity_policy.md §11), and a moved final-synthesis standard
+// forces the synthesis too. Rule validate never synthesizes.
+func requiresFinalSynthesis(run *gaterun.Run, hasBlockingFindings bool) bool {
 	if run.TargetKind == gaterun.TargetKindRule {
 		return false
 	}
@@ -833,10 +874,7 @@ func requiresFinalSynthesis(run *gaterun.Run, hasAnyFindings, hasBlockingFinding
 	if len(run.Relationships) > 0 {
 		return true
 	}
-	if run.Gate == gaterun.GateValidate {
-		return hasBlockingFindings
-	}
-	return hasAnyFindings
+	return hasBlockingFindings
 }
 
 // updateDeferredLedger synchronizes the repository's deferred-findings ledger
@@ -1051,31 +1089,29 @@ func deriveGateOutcome(run *gaterun.Run, reports []reportRef) (*gateOutcome, err
 				out.EffectiveStatus[key] = statusForVerdict(verdict)
 			}
 		}
-		if requiresFinalSynthesis(run, runHasInputFindings(run, reports), runHasBlockingFindings(run, reports)) {
+		if requiresFinalSynthesis(run, runHasBlockingFindings(run, reports)) {
 			return nil, errors.New("gate-finalize rejected: the run has findings but no accepted final synthesis")
 		}
 		findings := []gaterun.Finding{}
-		if run.Gate == gaterun.GateValidate {
-			// A validate run finalizes without a final synthesis when it has no
-			// assigned relationships and no blocking finding: its P2/P3
-			// advisories are the accepted sessions' own findings, retained
-			// verbatim. The findings feed the failure record, the advisory
-			// carry, and the counts.
-			for _, rep := range reports {
-				if rep.spec.Kind == gaterun.SessionKindCross {
-					continue
-				}
-				findings = append(findings, resultFindings(rep.result)...)
+		// A validate or verify run finalizes without a final synthesis when it
+		// has no assigned relationships and no blocking P0/P1 finding: its
+		// P2/P3 advisories are the accepted sessions' own findings, retained
+		// verbatim. The findings feed the failure record, the advisory carry,
+		// and the counts.
+		for _, rep := range reports {
+			if rep.spec.Kind == gaterun.SessionKindCross {
+				continue
 			}
-			for i := range run.CarriedResults {
-				findings = append(findings, resultFindings(&run.CarriedResults[i])...)
-			}
-			merged, err := mergeFindingsByID(findings)
-			if err != nil {
-				return nil, err
-			}
-			out.Findings = merged
+			findings = append(findings, resultFindings(rep.result)...)
 		}
+		for i := range run.CarriedResults {
+			findings = append(findings, resultFindings(&run.CarriedResults[i])...)
+		}
+		merged, err := mergeFindingsByID(findings)
+		if err != nil {
+			return nil, err
+		}
+		out.Findings = merged
 		if out.Findings == nil {
 			out.Findings = []gaterun.Finding{}
 		}
@@ -1818,9 +1854,9 @@ func writeGateFinalizeUsage(w io.Writer) {
 	fmt.Fprintln(w, "repair through `revalidate`; a salvaged unit validate pass cache, a rule")
 	fmt.Fprintln(w, "validate target, and any other full-scope-only baseline recover with the")
 	fmt.Fprintln(w, "full plan; verify recovers with `reverify`). A structural divergence")
-	fmt.Fprintln(w, "(the input surface itself changed) discards the run. A run that produced findings")
-	fmt.Fprintln(w, "must carry an accepted final synthesis (the optional")
-	fmt.Fprintln(w, "`cross` session); a clean run finalizes directly. The tooling assembles one")
+	fmt.Fprintln(w, "(the input surface itself changed) discards the run. A run that requires a final synthesis")
+	fmt.Fprintln(w, "(assigned relationships, blocking P0/P1 findings, or a moved synthesis standard)")
+	fmt.Fprintln(w, "must carry its accepted `cross` session; any other run finalizes directly. The tooling assembles one")
 	fmt.Fprintln(w, "files entry per run input-surface file (whole-file hash + ordered chunk")
 	fmt.Fprintln(w, "sequence), attaches each check's lens and failure status, derives the")
 	fmt.Fprintln(w, "failure-record status map mechanically, then re-reads and runs the gate's own")

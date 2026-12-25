@@ -341,11 +341,11 @@ func TestUnitScanRowScopedDeltaSkipsRemovedCatalogRows(t *testing.T) {
 	}
 }
 
-// TestUnitScanNewDeclaredFileReopensWholeScan pins the declared-surface growth
-// rule: a new file in a declared surface can change a Step 1 declaration
-// verdict, so the whole scan re-runs; a new surplus row alone would judge only
-// Step 5 Part A.
-func TestUnitScanNewDeclaredFileReopensWholeScan(t *testing.T) {
+// TestUnitScanNewDeclaredFileRerunsDeclarationRowsAndNewSurplus pins the
+// narrower declared-surface growth rule: a new file in a declared surface can
+// change a Step 1 declaration verdict, so the declaration rows and the new
+// file's surplus row re-run; unaffected Step 5 rows carry.
+func TestUnitScanNewDeclaredFileRerunsDeclarationRowsAndNewSurplus(t *testing.T) {
 	root, main := deltaBaseline(t, "", nil)
 
 	data, err := os.ReadFile(main)
@@ -367,8 +367,22 @@ func TestUnitScanNewDeclaredFileReopensWholeScan(t *testing.T) {
 	if !grContainsString(coverageKeysOf(run), "unit:auth") {
 		t.Fatalf("the unit scan must re-run when the declared surface grew, got coverage %v", coverageKeysOf(run))
 	}
-	if len(run.ScanRows) != 0 {
-		t.Fatalf("a declared-surface growth must re-run the whole scan, got a row scope %v", run.ScanRows)
+	hasDeclaration, hasNewSurplus, hasOldSurplus := false, false, false
+	for _, row := range run.ScanRows {
+		switch {
+		case strings.HasPrefix(row, "decl:"):
+			hasDeclaration = true
+		case row == "surplus:extra.js":
+			hasNewSurplus = true
+		case row == "surplus:contracts.js":
+			hasOldSurplus = true
+		}
+	}
+	if !hasDeclaration || !hasNewSurplus {
+		t.Fatalf("a declared-surface growth must re-run declaration rows and the new surplus row, got %v", run.ScanRows)
+	}
+	if hasOldSurplus {
+		t.Fatalf("an unaffected existing surplus row must carry, got %v", run.ScanRows)
 	}
 }
 

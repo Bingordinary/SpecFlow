@@ -249,12 +249,12 @@ func TestDeltaPlanEvidenceContentChangeRerunsCheckSix(t *testing.T) {
 	}
 }
 
-// TestDeltaPlanAdvisoryCheckRerunsWholeCheck pins the advisory-carry rule under
-// object-level delta: an advisory is bound to its check key, so a check with a
-// recorded P2/P3 advisory is atomic — when one of its objects re-runs, every
-// object of that check re-runs and the session can re-judge the advisory
-// instead of dropping it (framework/validation_cache.md §Advisory carry).
-func TestDeltaPlanAdvisoryCheckRerunsWholeCheck(t *testing.T) {
+// TestDeltaPlanUnboundAdvisoryCheckRerunsWholeCheck pins the unbound fallback
+// of the advisory-carry rule under object-level delta: when a recorded P2/P3
+// advisory has no bound object for its check, every object of that check
+// re-runs so the session can re-judge the advisory instead of dropping it
+// (framework/validation_cache.md §Advisory carry).
+func TestDeltaPlanUnboundAdvisoryCheckRerunsWholeCheck(t *testing.T) {
 	repoRoot := writeEvidenceScopeRepo(t)
 	entries := []validationcache.FileEntry{
 		evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/unit_auth.md", mainCheckMarkers()),
@@ -303,6 +303,82 @@ func TestDeltaPlanAdvisoryCheckRerunsWholeCheck(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(run.Notices, " "), "P2/P3 advisories re-run fully: 10") {
 		t.Fatalf("missing advisory atomicity notice, got %v", run.Notices)
+	}
+}
+
+func TestDeltaPlanBoundAdvisoryRerunsOnlyBoundObject(t *testing.T) {
+	repoRoot := writeEvidenceScopeRepo(t)
+	full, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeFull, nil, nil, nil, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var check10 []string
+	for _, object := range full.ValidateObjects {
+		if object.Check == ClarityCheck {
+			check10 = append(check10, object.ID)
+		}
+	}
+	if len(check10) < 3 {
+		t.Fatalf("fixture needs at least three check-10 objects, got %v", check10)
+	}
+	trigger := "evidence:unit_auth:clarity"
+	var bound, other string
+	for _, id := range check10 {
+		if id == trigger {
+			continue
+		}
+		if bound == "" {
+			bound = id
+			continue
+		}
+		if other == "" {
+			other = id
+		}
+	}
+	if bound == "" || other == "" {
+		t.Fatalf("could not select bound/other check-10 objects from %v", check10)
+	}
+	entries := []validationcache.FileEntry{
+		evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/unit_auth.md", mainCheckMarkers()),
+		evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/evidence/unit_auth.md", nil),
+	}
+	advisory := Finding{
+		ID: "F-ADV-BOUND", Severity: "P2", SourceKey: ClarityCheck,
+		AffectedObjects: []string{bound},
+		Text:            "recorded clarity advisory",
+		Detail:          "problem: p\n  evidence: e\n  impact: i\n  fix: f\n",
+	}
+	writeValidateBaselineFor(t, repoRoot, "auth", entries, "pass", false, "full", advisory)
+
+	path := filepath.Join(repoRoot, "docs/specs/units/candidate/evidence/unit_auth.md")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := strings.Replace(string(data), "Logout behavior 60 keeps", "Logout behavior 60 changed", 1)
+	if updated == string(data) {
+		t.Fatal("evidence-record edit did not apply")
+	}
+	if err := os.WriteFile(path, []byte(updated), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	run, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeDelta, nil, nil, nil, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Mode != ModeDelta {
+		t.Fatalf("expected a delta plan, got mode %q (notices %v)", run.Mode, run.Notices)
+	}
+	if !containsRerunObject(run, trigger) || !containsRerunObject(run, bound) {
+		t.Fatalf("trigger %s and bound object %s must re-run; rerun=%v", trigger, bound, run.RerunObjects)
+	}
+	if containsRerunObject(run, other) {
+		t.Fatalf("unbound check-10 object %s must carry; rerun=%v", other, run.RerunObjects)
+	}
+	notices := strings.Join(run.Notices, " ")
+	if !strings.Contains(notices, "advisories re-run bound object(s) only") || !strings.Contains(notices, "check 10 (1 of") {
+		t.Fatalf("missing bound-advisory notice, got %v", run.Notices)
 	}
 }
 

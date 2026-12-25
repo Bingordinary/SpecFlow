@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/judgments"
+	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/specpaths"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/specvalidation"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/testsupport"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validatekeys"
@@ -113,7 +114,11 @@ func validateObjectBaseline(t *testing.T, repoRoot, unit string) []validatekeys.
 	} else if !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
-	return validatekeys.BuildCatalog(graph, validatekeys.CatalogInput{Unit: unit, EvidenceBase: evidenceBase, EvidenceSections: evidenceSections}, contract).Keys
+	globalRules, err := specpaths.StableGlobalRuleIDs(repoRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return validatekeys.BuildCatalog(graph, validatekeys.CatalogInput{Unit: unit, Rules: globalRules, EvidenceBase: evidenceBase, EvidenceSections: evidenceSections}, contract).Keys
 }
 
 // filePresenceForKeys records whether each `file:` read resolves, matching the
@@ -159,7 +164,35 @@ func writeValidateBaselineFor(t *testing.T, repoRoot, unit string, entries []val
 		}
 	}
 	catalog := validateObjectBaseline(t, repoRoot, unit)
-	judgments, err := json.Marshal(JudgmentBaseline{SchemaVersion: validationcache.RecordStateSchemaValidate, LogicalStatus: statuses, Findings: findings, SynthesisDigest: "sha256:test", ValidateObjects: catalog, FilePresence: filePresenceForKeys(t, repoRoot, catalog)})
+	objectStatus := map[string]string{}
+	for _, object := range catalog {
+		if statuses[object.Check] != "fail" {
+			objectStatus[object.ID] = "pass"
+			continue
+		}
+		bound := map[string]bool{}
+		unbound := false
+		for _, finding := range findings {
+			for _, key := range BaselineFindingKeys(finding) {
+				if key != object.Check {
+					continue
+				}
+				if len(finding.AffectedObjects) == 0 {
+					unbound = true
+					continue
+				}
+				for _, id := range finding.AffectedObjects {
+					bound[id] = true
+				}
+			}
+		}
+		if unbound || len(bound) == 0 || bound[object.ID] {
+			objectStatus[object.ID] = "fail"
+		} else {
+			objectStatus[object.ID] = "pass"
+		}
+	}
+	judgments, err := json.Marshal(JudgmentBaseline{SchemaVersion: validationcache.RecordStateSchemaValidate, LogicalStatus: statuses, ObjectStatus: objectStatus, Findings: findings, SynthesisDigest: "sha256:test", ValidateObjects: catalog, FilePresence: filePresenceForKeys(t, repoRoot, catalog)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -661,6 +694,48 @@ func TestDeltaPlanRepairCarriesUnchangedPassChecks(t *testing.T) {
 		if object.Check == "5" && !stringInSlice(run.RerunObjects, object.ID) {
 			t.Fatalf("every Check 5 object must re-run, missing %s in %v", object.ID, run.RerunObjects)
 		}
+	}
+}
+
+// TestDeltaPlanRepairBoundFindingForcesOnlyBoundObjects verifies object-level
+// finding attribution: a failed check whose finding names concrete objects
+// re-runs only those objects, while other objects of the same check carry.
+func TestDeltaPlanRepairBoundFindingForcesOnlyBoundObjects(t *testing.T) {
+	repoRoot := newRepo(t)
+	writeUnitItemsSpec(t, repoRoot, "auth.one", "auth.two")
+
+	checks := mainCheckMarkers()
+	for i := range checks {
+		checks[i].Status = "pass"
+		if checks[i].Check == "5" {
+			checks[i].Status = "fail"
+		}
+	}
+	entry := evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/unit_auth.md", checks)
+	finding := Finding{
+		ID: "baseline/acceptance/F1", Severity: "P1", Resolution: "actionable",
+		Text: "fixture check 5 finding", Detail: "fixture detail",
+		SourceKey: "5", AffectedKeys: []string{"5"},
+		AffectedObjects: []string{"item:auth.one:substance"},
+	}
+	writeValidateBaselineFor(t, repoRoot, "auth", []validationcache.FileEntry{entry}, "fail", true, "full", finding)
+
+	run, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeDelta, nil, nil, nil, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Mode != ModeRepair {
+		t.Fatalf("a failure record must derive a repair, got %q", run.Mode)
+	}
+	if len(run.RerunObjects) != 1 || run.RerunObjects[0] != "item:auth.one:substance" {
+		t.Fatalf("bound finding must force only item:auth.one:substance, got %v", run.RerunObjects)
+	}
+	notices := strings.Join(run.Notices, " ")
+	if strings.Contains(notices, "re-run all their objects") {
+		t.Fatalf("a bound finding must not claim the whole check re-runs: %v", run.Notices)
+	}
+	if !strings.Contains(notices, "check 5 (1 of") {
+		t.Fatalf("the repair notice must report the forced fraction, got %v", run.Notices)
 	}
 }
 

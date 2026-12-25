@@ -253,11 +253,12 @@ type Finding struct {
 	// means the finding can be repaired directly, needs_decision means the
 	// user must choose before any repair. Every new finding, including a final
 	// synthesis finding, carries the label; empty is legacy data.
-	Resolution   string   `json:"resolution,omitempty"`
-	Text         string   `json:"text"`
-	Detail       string   `json:"detail"`
-	SourceKey    string   `json:"source_key,omitempty"`
-	AffectedKeys []string `json:"affected_keys,omitempty"`
+	Resolution      string   `json:"resolution,omitempty"`
+	Text            string   `json:"text"`
+	Detail          string   `json:"detail"`
+	SourceKey       string   `json:"source_key,omitempty"`
+	AffectedKeys    []string `json:"affected_keys,omitempty"`
+	AffectedObjects []string `json:"affected_objects,omitempty"`
 	// OwnedBy is the unit whose behavior the finding belongs to, set by the
 	// cross synthesis's ownership records. Empty means unassigned: the finding
 	// drives this unit's gate. A finding owned by another unit is deferred —
@@ -359,6 +360,18 @@ type SessionResult struct {
 	// promise entry ids. The design record's spec pins are derived from these
 	// anchors (framework/unit_verify_checklist.md §Output Format → Spec basis).
 	SpecBasis map[string][]string `json:"spec_basis,omitempty"`
+	// CodeBasis records, per verify item key, the code anchors the report
+	// declared as the implementation regions its judgment relied on
+	// (`path#symbol`). The item record's code pins are derived from these
+	// anchors; an item without a resolvable declaration falls back to its
+	// whole declared code surface.
+	CodeBasis map[string][]string `json:"code_basis,omitempty"`
+	// RelationshipConsumed records, per final-synthesis relationship, the
+	// local coverage keys the relationship conclusion actually compared. A
+	// later verify delta re-checks the relationship only when one of those
+	// keys re-ran; a report without the declaration falls back to the
+	// relationship's coarse consumed-key classes.
+	RelationshipConsumed map[string][]string `json:"relationship_consumed,omitempty"`
 }
 
 // EvidencePin is the whole-file content pin of one evidence file a
@@ -383,13 +396,17 @@ type JudgmentBaseline struct {
 	// verdict covers its assigned objects. ObjectStatus narrows repairs when
 	// the reviewer can attribute failures to specific objects.
 	ValidateObjects []validatekeys.Key `json:"validate_objects,omitempty"`
-	// FilePresence records whether every declared `affects.files` path
-	// existed when the baseline was judged. Check 6 and Check 9 read file
-	// existence, so an add/remove must invalidate their objects even when the
-	// unit spec itself did not move.
+	// FilePresence records whether every declared `affects.files` path and
+	// every cited `affects.evidence_files` path existed when the baseline was
+	// judged. Check 6 and Check 9 read file existence, so an add/remove must
+	// invalidate their objects even when the unit spec itself did not move.
 	FilePresence    map[string]bool `json:"file_presence,omitempty"`
 	SynthesisDigest string          `json:"synthesis_digest"`
 	Relationships   []string        `json:"relationships"`
+	// RelationshipConsumed records, per relationship name, the local keys its
+	// conclusion actually compared. It is optional baseline audit state; an
+	// absent entry uses the relationship's coarse consumed-key class.
+	RelationshipConsumed map[string][]string `json:"relationship_consumed,omitempty"`
 	// SynthesisEvidence pins the evidence the final synthesis read but that no
 	// individual conclusion owns: the run's supplied evidence inputs. A change
 	// to any of them re-runs the synthesis — and with it the unit's
@@ -536,6 +553,17 @@ type Run struct {
 	OwnSpecFiles  []string                     `json:"own_spec_files,omitempty"`
 	CarriedKeys   []string                     `json:"carried_keys,omitempty"`
 	CarriedLenses map[string]string            `json:"carried_lenses,omitempty"`
+	// CarriedRelationshipConsumed snapshots the baseline's recorded
+	// `Cross item keys` for standing verify relationships this run carries, so
+	// rewriting the baseline without a new synthesis preserves their consumed
+	// key declarations. Absent entries keep the relationship's coarse
+	// coverage-key class fallback.
+	CarriedRelationshipConsumed map[string][]string `json:"carried_relationship_consumed,omitempty"`
+	// CarriedSynthesisEvidence snapshots the baseline's final-synthesis
+	// supplied-evidence pins when a verify run carries a synthesis conclusion
+	// without re-running the synthesis. Rewriting the baseline keeps these pins
+	// so a later change to cited evidence still stales the carried conclusion.
+	CarriedSynthesisEvidence []EvidencePin `json:"carried_synthesis_evidence,omitempty"`
 	// RerunKeys are the caller's explicit force-execution overrides. A full or
 	// delta plan never imports a matching pending judgment for these keys; a
 	// delta plan additionally places the named object/key in the re-run set.
@@ -1148,11 +1176,23 @@ func planUnlocked(repoRoot, gate, targetKind, targetName, target, mode string, e
 			if err != nil {
 				return nil, err
 			}
+			if len(state.SynthesisEvidence) > 0 {
+				run.CarriedSynthesisEvidence = append([]EvidencePin(nil), state.SynthesisEvidence...)
+			}
 			for _, key := range carried {
 				if ref, ok := state.Records[key]; ok {
 					ref.Source = "carried"
 					ref.Layer = target
 					run.Records[key] = ref
+				}
+				if IsRelationshipKey(key) {
+					name := relationshipName(key)
+					if consumed := state.RelationshipConsumed[name]; len(consumed) > 0 {
+						if run.CarriedRelationshipConsumed == nil {
+							run.CarriedRelationshipConsumed = map[string][]string{}
+						}
+						run.CarriedRelationshipConsumed[name] = append([]string(nil), consumed...)
+					}
 				}
 			}
 		}
@@ -1396,11 +1436,9 @@ func (d *Derivation) resolveRun(gate, targetKind, targetName, target, mode strin
 		if err != nil {
 			return nil, fmt.Errorf("load validate check contract: %w", err)
 		}
-		var ruleIDs []string
-		for _, ref := range run.Refs {
-			if ref.Source == SourceDerived && strings.HasPrefix(ref.Ref, "rule:") {
-				ruleIDs = append(ruleIDs, strings.TrimPrefix(ref.Ref, "rule:"))
-			}
+		ruleIDs, err := specpaths.StableGlobalRuleIDs(repoRoot)
+		if err != nil {
+			return nil, fmt.Errorf("list stable global rules: %w", err)
 		}
 		var evidenceBase string
 		var evidenceSections []validatekeys.EvidenceSection

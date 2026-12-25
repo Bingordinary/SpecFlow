@@ -54,176 +54,6 @@ var protocolStandards = map[standardKey][]string{
 	},
 }
 
-// mechanismSections lists, per protocol document, the sections that describe
-// how a run is planned, executed, recorded, parsed or terminated rather than
-// what counts as a pass, a problem, or how severe it is. A conclusion may be
-// reused while those sections change: they do not carry the standard it was
-// made under, so changing them must not invalidate it.
-//
-// A named section covers its heading and every line up to the next heading of
-// the same or a higher level, so a named section must not contain judging text.
-// A section that mixes both stays in the fingerprint: excluding it would drop
-// judging text, and the tolerable direction is keeping too much (a re-run),
-// never reusing a conclusion the current standard would not support. Everything
-// not named here stays part of the standard. Naming a section that does not
-// resolve is an error: a renamed heading must fail loudly rather than silently
-// widen the fingerprint.
-var mechanismSections = map[string][]string{
-	"unit_verify_checklist.md": {
-		"Run Orientation and Session Plumbing",
-		"Coverage Keys and Session Partitioning",
-		"The quality lens",
-		"Session composition and batch inputs",
-		"Session inputs and record reuse",
-		"Promote gate and cache requirement",
-		"7. Finding Output Format",
-		"Mode Selection",
-		"Target Selection",
-		"Subagent Launch and Permissions",
-		"Output Format",
-		"Unified Report Skeleton",
-		"Report skeleton and field definitions",
-		"Completion — Persist Gate Cache",
-		"Body format (verify)",
-		"Lens Body Skeletons",
-		"Per-Item Report Format and Test Discovery",
-		"Annotation Output Format",
-		"Gate-Extend and Input Manifest",
-		"Plan-Time Scan and Report Format",
-		"Batch classification (main agent)",
-		"Full and Delta Coverage Sets",
-		"Mission Submission and Report Contract",
-		"Final Synthesis Mission and Tool Contract",
-		"Summary format",
-		"Fix execution rules",
-		"Re-check after fixes",
-		"Stable-only mode",
-		"Step 8 — Write verify cache (tooling finalize)",
-		"Delta re-run (reverify@{unit})",
-	},
-	"unit_validate_checklist.md": {
-		"Overview",
-		"Mode Selection",
-		"Stable-only mode",
-		"Output Format",
-		"Unified Report Skeleton",
-		"Report skeleton and field definitions",
-		"Completion — Persist Gate Cache",
-		"Scope and lifecycle",
-		"Step 9 — Write validate cache (tooling finalize)",
-		"Per-object catalog (unit validate)",
-		"Delta/repair re-run (revalidate@{unit})",
-		"Batch classification (validate)",
-		"Summary format",
-		"Validate-specific notes",
-	},
-	"rule_validate_checklist.md": {
-		"Overview",
-		"Mode Selection",
-		"Output Format",
-		"Unified Report Skeleton",
-		"Report skeleton and field definitions",
-		"Completion — Persist Gate Cache",
-		"Write cache (tooling finalize)",
-		"Stable-only mode",
-		"No partial run for rules",
-	},
-	"shared_judgments.md": {
-		"Audience",
-		"Task batching and record inputs",
-		"Immutable storage and task allocation",
-		"Cache, delta and release",
-	},
-	"verification_scope.md": {
-		"Problem",
-		"Solution",
-		"Command Mode Principles",
-		"Syntax",
-		"Validate",
-		"Verify",
-		"Rule (validate only)",
-		"Delta re-runs (re* instruction family)",
-		"Batch runs (`@all`)",
-		"Freshness check (read-only)",
-		"Dependency Analysis (read-only)",
-		"Keyword Resolution",
-		"Parsing order",
-		"Target domains",
-		"Public Reuse and Allocation",
-		"Coverage Run Mechanics",
-		"Session capacity",
-		"Durable acceptance and replanning",
-		"Session record",
-		"Coverage keys",
-		"Input Surface Mechanics",
-		"Session report contract",
-		"Report Field and Parse Contract",
-		"Final Synthesis Mechanics",
-		"Deferral Routing Mechanics",
-		"Execution topology",
-		"Guarantee Boundary",
-		"Mission assembly and submission",
-		"Check / session scope",
-		"Plan-Selected Names and Disposal",
-		"Verify Synthesis Report Keys",
-		"Validate Synthesis Report Keys",
-		"Delta Runs",
-		"Change detection",
-		"The validate delta boundary",
-		"Verify scope and the mechanical floor",
-		"Execution",
-		"Failure recovery",
-		"Trust statement",
-		"Layer applicability",
-		"Stable-only Targets",
-		"Targeted Runs",
-		"Output Format",
-		"Full result (verify)",
-		"Targeted result (verify)",
-		"Validate full",
-		"Full result with a finding (validate)",
-		"Validate targeted",
-		"Delta result (validate)",
-		"Check Communication to Users",
-		"Present Findings",
-		"Cache Interaction",
-		"Write rules",
-		"Cache semantics",
-		"Relationship with Promote",
-		"State Transition Disclosure",
-	},
-	"severity_policy.md": {
-		"1. Purpose",
-		"2. Scope",
-		"Finding Block Delivery",
-		"7. Relationship To Other Files",
-		"8. Non-Goals",
-		"10. Code Review Severity Extension (Quality Lens)",
-		"Current Execution Positions",
-		"Execution position and ordering",
-		"Session composition and batch inputs",
-		"Session inputs and record reuse",
-		"Promote gate and cache requirement",
-		"7. Finding Output Format",
-	},
-	// spec_writing_guide.md names no section here: it is the spec-format
-	// contract every validate and verify check judges by, and its sections mix
-	// judging rules with mechanism references (for example §13 Section Regions
-	// defines the structural checks Check 1/8 apply and also explains cache
-	// freshness). A mixed section stays in the standard, so nothing is excluded
-	// and the whole document is fingerprint input. The empty list is declared so
-	// the document-set check proves that decision was made, not overlooked.
-	"spec_writing_guide.md": {},
-	// core/promise_model.md is unit validate's promise standard: Check 5h
-	// applies its §Granularity and §Contract blocks, not only the mechanical
-	// Check 15. Its sections mix judging rules with mechanism references (the
-	// validation command, the state-record path, layer resolution), so the whole
-	// document stays in the fingerprint. Excluding too little costs a re-run;
-	// excluding a judging rule would silently reuse a conclusion the current
-	// standard no longer supports (framework/spec_flow_review.md §2.17).
-	"core/promise_model.md": {},
-}
-
 // ProtocolDocuments returns the judging documents a gate/target standard
 // deploys, in fingerprint order. An unknown pair returns nil.
 func ProtocolDocuments(gate, targetKind string) []string {
@@ -235,9 +65,9 @@ func ProtocolDocuments(gate, targetKind string) []string {
 }
 
 // Protocol fingerprints the judging standard one gate deploys in this project:
-// the judging text of that gate's protocol documents, with the mechanism
-// sections removed. It errors on an unknown gate/target pair instead of
-// guessing a standard.
+// the judging text of that gate's protocol documents, excluding the sections
+// explicitly classified as non-judging. It errors on an unknown gate/target
+// pair instead of guessing a standard.
 func Protocol(root, gate, targetKind string) (string, error) {
 	documents, known := protocolStandards[standardKey{gate: gate, targetKind: targetKind}]
 	if !known {
@@ -259,9 +89,9 @@ func Protocol(root, gate, targetKind string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("read judging document %s: %w", name, err)
 		}
-		criteria, err := withoutMechanismSections(string(data), mechanismSections[name])
+		criteria, err := protocolJudgingText(string(data), name)
 		if err != nil {
-			return "", fmt.Errorf("framework/%s: %w", name, err)
+			return "", err
 		}
 		content = append(content, criteria...)
 	}
@@ -269,8 +99,8 @@ func Protocol(root, gate, targetKind string) (string, error) {
 }
 
 // MustProtocol is Protocol for callers that cannot propagate an error. It
-// panics when the gate has no standard or a protocol document does not carry
-// its declared mechanism sections.
+// panics when the gate has no standard or a protocol document fails its
+// explicit section classification.
 func MustProtocol(root, gate, targetKind string) string {
 	protocol, err := Protocol(root, gate, targetKind)
 	if err != nil {
@@ -340,52 +170,11 @@ func HeadingTitle(line string) (int, string, bool) {
 	return heading(line)
 }
 
-// MechanismSectionNames returns a copy of the mechanism section names declared
-// for a protocol document. Framework-document test fixtures use this to stay
-// aligned with the fingerprint contract: a fixture document must resolve every
-// mechanism section declared for the real document it stands in for.
-func MechanismSectionNames(document string) []string {
-	names := mechanismSections[document]
-	out := make([]string, len(names))
-	copy(out, names)
-	return out
-}
-
 type documentSection struct {
 	line  int
 	end   int
 	level int
 	text  string
-}
-
-func withoutMechanismSections(text string, names []string) (string, error) {
-	lines := strings.Split(text, "\n")
-	sections := documentSections(lines)
-	skip := make([]bool, len(lines))
-	seen := map[string]bool{}
-	for _, name := range names {
-		if seen[name] {
-			return "", fmt.Errorf("mechanism section %q is listed twice", name)
-		}
-		seen[name] = true
-		match := -1
-		for i, s := range sections {
-			if s.text != name {
-				continue
-			}
-			if match >= 0 {
-				return "", fmt.Errorf("mechanism section %q matches more than one heading", name)
-			}
-			match = i
-		}
-		if match < 0 {
-			return "", fmt.Errorf("mechanism section %q not found", name)
-		}
-		for i := sections[match].line; i < sections[match].end; i++ {
-			skip[i] = true
-		}
-	}
-	return joinUnskipped(lines, skip, "mechanism section")
 }
 
 // withoutSections removes the named heading subtrees from a document. Names

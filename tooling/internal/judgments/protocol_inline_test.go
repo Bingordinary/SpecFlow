@@ -13,28 +13,21 @@ import (
 // is the property unit validate relies on to re-run one coverage group
 // instead of the whole gate.
 func TestProtocolSectionFingerprintBindsOnlyTheReadSection(t *testing.T) {
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "tooling"), 0755); err != nil {
+	root := copyProtocolDocsRoot(t)
+	path := filepath.Join(root, "framework", "unit_validate_checklist.md")
+	original, err := os.ReadFile(path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "tooling", "manifest.tsv"), []byte("fixture"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(root, "framework"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	docPath := filepath.Join(root, "framework", "unit_validate_checklist.md")
-	writeDoc := func(check5, check2 string) {
-		t.Helper()
-		doc := "# Checklist\n\n## Check 5\n\n" + check5 + "\n\n## Check 2\n\n" + check2 + "\n"
-		if err := os.WriteFile(docPath, []byte(doc+mechanismFixture("unit_validate_checklist.md")), 0644); err != nil {
+	restore := func() {
+		if err := os.WriteFile(path, original, 0644); err != nil {
 			t.Fatal(err)
 		}
 	}
+	defer restore()
 	check5 := ProtocolSection{File: "unit_validate_checklist.md", Level: 2, Heading: "Check 5"}
 	check2 := ProtocolSection{File: "unit_validate_checklist.md", Level: 2, Heading: "Check 2"}
 
-	writeDoc("five original", "two original")
 	fiveBefore, err := ProtocolSectionFingerprint(root, []ProtocolSection{check5})
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +37,13 @@ func TestProtocolSectionFingerprintBindsOnlyTheReadSection(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	writeDoc("five edited", "two original")
+	edited := strings.Replace(string(original), "## Check 5 — Acceptance coverage & correctness\n", "## Check 5 — Acceptance coverage & correctness\n\nfive edited\n", 1)
+	if edited == string(original) {
+		t.Fatal("Check 5 heading not found")
+	}
+	if err := os.WriteFile(path, []byte(edited), 0644); err != nil {
+		t.Fatal(err)
+	}
 	fiveAfter, err := ProtocolSectionFingerprint(root, []ProtocolSection{check5})
 	if err != nil {
 		t.Fatal(err)
@@ -65,31 +64,28 @@ func TestProtocolSectionFingerprintBindsOnlyTheReadSection(t *testing.T) {
 	}
 }
 
-// TestProtocolSectionFingerprintIncludesRenderedText proves the fingerprint
-// hashes the same text the mission renders: source, heading, and content. A
-// binding that ignored the section text would let a framework edit reuse a
-// conclusion it no longer supports.
 func TestProtocolSectionFingerprintIncludesRenderedText(t *testing.T) {
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "tooling"), 0755); err != nil {
+	root := copyProtocolDocsRoot(t)
+	path := filepath.Join(root, "framework", "severity_policy.md")
+	original, err := os.ReadFile(path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "tooling", "manifest.tsv"), []byte("fixture"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(root, "framework"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	docPath := filepath.Join(root, "framework", "severity_policy.md")
-	if err := os.WriteFile(docPath, []byte("## 4. Severity Levels\n\nfirst body\n"+mechanismFixture("severity_policy.md")), 0644); err != nil {
-		t.Fatal(err)
-	}
+	defer func() {
+		if err := os.WriteFile(path, original, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}()
 	section := ProtocolSection{File: "severity_policy.md", Level: 2, Heading: "4. Severity Levels"}
 	before, err := ProtocolSectionFingerprint(root, []ProtocolSection{section})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(docPath, []byte("## 4. Severity Levels\n\nsecond body\n"+mechanismFixture("severity_policy.md")), 0644); err != nil {
+	edited := strings.Replace(string(original), "## 4. Severity Levels\n", "## 4. Severity Levels\n\nsecond body\n", 1)
+	if edited == string(original) {
+		t.Fatal("severity heading not found")
+	}
+	if err := os.WriteFile(path, []byte(edited), 0644); err != nil {
 		t.Fatal(err)
 	}
 	after, err := ProtocolSectionFingerprint(root, []ProtocolSection{section})
@@ -128,14 +124,6 @@ func TestProtocolVerifySessionFingerprintResolvesClassSections(t *testing.T) {
 			}
 		}
 	}
-}
-
-func mechanismFixture(document string) string {
-	var b strings.Builder
-	for _, name := range MechanismSectionNames(document) {
-		b.WriteString("\n## " + name + "\n\nOperational instructions.\n")
-	}
-	return b.String()
 }
 
 func TestProtocolNestedReportEditsKeepJudgments(t *testing.T) {

@@ -27,10 +27,10 @@ checks:
         reads: [section]
       - kind: evidence
         suffix: structure
-        reads: [evidence, unit]
+        reads: [evidence, structure]
       - kind: global
         key: global:graph
-        reads: [all_sections, all_items, all_promises, unit]
+        reads: [structure]
 
   - id: "10"
     group: document
@@ -42,7 +42,7 @@ checks:
         reads: [section, evidence_sections_for_items_sourced_by_section]
       - kind: evidence
         suffix: clarity
-        reads: [evidence, unit]
+        reads: [evidence, structure]
       - kind: global
         key: global:narrative-coherence
         reads: [all_sections, all_items, all_promises, unit]
@@ -95,7 +95,7 @@ checks:
         when: has_sources
         reads: [item, sources]
       - kind: contradiction
-        reads: [item, item]
+        reads: [item, item, all_promises, sources]
       - kind: promise
         suffix: contract
         reads: [promise, sources]
@@ -115,10 +115,10 @@ checks:
     units:
       - kind: item
         suffix: affects
-        reads: [item, affects]
+        reads: [item_affects_ref, affects, rule_declarations]
       - kind: evidence
         suffix: references
-        reads: [evidence, unit]
+        reads: [evidence, structure]
 
   - id: "7"
     group: external
@@ -149,4 +149,4 @@ checks:
         reads: [file, file_items]
       - kind: global
         key: global:surface-associations
-        reads: [all_items, all_files]
+        reads: [all_files, all_affects]

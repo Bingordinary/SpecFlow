@@ -117,17 +117,17 @@ func TestDeltaPlanWholeFileChangeCoversFullScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if run.Mode != ModeFull {
-		t.Fatalf("an own-content change must upgrade the run to full, got mode %q", run.Mode)
+	if run.Mode != ModeDelta {
+		t.Fatalf("a section-local change keeps the object-level delta, got mode %q", run.Mode)
 	}
-	if got, want := strings.Join(coverageKeysOf(run), ","), "document,design,acceptance,external"; got != want {
-		t.Fatalf("coverage = %s, want %s", got, want)
+	if stringInSlice(coverageKeysOf(run), "external") {
+		t.Fatalf("an external group with no changed reader must carry, coverage=%v", coverageKeysOf(run))
 	}
-	if len(run.CarriedKeys) != 0 {
-		t.Fatalf("a full-scope plan carries nothing, got %v", run.CarriedKeys)
+	if len(run.CarriedKeys) == 0 {
+		t.Fatalf("a delta plan must carry unaffected checks, got no carried keys")
 	}
-	if !strings.Contains(strings.Join(run.Notices, " "), "every object has changed") {
-		t.Fatalf("expected the full-scope notice, got %v", run.Notices)
+	if !strings.Contains(strings.Join(run.Notices, " "), "object(s) re-run") {
+		t.Fatalf("expected the object re-run notice, got %v", run.Notices)
 	}
 }
 
@@ -244,10 +244,16 @@ func TestDeltaPlanNewDerivedRuleRunsExternalGroup(t *testing.T) {
 	if !stringInSlice(coverageKeysOf(run), "external") {
 		t.Fatalf("a newly published derived rule must re-run the external group, got coverage %v", coverageKeysOf(run))
 	}
-	for _, key := range []string{"6", "9"} {
+	if stringInSlice(coverageKeysOf(run), "document") || containsRerunObject(run, "global:graph") {
+		t.Fatalf("a newly published global rule must not re-run Check 1 global:graph whose read set is unchanged, got coverage %v rerun %v", coverageKeysOf(run), run.RerunObjects)
+	}
+	for _, key := range []string{"9"} {
 		if !stringInSlice(run.CarriedKeys, key) {
-			t.Fatalf("check %s has no object depending on the changed rule and must carry, got %v", key, run.CarriedKeys)
+			t.Fatalf("check %s has no object depending on the changed rule's rule_refs and must carry, got %v", key, run.CarriedKeys)
 		}
+	}
+	if stringInSlice(run.CarriedKeys, "6") {
+		t.Fatalf("a newly published global rule changes the formal rule-declaration surface and must reopen Check 6, got carried %v", run.CarriedKeys)
 	}
 	for _, key := range []string{"7", "8"} {
 		if stringInSlice(run.CarriedKeys, key) {

@@ -12,7 +12,7 @@ Public execution batches do not enlarge the design session's inputs. A co-batche
 
 ### 2. Pre-review Setup
 
-Public checks read the file evidence surface fixed by the mission: the reviewed file, its cited `affects.evidence_files`, the declared dependency spec objects, plus the related files the coordinator supplied through the input manifest. Related evidence is never auto-linked by filename or stem. Do not read unfinished peer designs. A missing evidence path is reported (`Verification could not complete — missing read ref: <repo-relative path>`), not judged around; the coordinator adds it to the open run with `specflowctl gate-extend`.
+Public checks read the file evidence surface fixed by the mission: the reviewed file, its cited `affects.evidence_files`, the declared dependency spec objects, plus the related files the coordinator supplied through the input manifest. Related evidence is never auto-linked by filename or stem. Do not read unfinished peer designs. A missing evidence path is reported (`Verification could not complete — missing read ref: <repo-relative path>`), not judged around.
 
 Design and architecture checks read their selected unit spec, applicable rules and code. Extract accepted trade-offs, architectural decisions, design constraints, known debt and non-goals from that unit's published design context.
 
@@ -26,6 +26,8 @@ Design and architecture checks read their selected unit spec, applicable rules a
 
 1. Reuse accepted public observations only when coverage, code content and protocol are valid; otherwise execute the public check.
 2. Consume the public records for the design session's assigned files only, whether executed, imported, reused or carried. For each observation in those records, the design reviewer reports `Observation disposition: <id> = retained|suppressed — <unit-specific evidence and reason>`. In a co-batched session the design reviewer disposes the observations collected in the same report's code blocks instead of consuming a published record: write the code blocks first, then reference each observation by its tool-assigned id — finding ids are `<run>/<session>/F<k>` in report order across the whole report, not restarted per file. A public observation's finding block belongs to the block or record that published it: the design block disposes the observation once through its `Observation disposition` and never re-authors that finding block, and the design block's own finding blocks carry only findings the design reviewer raises itself — the tooling rejects a design finding that restates a public observation.
+
+The coordinator adds a missing evidence path to the open run with `specflowctl gate-extend`.
 
 ### 4. Review Dimensions
 
@@ -75,7 +77,7 @@ Dead code and unhealthy signals.
 
 - **What to flag**: Uncalled functions, unused variables, commented-out code blocks, unreachable branches, outdated patterns inconsistent with the rest of the project
 - **Spec interaction**: **None**. Dead code has no "intentional design" — flag on sight.
-- **Not considered**: —
+- **Not considered**: mechanical formatting and whitespace defects (Go formatting, trailing whitespace, trailing blank lines, missing final newline) — `specflowctl lint --paths <paths>` reports them as read-only diagnostics, never reviewer findings
 
 #### Dimension 7: Unplanned Debt
 
@@ -110,7 +112,7 @@ Test code is judged by the `quality` lens. The `alignment` lens considers tests 
 | **P0** | Definitively causes production misbehavior | Determined from code structure alone, no runtime data needed | Null pointer dereference, deadlock, resource leak, race condition, incorrect lock usage, use-after-close | Block |
 | **P1** | Inevitably causes maintenance pain or high-probability bugs | Latent but will surface over time | Silently swallowed exceptions, broken error propagation paths, large-scale logic duplication | Block |
 | **P2** | Real but not severe | Affects readability and maintainability, not correctness | Mysterious Name, Feature Envy, localized Primitive Obsession, small Data Clumps | Don't block |
-| **P3** | Objective, local style, clarity, or hygiene discrepancy | Reproducible from repository facts; does not affect correctness or materially harm maintainability | Unused import, minor established-convention deviation, stale comment with a direct code mismatch | Don't block |
+| **P3** | Objective, local clarity or hygiene discrepancy | Reproducible from repository facts; does not affect correctness or materially harm maintainability | Stale comment with a direct code mismatch, dead helper with no caller, convention deviation against an explicit repository rule | Don't block |
 
 P0/P1 findings block promote.
 
@@ -132,6 +134,8 @@ A finding may be reported as P3 only when all of the following are true:
 5. The recommendation is either one concrete repair or a clearly identified decision item. A recommendation containing "consider", "or", or "maybe" is not eligible for the batch group; those words do not by themselves invalidate a real P3 decision item.
 
 Dead code, comment/code contradiction, established-convention deviation, and an unreachable comment or interface promise are common examples of these proof shapes, not an exhaustive issue whitelist. If the anchor is missing or fails to establish a present discrepancy, remove the finding rather than demoting it to P2.
+
+Mechanical formatting and whitespace defects are outside the P3 reviewer standard: `specflowctl lint --paths <paths>` reports them as read-only tool diagnostics and reviewers never raise them as findings.
 
 ### 7. Finding Output Format
 

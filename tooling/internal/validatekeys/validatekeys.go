@@ -6,6 +6,7 @@
 package validatekeys
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -47,14 +48,16 @@ type Section struct {
 
 // Item is one acceptance item's parsed declaration subset.
 type Item struct {
-	ID                  string   `json:"id"`
-	Promise             string   `json:"promise,omitempty"`
-	Sources             []string `json:"sources,omitempty"`
-	Files               []string `json:"files,omitempty"`
-	Rules               []string `json:"rules,omitempty"`
-	VerificationSurface string   `json:"verification_surface,omitempty"`
-	Start               int      `json:"start"`
-	End                 int      `json:"end"`
+	ID                    string   `json:"id"`
+	Promise               string   `json:"promise,omitempty"`
+	Sources               []string `json:"sources,omitempty"`
+	Files                 []string `json:"files,omitempty"`
+	Rules                 []string `json:"rules,omitempty"`
+	VerificationSurface   string   `json:"verification_surface,omitempty"`
+	ImplementationSurface string   `json:"implementation_surface,omitempty"`
+	EvidenceFiles         []string `json:"evidence_files,omitempty"`
+	Start                 int      `json:"start"`
+	End                   int      `json:"end"`
 }
 
 // Promise is one promise entry's parsed declaration subset.
@@ -75,6 +78,14 @@ type Graph struct {
 	Rules          []string        `json:"rules,omitempty"`
 	NonBehavior    map[string]bool `json:"non_behavior,omitempty"`
 	UnresolvedRefs []string        `json:"unresolved_refs,omitempty"`
+
+	// structureDigest fingerprints the spec's structured declarations (headings,
+	// item/promise fields, affects declarations, contract blocks) without prose.
+	// Every affectsDigest maps an item id to the content identifier of its
+	// affects declaration block. Both are computed from the same content Parse
+	// read, so catalog reads can carry them as content-addressed dependencies.
+	structureDigest string
+	affectsDigest   map[string]string
 }
 
 // Catalog is the complete judgment key set for a full run.
@@ -91,11 +102,22 @@ type Catalog struct {
 // anchors: a key catalog built over an ambiguous graph cannot be trusted.
 func Parse(unit, content string) (*Graph, error) {
 	g := &Graph{
-		Unit:        unit,
-		Sections:    parseSections(content),
-		NonBehavior: parseNonBehaviorBlocks(content),
+		Unit:          unit,
+		Sections:      parseSections(content),
+		NonBehavior:   parseNonBehaviorBlocks(content),
+		affectsDigest: map[string]string{},
 	}
 	g.Rules = parseFrontmatterList(content, "rule_refs")
+	structure := specStructureFingerprint{Rules: append([]string(nil), g.Rules...)}
+	for block := range g.NonBehavior {
+		structure.NonBehavior = append(structure.NonBehavior, block)
+	}
+	sort.Strings(structure.NonBehavior)
+	for _, section := range g.Sections {
+		structure.Sections = append(structure.Sections, sectionStructure{
+			Heading: section.Heading, Level: section.Level, Direct: section.Direct, Parent: section.Parent,
+		})
+	}
 
 	seenHeadings := map[string]bool{}
 	for _, section := range g.Sections {
@@ -110,6 +132,10 @@ func Parse(unit, content string) (*Graph, error) {
 		p.Sources = fieldList(region.Text, "source")
 		p.DependsOn = fieldList(region.Text, "depends_on")
 		g.Promises = append(g.Promises, p)
+		structure.Promises = append(structure.Promises, promiseStructure{
+			ID: p.ID, Sources: p.Sources, DependsOn: p.DependsOn,
+			ContractBlock: declarationBlock(region.Text, "contract"),
+		})
 	}
 	if err := uniqueIDs("promise", promiseIDs(g.Promises)); err != nil {
 		return nil, err
@@ -120,16 +146,32 @@ func Parse(unit, content string) (*Graph, error) {
 		it.Promise = fieldScalar(region.Text, "promise")
 		it.Sources = fieldList(region.Text, "source")
 		it.VerificationSurface = fieldScalar(region.Text, "verification_surface")
-		files, rules, err := affectsFields(region.Text)
+		it.ImplementationSurface = fieldScalar(region.Text, "implementation_surface")
+		files, evidenceFiles, rules, err := affectsFields(region.Text)
 		if err != nil {
 			return nil, err
 		}
-		it.Files, it.Rules = files, rules
+		it.Files, it.EvidenceFiles, it.Rules = files, evidenceFiles, rules
 		g.Items = append(g.Items, it)
+		affectsBlock := declarationBlock(region.Text, "affects")
+		g.affectsDigest[it.ID] = contenthash.RegionCID(affectsBlock)
+		structure.Items = append(structure.Items, itemStructure{
+			ID: it.ID, Promise: it.Promise, Sources: it.Sources,
+			Files: it.Files, Rules: it.Rules,
+			VerificationSurface:   it.VerificationSurface,
+			ImplementationSurface: it.ImplementationSurface,
+			AffectsBlock:          affectsBlock,
+		})
 	}
 	if err := uniqueIDs("acceptance item", itemIDs(g.Items)); err != nil {
 		return nil, err
 	}
+	structure.Layout = specLayout(content, g.Sections)
+	encodedStructure, err := json.Marshal(structure)
+	if err != nil {
+		return nil, fmt.Errorf("encode unit structure fingerprint: %w", err)
+	}
+	g.structureDigest = contenthash.CID(encodedStructure)
 
 	for _, source := range allSources(g) {
 		if !seenHeadings[source] {
@@ -381,10 +423,211 @@ func fieldScalar(region, field string) string {
 	return ""
 }
 
-func affectsFields(region string) (files, rules []string, err error) {
+type specStructureFingerprint struct {
+	Rules       []string           `json:"rules,omitempty"`
+	NonBehavior []string           `json:"non_behavior,omitempty"`
+	Sections    []sectionStructure `json:"sections"`
+	Items       []itemStructure    `json:"items"`
+	Promises    []promiseStructure `json:"promises"`
+	// Layout records the document's structural line shape and placement
+	// (headings, field keys, list entries, fences, prose lines, and empty
+	// regions) without prose wording, so a prose-only edit that changes
+	// region semantics — for example a paragraph added after the
+	// acceptance item set — moves the fingerprint while wording edits do
+	// not.
+	Layout []string `json:"layout,omitempty"`
+}
+
+// specLayout captures the document's structural line shape without prose
+// wording: headings and malformed heading-like lines keep their text, YAML
+// field keys keep their indentation and key name, list entries keep their
+// shape, fences stay as delimiter tokens, frontmatter/title lines before the
+// first section stay raw, and ordinary prose lines become constant tokens.
+// Adding, removing, or reordering structural lines changes the layout while a
+// wording edit inside an existing prose line leaves it stable.
+func specLayout(content string, sections []Section) []string {
+	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
+	firstSection := len(lines)
+	for _, section := range sections {
+		if section.Start > 0 && section.Start-1 < firstSection {
+			firstSection = section.Start - 1
+		}
+	}
+	var out []string
+	fenced := false
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if i < firstSection {
+			out = append(out, "raw:"+trimmed)
+			continue
+		}
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			out = append(out, "fence")
+			fenced = !fenced
+			continue
+		}
+		if fenced {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "#") {
+			out = append(out, "raw:"+trimmed)
+			continue
+		}
+		lead := leadingSpaces(line)
+		if strings.HasPrefix(trimmed, "**") && strings.HasSuffix(trimmed, "**") && len(trimmed) > 4 {
+			out = append(out, fmt.Sprintf("title:%d", lead))
+			continue
+		}
+		if head, rest, ok := cutYAMLKey(trimmed); ok {
+			token := fmt.Sprintf("key:%d:%s", lead, head)
+			if shape := yamlValueShape(strings.TrimSpace(rest)); shape != "" {
+				token += ":" + shape
+			}
+			out = append(out, token)
+			continue
+		}
+		if strings.HasPrefix(trimmed, "- ") {
+			rest := strings.TrimSpace(strings.TrimPrefix(trimmed, "- "))
+			token := fmt.Sprintf("list:%d", lead)
+			if head, val, ok := cutYAMLKey(rest); ok {
+				token += ":" + head
+				if shape := yamlValueShape(strings.TrimSpace(val)); shape != "" {
+					token += ":" + shape
+				}
+			}
+			out = append(out, token)
+			continue
+		}
+		out = append(out, "prose")
+	}
+	return out
+}
+
+func cutYAMLKey(line string) (key, rest string, ok bool) {
+	idx := strings.Index(line, ":")
+	if idx <= 0 {
+		return "", "", false
+	}
+	key = strings.TrimSpace(line[:idx])
+	if !validYAMLKeyName(key) {
+		return "", "", false
+	}
+	return key, line[idx+1:], true
+}
+
+func validYAMLKeyName(key string) bool {
+	if key == "" {
+		return false
+	}
+	for i, r := range key {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '_' || i > 0 && r >= '0' && r <= '9' || i > 0 && (r == '-' || r == '.') {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func yamlValueShape(value string) string {
+	if value == "" {
+		return ""
+	}
+	switch value[0] {
+	case '|', '>', '[':
+		return string(value[0])
+	case '{':
+		return "{"
+	default:
+		return ""
+	}
+}
+
+type sectionStructure struct {
+	Heading string `json:"heading"`
+	Level   int    `json:"level"`
+	Direct  bool   `json:"direct,omitempty"`
+	Parent  string `json:"parent,omitempty"`
+}
+
+type itemStructure struct {
+	ID                    string   `json:"id"`
+	Promise               string   `json:"promise,omitempty"`
+	Sources               []string `json:"sources,omitempty"`
+	Files                 []string `json:"files,omitempty"`
+	Rules                 []string `json:"rules,omitempty"`
+	VerificationSurface   string   `json:"verification_surface,omitempty"`
+	ImplementationSurface string   `json:"implementation_surface,omitempty"`
+	AffectsBlock          string   `json:"affects_block,omitempty"`
+}
+
+type promiseStructure struct {
+	ID            string   `json:"id"`
+	Sources       []string `json:"sources,omitempty"`
+	DependsOn     []string `json:"depends_on,omitempty"`
+	ContractBlock string   `json:"contract_block,omitempty"`
+}
+
+// declarationBlock returns one YAML field declaration and its indented
+// subtree, normalized only by trimming trailing spaces on each line. It is
+// used for content-addressed structure/affects fingerprints so a declaration
+// change moves the fingerprint without reading item or promise prose.
+func declarationBlock(region, field string) string {
+	lines := strings.Split(strings.ReplaceAll(region, "\r\n", "\n"), "\n")
+	start := -1
+	base := 0
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, field+":") {
+			start = i
+			base = leadingSpaces(line)
+			break
+		}
+	}
+	if start < 0 {
+		return ""
+	}
+	out := []string{strings.TrimRight(lines[start], " \t")}
+	for i := start + 1; i < len(lines); i++ {
+		line := lines[i]
+		if strings.TrimSpace(line) == "" {
+			j := i + 1
+			for j < len(lines) && strings.TrimSpace(lines[j]) == "" {
+				j++
+			}
+			if j < len(lines) && leadingSpaces(lines[j]) > base {
+				out = append(out, "")
+				continue
+			}
+			break
+		}
+		if leadingSpaces(line) <= base {
+			break
+		}
+		out = append(out, strings.TrimRight(line, " \t"))
+	}
+	for len(out) > 0 && strings.TrimSpace(out[len(out)-1]) == "" {
+		out = out[:len(out)-1]
+	}
+	return strings.Join(out, "\n")
+}
+
+func affectsFields(region string) (files, evidenceFiles, rules []string, err error) {
 	inAffects := false
 	base := 0
 	list := ""
+	appendValues := func(name string, values []string) {
+		switch name {
+		case "files":
+			files = append(files, values...)
+		case "evidence_files":
+			evidenceFiles = append(evidenceFiles, values...)
+		case "rules":
+			rules = append(rules, values...)
+		}
+	}
 	for _, line := range strings.Split(region, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if !inAffects {
@@ -402,25 +645,29 @@ func affectsFields(region string) (files, rules []string, err error) {
 			inAffects = false
 			continue
 		}
-		key, raw, ok := strings.Cut(trimmed, ":")
-		if ok && strings.TrimSpace(key) == "appendices" {
-			return nil, nil, fmt.Errorf("affects.appendices is removed; declare the evidence section with its Keys block instead")
-		}
-		if ok && raw == "" {
-			list = strings.TrimSpace(key)
-			continue
-		}
 		if entry, ok := strings.CutPrefix(trimmed, "- "); ok {
 			value := strings.Trim(strings.TrimSpace(entry), `"'`)
-			switch list {
-			case "files":
-				files = append(files, value)
-			case "rules":
-				rules = append(rules, value)
+			appendValues(list, []string{value})
+			continue
+		}
+		key, raw, ok := strings.Cut(trimmed, ":")
+		if ok {
+			name := strings.TrimSpace(key)
+			if name == "appendices" {
+				return nil, nil, nil, fmt.Errorf("affects.appendices is removed; declare the evidence section with its Keys block instead")
+			}
+			value := strings.TrimSpace(raw)
+			if value == "" {
+				list = name
+				continue
+			}
+			list = ""
+			if strings.HasPrefix(value, "[") {
+				appendValues(name, parseInlineList(value))
 			}
 		}
 	}
-	return files, rules, nil
+	return files, evidenceFiles, rules, nil
 }
 
 func parseInlineList(value string) []string {

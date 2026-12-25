@@ -178,6 +178,7 @@ func TestGateMissionPlanStatusAndPrompt(t *testing.T) {
 	report = strings.Replace(report, "Object: <assigned object key>\nVerdict: <PASS|WARNING|FAIL>\nRead: <comma-separated read refs>\n", "", 1)
 	report = strings.Replace(report, "  fact_anchor: <required for a P3 finding: the reproducible repository fact, comparison or governing reference that proves the discrepancy>\n", "", 1)
 	report = strings.Replace(report, "Finding affects: <finding_id> = <check_key>[,<check_key>...]", "", 1)
+	report = strings.Replace(report, "Finding objects: <finding_id> = <object_id>[,<object_id>...]", "", 1)
 	if strings.Contains(report, "<") {
 		t.Fatalf("unfilled report template:\n%s", report)
 	}
@@ -494,16 +495,17 @@ func TestGateMissionsCoverRuleVerifyAndCross(t *testing.T) {
 
 // TestGateMissionGrantsReadOnlyFrameworkInspection pins the reviewer
 // permission boundary in the generated mission: the read-only framework
-// inspection subcommands the validate checks instruct (deps, surfaces,
-// validate candidate) are granted, while the prohibition side still forbids
-// file modification, state-changing commands, and sub-agent launch.
+// inspection subcommands the checks instruct (deps, surfaces, validate
+// candidate, validate promise-model, lint) are granted, while the prohibition
+// side still forbids file modification, state-changing commands, and sub-agent
+// launch.
 func TestGateMissionGrantsReadOnlyFrameworkInspection(t *testing.T) {
 	root := createCLITestRepo(t)
 	grEnableMissionLayout(t, root)
 	grWriteSpec(t, root, "auth")
 	grWriteFile(t, root, "src/auth.go", "package auth\n")
 
-	grant := "specflowctl deps, specflowctl surfaces, specflowctl validate candidate"
+	grant := "specflowctl deps, specflowctl surfaces, specflowctl validate candidate, specflowctl validate promise-model, specflowctl lint"
 	prohibition := "do not modify repository files, run other state-changing commands, or launch sub-agents"
 
 	validateRun := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")

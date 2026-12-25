@@ -97,19 +97,90 @@ type Binding struct {
 
 func Digest(data []byte) string { h := sha256.Sum256(data); return hex.EncodeToString(h[:]) }
 
+// RecordCore is the part of an immutable judgment record that carries its
+// reusable meaning: kind and subject, coverage and read inputs, content
+// dependencies, rows, consumed record references, judging standard, verdict
+// and structured result. Run metadata — report text, report digest, source run
+// and equivalent run/session identifiers — stays outside the hash so a report
+// format or tooling change cannot alter a record's schema or identity digest.
+type RecordCore struct {
+	Version      int             `json:"version"`
+	Kind         string          `json:"kind"`
+	Unit         string          `json:"unit,omitempty"`
+	Subject      string          `json:"subject"`
+	SpecContext  string          `json:"spec_context,omitempty"`
+	Coverage     []string        `json:"coverage"`
+	Inputs       []string        `json:"inputs"`
+	Dependencies []Dependency    `json:"dependencies"`
+	Rows         []RowPin        `json:"rows,omitempty"`
+	References   []Binding       `json:"references,omitempty"`
+	Protocol     string          `json:"protocol"`
+	Verdict      string          `json:"verdict"`
+	Result       json.RawMessage `json:"result"`
+}
+
+// CanonicalResult strips run metadata fields from a structured result before
+// the record core is hashed. The stored result keeps the fields for runtime
+// provenance; only the reusable judgment content decides the record identity.
+func CanonicalResult(raw json.RawMessage) json.RawMessage {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return raw
+	}
+	delete(obj, "session_id")
+	delete(obj, "report_digest")
+	delete(obj, "source_run")
+	canonical, err := json.Marshal(obj)
+	if err != nil {
+		return raw
+	}
+	return canonical
+}
+
+// Core returns the record's judgment core with reference slots cleared and
+// result metadata normalized.
+func (r Record) Core() RecordCore {
+	core := RecordCore{
+		Version: r.Version, Kind: r.Kind, Unit: r.Unit, Subject: r.Subject,
+		SpecContext: r.SpecContext, Coverage: r.Coverage, Inputs: r.Inputs,
+		Dependencies: r.Dependencies, Rows: r.Rows, Protocol: r.Protocol,
+		Verdict: r.Verdict, Result: CanonicalResult(r.Result),
+	}
+	core.References = make([]Binding, len(r.References))
+	copy(core.References, r.References)
+	for i := range core.References {
+		core.References[i].Slot = ""
+	}
+	return core
+}
+
+// CoreDigest is the stable digest of a record's reusable judgment core. Report
+// text, report digest and source run are excluded, so a run's presentation or
+// provenance never changes the core identity.
+func (r Record) CoreDigest() string {
+	data, err := json.Marshal(r.Core())
+	if err != nil {
+		return ""
+	}
+	return Digest(data)
+}
+
+// recordIdentity is the immutable store identity: the judgment core plus the
+// source run as a generation salt. The salt lets a later independent recheck
+// create a new immutable record after an earlier record was invalidated, while
+// report text and run-lifecycle metadata outside the core never change it.
+type recordIdentity struct {
+	Core     RecordCore `json:"core"`
+	Revision string     `json:"revision,omitempty"`
+}
+
 // canonicalBytes is the record bytes a record's identity is derived from. The
 // slot inside a reference is a locator computed from the referenced record's
 // own fields, so it is not part of the referencing record's meaning: leaving it
 // out keeps every identity stable while slots are filled in, and a record
 // cannot gain or lose meaning by being moved.
 func canonicalBytes(r Record) ([]byte, error) {
-	canonical := r
-	canonical.References = make([]Binding, len(r.References))
-	copy(canonical.References, r.References)
-	for i := range canonical.References {
-		canonical.References[i].Slot = ""
-	}
-	return json.Marshal(canonical)
+	return json.Marshal(recordIdentity{Core: r.Core(), Revision: r.SourceRun})
 }
 
 func identity(r Record) (string, []byte, error) {

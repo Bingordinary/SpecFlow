@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/codeanchor"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/contenthash"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/judgments"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/localstate"
@@ -688,6 +689,12 @@ func emitJudgmentRecordWith(root string, run *Run, ck CoverageKey, result *Sessi
 			copyResult.SpecBasis = map[string][]string{ck.Key: basis}
 		}
 	}
+	copyResult.CodeBasis = nil
+	if ck.Kind == SessionKindItem {
+		if basis, ok := result.CodeBasis[ck.Key]; ok {
+			copyResult.CodeBasis = map[string][]string{ck.Key: basis}
+		}
+	}
 	copyResult.ReportDigest = "sha256:" + judgments.Digest([]byte(specpaths.NormalizeText(report)))
 	if ck.Kind == SessionKindDesign {
 		ids := map[string]bool{}
@@ -775,6 +782,20 @@ func emitJudgmentRecordWith(root string, run *Run, ck CoverageKey, result *Sessi
 		d.Path, d.Own = ownPath(p)
 		deps = append(deps, d)
 		return nil
+	}
+	codeStructureDep := func(p string) (string, bool) {
+		text, err := contenthash.FileText(filepath.Join(root, filepath.FromSlash(p)))
+		if err != nil {
+			return "", false
+		}
+		return contenthash.CodeStructureDep(text)
+	}
+	addCodeStructure := func(p string) error {
+		dep, ok := codeStructureDep(p)
+		if !ok {
+			return addWholeFile(p)
+		}
+		return addRegion(p, dep)
 	}
 	// addPromisePins records the provider contracts this conclusion read as
 	// promise fingerprints, not whole files. A provider narrative, acceptance
@@ -879,17 +900,63 @@ func emitJudgmentRecordWith(root string, run *Run, ck CoverageKey, result *Sessi
 				return judgments.Reference{}, err
 			}
 		}
-		// The item's declared code surface is its own object too: a change to
-		// the implementation the item verifies invalidates the alignment
-		// judgment instead of carrying it silently
-		// (framework/validation_cache.md §Structural Region Dependencies).
+		// The item's declared code surface is its own object. When the report
+		// declares Code basis anchors (`path#symbol`), pin exactly those
+		// symbols; an omitted, malformed, or non-Go anchor falls back to the
+		// whole declared code surface so a report cannot under-pin silently.
 		surface, err := itemSurfaceFiles(root, run, ck.Item)
 		if err != nil {
 			return judgments.Reference{}, WrapInputFailure(err)
 		}
+		surfaceSet := map[string]bool{}
 		for _, p := range surface {
-			if err := addWholeFile(p); err != nil {
-				return judgments.Reference{}, err
+			surfaceSet[filepath.ToSlash(filepath.Clean(p))] = true
+		}
+		basis := result.CodeBasis[ck.Key]
+		pinnedCode := false
+		if len(basis) > 0 {
+			// Validate that every declared anchor belongs to this item's
+			// declared code surface before resolving the transitive closure.
+			inSurface := true
+			for _, raw := range basis {
+				pathPart, symbol, cut := strings.Cut(strings.TrimSpace(raw), "#")
+				pathPart = filepath.ToSlash(filepath.Clean(pathPart))
+				if !cut || symbol == "" || !surfaceSet[pathPart] {
+					inSurface = false
+					break
+				}
+			}
+			if inSurface {
+				closure, err := codeanchor.Resolve(root, surfaceFiles(run, true), basis)
+				if err == nil && len(closure) > 0 {
+					paths := make([]string, 0, len(closure))
+					for p := range closure {
+						paths = append(paths, p)
+					}
+					sort.Strings(paths)
+					for _, p := range paths {
+						regionDeps := closure[p]
+						if _, err := verifySnapshot(p); err != nil {
+							// A closure member is a pinned input: drift in it
+							// must fail closed, never fall back to a smaller
+							// whole-surface pin that omits the helper.
+							return judgments.Reference{}, err
+						}
+						for _, dep := range regionDeps {
+							d := judgments.Dependency{Path: p, Deps: []string{dep}}
+							d.Path, d.Own = ownPath(p)
+							deps = append(deps, d)
+						}
+					}
+					pinnedCode = true
+				}
+			}
+		}
+		if !pinnedCode {
+			for _, p := range surface {
+				if err := addWholeFile(p); err != nil {
+					return judgments.Reference{}, err
+				}
 			}
 		}
 		// The promise this item verifies is its only contract dependency
@@ -931,14 +998,15 @@ func emitJudgmentRecordWith(root string, run *Run, ck CoverageKey, result *Sessi
 			}
 		}
 	case SessionKindArchitecture:
-		// The architecture assessment covers the unit's code structure as a
-		// whole: every declared code-surface file stays pinned whole-file, so
-		// any code change reopens the assessment — that is the honest cost of
-		// a whole-unit verdict. Its spec side is not the whole document: the
-		// report declares the design content its assessment relied on
-		// (`Spec basis` anchors), and the record pins exactly those regions
-		// (framework/unit_verify_checklist.md §Output Format → Spec basis), so
-		// an edit elsewhere in the spec does not re-run it.
+		// The architecture assessment pins the declared code surface's
+		// structural surface (package, imports, and top-level declaration
+		// kinds, signatures, type shapes, and constant/variable values), so a
+		// structural code change reopens the assessment while a
+		// function-body-only edit does not. Its spec side is not the whole
+		// document: the report declares the design content its assessment
+		// relied on (`Spec basis` anchors), and the record pins exactly those
+		// regions (framework/unit_verify_checklist.md §Output Format → Spec
+		// basis), so an edit elsewhere in the spec does not re-run it.
 		text, err := mainSpecText()
 		if err != nil {
 			return judgments.Reference{}, err
@@ -957,7 +1025,7 @@ func emitJudgmentRecordWith(root string, run *Run, ck CoverageKey, result *Sessi
 			}
 		}
 		for _, f := range surfaceFiles(run, true) {
-			if err := addWholeFile(f); err != nil {
+			if err := addCodeStructure(f); err != nil {
 				return judgments.Reference{}, err
 			}
 		}

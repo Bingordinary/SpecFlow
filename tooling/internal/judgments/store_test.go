@@ -206,36 +206,18 @@ func TestProtocolInstalledContentInvalidatesRecords(t *testing.T) {
 	writeStandard := func(judging, mechanism string) {
 		t.Helper()
 		for _, name := range documents {
+			var b strings.Builder
+			b.WriteString("# Fixture " + name + "\n\n")
+			for _, decl := range protocolSectionDeclarations[name] {
+				content := judging
+				if decl.Class == sectionNonJudging {
+					content = mechanism
+				}
+				b.WriteString(strings.Repeat("#", decl.Level) + " " + decl.Heading + "\n\n" + content + "\n\n")
+			}
 			path := filepath.Join(root, "specflow/framework", name)
 			if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 				t.Fatal(err)
-			}
-			var b strings.Builder
-			b.WriteString("# Fixture " + name + "\n\n## Judging text\n\n")
-			b.WriteString(judging)
-			b.WriteString("\n\n")
-			if name == "unit_verify_checklist.md" {
-				b.WriteString("## Quality Lens Standard\n\n" + judging + "\n\n")
-				for _, step := range []string{
-					"Step 1 — Structural alignment",
-					"Step 2 — Acceptance alignment",
-					"Step 3 — Scope accuracy",
-					"Step 4 — Retirement verification",
-					"Step 5 — Implementation integrity & surplus detection",
-					"Step 6 — Stub & Placeholder Scan",
-					"Step 7 — First-principles divergence analysis",
-				} {
-					b.WriteString("## " + step + "\n\n" + judging + "\n\n")
-				}
-			}
-			for _, section := range FinalSynthesisSections() {
-				if section.File != name {
-					continue
-				}
-				b.WriteString(strings.Repeat("#", section.Level) + " " + section.Heading + "\n\n" + judging + "\n\n")
-			}
-			for _, section := range MechanismSectionNames(name) {
-				b.WriteString("## " + section + "\n\n" + mechanism + "\n\n")
 			}
 			if err := os.WriteFile(path, []byte(b.String()), 0644); err != nil {
 				t.Fatal(err)
@@ -568,5 +550,62 @@ func TestRegionDependenciesNormalizeLineEndings(t *testing.T) {
 	}
 	if err := Check(root, ref, "candidate"); err != nil {
 		t.Fatalf("a CRLF checkout of unchanged content must verify: %v", err)
+	}
+}
+
+func TestRecordIdentityIgnoresRunMetadata(t *testing.T) {
+	root, base := fixture(t)
+	base.Result = json.RawMessage(`{"session_id":"run-a/session-a","report_digest":"sha256:a","effective_status":{"item:auth:auth.core":"pass"}}`)
+	base.Report, base.ReportDigest = "first report", Digest([]byte("first report"))
+	base.SourceRun = "20260101-000000-aaaaaa"
+	first, err := Save(root, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	presentation := base
+	presentation.Report, presentation.ReportDigest = "completely different presentation text", Digest([]byte("completely different presentation text"))
+	presentation.Result = json.RawMessage(`{"session_id":"run-a/other-session","report_digest":"sha256:b","effective_status":{"item:auth:auth.core":"pass"}}`)
+	presentationRef, err := Save(root, presentation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ID != presentationRef.ID || first.Digest != presentationRef.Digest {
+		t.Fatalf("presentation metadata changed record identity: %+v vs %+v", first, presentationRef)
+	}
+	if canonicalBase, canonicalPresentation := base.CoreDigest(), presentation.CoreDigest(); canonicalBase != canonicalPresentation {
+		t.Fatalf("presentation metadata changed the judgment core digest: %s vs %s", canonicalBase, canonicalPresentation)
+	}
+	secondRun := presentation
+	secondRun.SourceRun = "20260102-111111-bbbbbb"
+	secondRef, err := Save(root, secondRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ID == secondRef.ID {
+		t.Fatal("a new source run must create a new immutable record generation")
+	}
+	if base.CoreDigest() != secondRun.CoreDigest() {
+		t.Fatal("source run metadata changed the judgment core digest")
+	}
+	if _, err := Load(root, first); err != nil {
+		t.Fatalf("existing record no longer loads: %v", err)
+	}
+	changed := base
+	changed.Result = json.RawMessage(`{"effective_status":{"item:auth:auth.core":"fail"}}`)
+	changedRef, err := Save(root, changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changedRef.ID == first.ID {
+		t.Fatal("a changed judgment result kept the same record identity")
+	}
+	changedProtocol := base
+	changedProtocol.Protocol = Digest([]byte("another-standard"))
+	protocolRef, err := Save(root, changedProtocol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if protocolRef.ID == first.ID {
+		t.Fatal("a changed judging standard kept the same record identity")
 	}
 }

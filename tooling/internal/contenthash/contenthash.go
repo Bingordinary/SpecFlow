@@ -1187,6 +1187,22 @@ func ListMissingDeps(text string, deps []string) []string {
 				if !ok || stripCIDPrefix(cid) != stripCIDPrefix(RegionCID(region.Text)) {
 					missing = append(missing, dep)
 				}
+			case "code_symbol":
+				idx := strings.LastIndex(payload, ":sha256:")
+				if idx < 0 {
+					missing = append(missing, dep)
+					continue
+				}
+				symbol, cid := payload[:idx], payload[idx+1:]
+				got, ok := CodeSymbolDep(text, symbol)
+				if !ok || stripCIDPrefix(cid) != stripCIDPrefix(strings.TrimPrefix(got, "region:code_symbol:"+symbol+":")) {
+					missing = append(missing, dep)
+				}
+			case "code_structure":
+				got, ok := CodeStructureDep(text)
+				if !ok || stripCIDPrefix(payload) != stripCIDPrefix(strings.TrimPrefix(got, "region:code_structure:")) {
+					missing = append(missing, dep)
+				}
 			default:
 				missing = append(missing, dep)
 			}

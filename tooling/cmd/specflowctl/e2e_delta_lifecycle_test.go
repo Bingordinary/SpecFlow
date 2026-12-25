@@ -106,20 +106,17 @@ func TestE2EMechanicalDeltaLifecycle(t *testing.T) {
 	grWriteFile(t, root, main, strings.Replace(string(data), "Prose.", "Prose. Edited.", 1))
 	fullDeltaID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--mode", "delta")
 	fullDelta := mustLoadRun(t, root, fullDeltaID)
-	if fullDelta.Mode != gaterun.ModeFull {
-		t.Fatalf("an own-content change must cover the full scope, got mode %q", fullDelta.Mode)
+	if fullDelta.Mode != gaterun.ModeDelta {
+		t.Fatalf("a section-local edit keeps the object-level delta, got mode %q", fullDelta.Mode)
 	}
-	if got := strings.Join(coverageKeysOf(fullDelta), ","); got != "document,design,acceptance,external" {
-		t.Fatalf("own-content coverage = %s, want the four groups", got)
+	if len(fullDelta.CarriedKeys) == 0 {
+		t.Fatalf("a delta plan carries unaffected checks, got %v", fullDelta.CarriedKeys)
 	}
-	if len(fullDelta.CarriedKeys) != 0 {
-		t.Fatalf("a full-scope plan carries nothing, got %v", fullDelta.CarriedKeys)
-	}
-	grSubmitValidateSessions(t, root, fullDeltaID, main)
+	grSubmitPlannedValidateSessions(t, root, fullDeltaID, main)
 	grFinalizeOK(t, root, fullDeltaID)
 	cache = grReadCache(t, root, "docs/specs/meta/validation/unit/auth/validate_result.md")
-	if !strings.Contains(cache, "basis: full") {
-		t.Fatalf("expected a full-basis cache, got:\n%s", cache)
+	if !strings.Contains(cache, "basis: delta") {
+		t.Fatalf("expected a delta-basis cache, got:\n%s", cache)
 	}
 }
 

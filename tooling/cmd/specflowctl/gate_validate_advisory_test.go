@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"testing"
@@ -203,4 +204,42 @@ func TestValidateP3RequiresFactAnchor(t *testing.T) {
 	report = "2. Design soundness: PASS — ok\n3. Scope integrity: PASS — checked\n4. Evidence-driven vs design-driven consistency: PASS — ok\n\n" +
 		anchored + "check-2: " + main + ": Description\ncheck-4: " + main + ": Description\n" + grFindingAffects(runID, "design", 1) + "\n"
 	grSubmitOK(t, root, runID, "design", report)
+}
+
+// TestVerifyP2OnlyRunFinalizesWithoutSynthesis proves a verify run carrying
+// only a non-blocking P2 finding does not require a final synthesis session and
+// can still write a passing cache.
+func TestVerifyP2OnlyRunFinalizesWithoutSynthesis(t *testing.T) {
+	root, main, _ := sharedFixture(t)
+	id := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--relationships", "none")
+	run := mustLoadRun(t, root, id)
+	for _, ck := range run.Coverage {
+		var report string
+		switch ck.Kind {
+		case gaterun.SessionKindItem:
+			report = grVerifyMismatchReport(ck.Key, main, "contracts.js", "P2")
+		case gaterun.SessionKindUnit:
+			report = grVerifyUnitScanReport(t, root, run, ck.Key)
+		default:
+			report = grDefaultQualityReport(run, ck)
+		}
+		if err := sharedSubmit(t, root, id, ck.Key, report); err != nil {
+			t.Fatalf("%s: %v", ck.Key, err)
+		}
+	}
+	states, err := gaterun.LoadSessionStates(root, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if action := gateNextAction(run, states, nil); action != "finalize" {
+		t.Fatalf("a P2-only verify run must finalize without synthesis, got %q", action)
+	}
+	var out, errOut bytes.Buffer
+	if err := runGateFinalize([]string{"--repo-root", root, "--run", id}, &out, &errOut); err != nil {
+		t.Fatalf("finalize: %v (%s)", err, errOut.String())
+	}
+	cache := grReadCache(t, root, "docs/specs/meta/validation/unit/auth/verify_result.md")
+	if !strings.Contains(cache, "result: pass") || !strings.Contains(cache, "p2_count: 1") {
+		t.Fatalf("expected a passing cache recording the P2 advisory, got:\n%s", cache)
+	}
 }

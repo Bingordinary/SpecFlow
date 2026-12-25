@@ -1,5 +1,7 @@
 # Spec Writing Guide
 
+## Guide Scope
+
 This guide defines the writing contract for specFlow delivery documents.
 
 Files under `specflow/` are framework and delivery documents and are written in English.
@@ -8,10 +10,12 @@ Files under `docs/` are project communication documents and are written in Chine
 
 This file defines formal Spec shape and reference rules, including the semantic authoring baseline in Section 9 and the abstraction boundary guidelines in Section 14.
 
-Format compliance does not by itself prove handoff completeness.
+Format compliance does not by itself prove handoff completeness. Validation caches do not declare section regions; cache freshness is whole-file for validate and conclusion-bound for verify (see `framework/validation_cache.md` §Format).
 
 > **Promise model.** The unit-spec shape, the sole-contract-carrier rule, and
 > the gate requirement are defined in `framework/core/promise_model.md`.
+
+## Promise Model (deployed format)
 
 ==ATOM_BEGIN:promise_gate_requirement==
 A unit without `## Promises` is rejected by unit validate, gate-plan, and
@@ -20,8 +24,6 @@ promise without `source`, is rejected by the same checks: the projection must
 name the Design Narrative block it comes from. The promise format is deployed;
 there is no second format.
 ==ATOM_END:promise_gate_requirement==
-
-## Promise Model (deployed format)
 
 ==ATOM_BEGIN:promise_unit_shape==
 A unit main spec has exactly three top-level `##` sections, in this order:
@@ -587,10 +589,6 @@ Each unit evidence record must:
 2. declare `unit: {unit}` in frontmatter
 3. contain at least one `##` section; an emptied record fails mechanically and must be deleted
 
-Before a unit fork or promote writes any file, the tooling resolves the unit's evidence record and checks the destination's path and frontmatter ownership. The destination must belong to the same unit. A different owner, unreadable file, or missing/inconsistent ownership rejects the operation with the destination path before changing main specs, evidence records, candidates, caches or baselines. The ownership check does not authorize another unit to replace an existing file.
-
-The `specflowctl fork --unit <name>` command copies the record automatically. Always use `specflowctl fork` for this operation; manual copy leaves omission risk. After editing, delete an obsolete draft record by deleting its candidate file; promote removes the stable copy.
-
 A unit carries at most one evidence record, at a deterministic path:
 - Candidate: `docs/specs/units/candidate/evidence/unit_{unit}.md`
 - Stable: `docs/specs/units/stable/evidence/unit_{unit}.md`
@@ -631,6 +629,12 @@ The replacement path is incremental, matching how real projects replace old beha
 Zombie (an item meant to be evidence-driven with no keyed section), orphan (a section whose `item:` key does not resolve), and residual (an evidence-driven item whose domain has been redesigned) states are detected by `validate` Check 4 and reported at default severity P1. The unknown-key and role errors are mechanical; the content correspondence is Check 4's judgment.
 
 The record states the current rule or design as directly readable truth: observed behavior, not only background, motivation, principles, or patch notes (`validate` Check 6).
+
+### Evidence Record Operations
+
+Before a unit fork or promote writes any file, the tooling resolves the unit's evidence record and checks the destination's path and frontmatter ownership. The destination must belong to the same unit. A different owner, unreadable file, or missing/inconsistent ownership rejects the operation with the destination path before changing main specs, evidence records, candidates, caches or baselines. The ownership check does not authorize another unit to replace an existing file.
+
+The `specflowctl fork --unit <name>` command copies the record automatically. Always use `specflowctl fork` for this operation; manual copy leaves omission risk. After editing, delete an obsolete draft record by deleting its candidate file; promote removes the stable copy.
 
 ## 9. Authoring Baseline
 
@@ -699,7 +703,10 @@ A Spec is not a post-hoc implementation journal (§15.1 Current truth only); it 
 1. **Planning Phase (Proposed Changes Mandate):** When an agent or engineer plans a feature, refactoring, or bug fix, any affected unit's candidate spec must be explicitly declared as a first-class change item before code files. If no candidate spec exists yet, running `specflowctl fork --unit <name>` (or creating the candidate spec) is a declared prerequisite. If the modification is evaluated as a pure internal refactor or performance fix with no changes to external contracts, state transitions, rule constraints, or acceptance criteria, an explicit one-sentence Spec Impact Assessment must state that fact. Silence on spec impact is prohibited.
 2. **Execution Phase (Spec-First Order):** When implementing the approved plan, the candidate spec must be updated first (establishing new constraints, updated state flow, and acceptance criteria), and only then may implementation code and tests be written or modified to satisfy the spec.
 3. **Verification Phase:** The candidate spec's acceptance items form the verification baseline against which the implementation is verified (`verify@{unit}`).
-4. **Cleanup obligation (behavior retirement):** When a candidate round retires or replaces a designed behavior, the same round retires the content that carried it: its acceptance items (an item left behind is the orphan state — `validate` Check 5a fails it), its evidence sections (delete the candidate evidence record or the retired section; contract content left without a covering item is failed by `validate` Check 5a's coverage), and the narrative that described the retired behavior's operation. The candidate is current truth, not an accumulation of prior rounds; decision rationale that explains the replacement — including the rejected alternative — is legitimate design expression and stays.
+
+### Cleanup obligation (behavior retirement)
+
+When a candidate round retires or replaces a designed behavior, the same round retires the content that carried it: its acceptance items (an item left behind is the orphan state — `validate` Check 5a fails it), its evidence sections (delete the candidate evidence record or the retired section; contract content left without a covering item is failed by `validate` Check 5a's coverage), and the narrative that described the retired behavior's operation. The candidate is current truth, not an accumulation of prior rounds; decision rationale that explains the replacement — including the rejected alternative — is legitimate design expression and stays.
 
 An undeclared removal is not a candidate change: the round's declared scope owns it. The checks close the one-sided failure modes — an item removed while its design remains is failed by coverage extraction, a design removed while its item remains is failed by orphan detection — but a behavior both sides still carry is indistinguishable from an intended behavior, so retirement is a declared-change responsibility, not a document-diff check.
 
@@ -745,7 +752,7 @@ This rule does not apply to:
 
 ## 13. Section Regions
 
-The unit's own main spec must be section-splittable: the content is split by `##` headings — the frontmatter region (file head through the line before the first `##` heading) and one region per `##` heading. Section boundaries define where an `acceptance_item_set` ends (a `##` heading terminates the set); the three-section shape is enforced mechanically by validate Check 15, and region locatability by Check 7. Validation caches do not declare section regions; cache freshness is whole-file for validate and conclusion-bound for verify (see `framework/validation_cache.md` §Format). The structure still keeps the spec machine-locatable and keeps edits contained for the delta re-run.
+The unit's own main spec must be section-splittable: the content is split by `##` headings — the frontmatter region (file head through the line before the first `##` heading) and one region per `##` heading. Section boundaries define where an `acceptance_item_set` ends (a `##` heading terminates the set); the three-section shape is enforced mechanically by validate Check 15, and region locatability by Check 7. The structure still keeps the spec machine-locatable and keeps edits contained for the delta re-run.
 
 A verify **design** conclusion pins the spec content it relied on, so the narrative must be addressable at a finer grain than the section: the Design Narrative's own subsections are the anchor unit.
 
@@ -821,6 +828,9 @@ Whether a concrete value or assertion is an acceptable **Contract Anchor** or an
 Units describe independent responsibilities. Behavior, data meaning and shared agreements still have one authoritative source. Shared constraints belong in rules, consumed through `rule_refs`, rather than being restated in unit specs. Genuine behavior dependencies use the consumer promise's `depends_on`.
 
 Declare paths relevant to the acceptance item. Whether each declaration actually participates in the item's behavior is a spec-vs-code judgment owned by verify Step 3 (`framework/unit_verify_checklist.md`); validate Check 6 judges the declaration's own validity — resolution, ownership, path existence, mutual consistency — and reads no code. Check 7 owns shared-agreement single-source consistency; Check 9 reports the mechanical file-association audit. Unit responsibility boundaries remain the responsibility of the design and scope checks. File overlap alone is not a finding.
+
+
+### 14.5 Association display
 
 `specflowctl surfaces` derives current and stable file associations and displays each associated unit's separate design result alongside reusable public code judgments. See `framework/shared_judgments.md` for verification and immutable record storage.
 

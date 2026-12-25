@@ -770,7 +770,7 @@ func TestValidateUnitStandardsBindTheAppliedJudgingText(t *testing.T) {
 		}
 	}
 
-	edit("framework/unit_validate_checklist.md", "## Check 5\n\nFixture.", "## Check 5\n\nFixture edited.")
+	edit("framework/unit_validate_checklist.md", "## Check 5 — Acceptance coverage & correctness\n\nFixture.", "## Check 5 — Acceptance coverage & correctness\n\nFixture edited.")
 	afterCheck, err := ValidateUnitStandards(repoRoot)
 	if err != nil {
 		t.Fatal(err)
@@ -787,7 +787,7 @@ func TestValidateUnitStandardsBindTheAppliedJudgingText(t *testing.T) {
 		t.Fatal("editing Check 5 must not move the final-synthesis standard")
 	}
 
-	edit("framework/spec_writing_guide.md", "## Judging text\n\nFixture.", "## Judging text\n\nFixture edited.")
+	edit("framework/spec_writing_guide.md", "### Reader Contract\n\nFixture.", "### Reader Contract\n\nFixture edited.")
 	afterGuide, err := ValidateUnitStandards(repoRoot)
 	if err != nil {
 		t.Fatal(err)

@@ -780,6 +780,8 @@ func sessionResult(spec *gaterun.SessionSpec, parsed *parsedReport, digest strin
 		Ownerships:              parsed.Ownerships,
 		Analysis:                parsed.Analysis,
 		SpecBasis:               parsed.SpecBasis,
+		CodeBasis:               parsed.CodeBasis,
+		RelationshipConsumed:    parsed.RelationshipConsumed,
 		Rows:                    parsed.Rows,
 		ReportDigest:            digest,
 	}

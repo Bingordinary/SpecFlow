@@ -1,5 +1,7 @@
 # Promise Model
 
+## Deployed Format
+
 > **Status: deployed.** Unit validate, gate-plan, and promote require this
 > format.
 

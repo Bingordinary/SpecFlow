@@ -5,6 +5,7 @@ package testsupport
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -79,6 +80,7 @@ func DeployStandard(t *testing.T, root string) {
 		addSections(sections)
 	}
 
+	declared := map[string]bool{}
 	for name := range documents {
 		path := filepath.Join(root, "framework", filepath.FromSlash(name))
 		if _, err := os.Stat(path); err == nil {
@@ -88,15 +90,19 @@ func DeployStandard(t *testing.T, root string) {
 			t.Fatal(err)
 		}
 		var b strings.Builder
-		b.WriteString("# Fixture " + name + "\n\n## Judging text\n\nFixture.\n\n")
+		b.WriteString("# Fixture " + name + "\n\n")
+		for _, decl := range judgments.DeclaredProtocolSections(name) {
+			declared[name+"\x00"+strconv.Itoa(decl.Level)+"\x00"+judgments.SectionSlug(decl.Heading)] = true
+			b.WriteString(strings.Repeat("#", decl.Level) + " " + decl.Heading + "\n\nFixture.\n\n")
+		}
+		// Keep any inline section not present in the manifest document order
+		// (for example a fixture-specific heading) so the mission inliner and
+		// the fingerprint resolver still read the same document.
 		for _, section := range sectionKeys {
-			if section.File != name {
+			if section.File != name || declared[name+"\x00"+strconv.Itoa(section.Level)+"\x00"+judgments.SectionSlug(section.Heading)] {
 				continue
 			}
 			b.WriteString(strings.Repeat("#", section.Level) + " " + section.Heading + "\n\nFixture.\n\n")
-		}
-		for _, section := range judgments.MechanismSectionNames(name) {
-			b.WriteString("## " + section + "\n\nFixture.\n\n")
 		}
 		if err := os.WriteFile(path, []byte(b.String()), 0644); err != nil {
 			t.Fatal(err)

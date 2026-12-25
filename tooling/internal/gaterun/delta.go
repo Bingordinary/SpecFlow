@@ -213,12 +213,13 @@ func (d *Derivation) buildMechanicalVerifyPlan(run *Run) ([]CoverageKey, []strin
 			continue
 		}
 		// The evidence the key currently requires must stay inside what the
-		// record actually read. This check runs before the unit-scan row scope:
-		// a declared code surface that gained a file can change a Step 1
-		// declaration verdict, and the new surplus row alone judges only
-		// Step 5 Part A. A newly required file therefore re-runs the whole
-		// conclusion.
-		if want, ok := requiredByKey[ck.Key]; ok && !forced[ck.Key] {
+		// record actually read. For item, design, quality, and architecture
+		// conclusions a newly required file re-runs the whole conclusion.
+		// This check runs before the unit-scan row scope: for the unit scan,
+		// the row logic below re-runs the declaration rows and the new file's
+		// surplus row because a new implementation file can change a Step 1
+		// declaration verdict.
+		if want, ok := requiredByKey[ck.Key]; ok && !forced[ck.Key] && ck.Kind != SessionKindUnit {
 			missing, newlyRequired, err := judgments.NewlyRequiredEvidence(d.root, want.Unit, want.Layer, *record, want.Inputs)
 			if err != nil {
 				return nil, nil, nil, nil, err
@@ -414,30 +415,56 @@ func (d *Derivation) buildMechanicalVerifyPlan(run *Run) ([]CoverageKey, []strin
 		localChanged = true
 		notices = append(notices, "synthesis evidence changed: "+dead+" — the standing relationship conclusions re-run")
 	}
+	changed := map[string]bool{}
 	if localChanged {
-		changed := map[string]bool{}
 		for key := range forced {
 			changed[key] = true
 		}
 		for _, key := range newKeys {
 			changed[key] = true
 		}
-		var carriedRelationships []string
-		for _, name := range standing {
-			// A failed relationship is a retained conclusion that must be
-			// re-checked, not carried: the delta rule re-checks consumed-key
-			// changes, a moved pinned synthesis evidence input, and a failed
-			// relationship (framework/verification_scope.md §Incremental
-			// relationship work).
-			if state.LogicalStatus[RelationshipKey(name)] == "fail" || RelationshipConsumesChangedKey(name, changed) {
-				addRelationships(run, name)
-			} else {
-				carriedRelationships = append(carriedRelationships, name)
+	}
+	var carriedRelationships []string
+	for _, name := range standing {
+		// A failed relationship is handled by the failed-standing loop below.
+		if state.LogicalStatus[RelationshipKey(name)] == "fail" {
+			continue
+		}
+		consumed := state.RelationshipConsumed[name]
+		missingConsumed := ""
+		for _, key := range consumed {
+			if !currentSet[key] {
+				missingConsumed = key
+				break
 			}
 		}
-		if len(carriedRelationships) > 0 {
-			notices = append(notices, "standing relationship conclusions whose consumed keys did not re-run and whose recorded status passed carry: "+strings.Join(carriedRelationships, ", "))
+		recheck := missingConsumed != ""
+		if !recheck {
+			if len(consumed) > 0 {
+				// The delta re-checks the relationship only when one of its
+				// recorded consumed keys re-ran. A recorded key that left the
+				// current coverage surface is not a carried conclusion: fail
+				// closed and re-check the relationship instead of dropping the
+				// comparison (framework/verification_scope.md §Incremental
+				// relationship work).
+				recheck = RelationshipConsumesChangedKeys(consumed, changed)
+			} else {
+				// An older baseline without a consumed-key record falls back
+				// to the coarse class mapping.
+				recheck = RelationshipConsumesChangedKey(name, changed)
+			}
 		}
+		if recheck {
+			addRelationships(run, name)
+			if missingConsumed != "" {
+				notices = append(notices, fmt.Sprintf("standing relationship %s re-checks: recorded consumed key %q is absent from the current coverage surface", name, missingConsumed))
+			}
+		} else if localChanged && !crossStandardMoved && !stringInSlice(run.Relationships, name) {
+			carriedRelationships = append(carriedRelationships, name)
+		}
+	}
+	if len(carriedRelationships) > 0 {
+		notices = append(notices, "standing relationship conclusions whose consumed keys did not re-run and whose recorded status passed carry: "+strings.Join(carriedRelationships, ", "))
 	}
 	// A failed standing relationship is re-checked even when no local
 	// conclusion re-ran: the recorded verdict is a retained conclusion, and a
@@ -547,17 +574,27 @@ func changeReportKey(p string) string {
 	return filepath.ToSlash(filepath.Clean(p))
 }
 
+// validateRepairForce records which checks a repair forces and the objects it
+// actually adds to the re-run batch. A finding bound to specific objects
+// forces only those objects; an unattributed failed check forces every object
+// it judges.
+type validateRepairForce struct {
+	Checks  map[string]bool
+	Objects map[string]map[string]bool
+}
+
 // applyValidateRepairForcedSet merges a unit validate failure record's forced
-// re-run set into the object selection. A failed check re-runs every object it
-// judges; a failed relationship re-checks in the final synthesis; persisted
-// invalidations and the check or relationship each baseline P0/P1 finding is
-// bound to are forced too. A carried verdict is anchored to its baseline
-// objects: a new object under that check is already marked for re-run by the
-// ordinary object selection and its group session re-judges the check over
-// that batch, while a retired check has no current verdict to carry. A check
-// with no catalog object is judged by its group session directly.
-func applyValidateRepairForcedSet(run *Run, state JudgmentBaseline, invalidated []string, standing []string, currentSet map[string]bool, selection *validateObjectScope) (map[string]bool, string, bool) {
-	forcedChecks := map[string]bool{}
+// re-run set into the object selection. A failed check re-runs its failed
+// objects (every object it judges when the failure has no complete object
+// attribution); a failed relationship re-checks in the final synthesis;
+// persisted invalidations and the objects or relationship each baseline P0/P1
+// finding is bound to are forced too. A carried verdict is anchored to its
+// baseline objects: a new object under that check is already marked for re-run
+// by the ordinary object selection and its group session re-judges the check
+// over that batch, while a retired check has no current verdict to carry. A
+// check with no catalog object is judged by its group session directly.
+func applyValidateRepairForcedSet(run *Run, state JudgmentBaseline, invalidated []string, standing []string, currentSet map[string]bool, selection *validateObjectScope) (validateRepairForce, string, bool) {
+	forces := validateRepairForce{Checks: map[string]bool{}, Objects: map[string]map[string]bool{}}
 	checkHasObject := map[string]bool{}
 	for _, object := range run.ValidateObjects {
 		checkHasObject[object.Check] = true
@@ -572,7 +609,7 @@ func applyValidateRepairForcedSet(run *Run, state JudgmentBaseline, invalidated 
 		delete(scoped, raw)
 	}
 	forceCheck := func(check string) {
-		forcedChecks[check] = true
+		forces.Checks[check] = true
 		if check == "8" {
 			selection.RuleChanged = true
 		}
@@ -584,6 +621,10 @@ func applyValidateRepairForcedSet(run *Run, state JudgmentBaseline, invalidated 
 				continue
 			}
 			selection.RerunObjects[object.ID] = true
+			if forces.Objects[check] == nil {
+				forces.Objects[check] = map[string]bool{}
+			}
+			forces.Objects[check][object.ID] = true
 			if group := validateObjectGroup(object); group != "" {
 				selection.SelectedGroups[group] = true
 			}
@@ -607,7 +648,7 @@ func applyValidateRepairForcedSet(run *Run, state JudgmentBaseline, invalidated 
 	// relationship, the failure has no synthesis to re-run — fail closed.
 	if status, ok := state.LogicalStatus[CrossKey]; ok && status == "fail" {
 		if len(standing) == 0 {
-			return nil, "the failure record's cross judgment failed but the baseline declares no relationship to re-check", false
+			return forces, "the failure record's cross judgment failed but the baseline declares no relationship to re-check", false
 		}
 		addRelationships(run, standing...)
 	}
@@ -617,7 +658,7 @@ func applyValidateRepairForcedSet(run *Run, state JudgmentBaseline, invalidated 
 		}
 		if IsRelationshipKey(key) {
 			if status == "fail" && !forceRelationship(key) {
-				return nil, fmt.Sprintf("baseline declares unknown relationship %q", relationshipName(key)), false
+				return forces, fmt.Sprintf("baseline declares unknown relationship %q", relationshipName(key)), false
 			}
 			continue
 		}
@@ -627,7 +668,7 @@ func applyValidateRepairForcedSet(run *Run, state JudgmentBaseline, invalidated 
 			// read set re-runs it, an unchanged one carries it.
 		case "fail":
 			if !currentSet[key] {
-				return nil, fmt.Sprintf("failed judgment %q is not in the current coverage surface", key), false
+				return forces, fmt.Sprintf("failed judgment %q is not in the current coverage surface", key), false
 			}
 			forceCheck(key)
 		case "carried":
@@ -637,7 +678,7 @@ func applyValidateRepairForcedSet(run *Run, state JudgmentBaseline, invalidated 
 			// check over that batch; a retired check has no current verdict
 			// to carry.
 		default:
-			return nil, fmt.Sprintf("baseline judgment %q has unusable status %q", key, status), false
+			return forces, fmt.Sprintf("baseline judgment %q has unusable status %q", key, status), false
 		}
 	}
 	for _, finding := range state.Findings {
@@ -651,7 +692,7 @@ func applyValidateRepairForcedSet(run *Run, state JudgmentBaseline, invalidated 
 			// it instead of dropping it. With no standing relationship either,
 			// the finding has no session to dispose it — fail closed.
 			if len(standing) == 0 {
-				return nil, fmt.Sprintf("baseline finding %q has no check or relationship key to re-run", finding.ID), false
+				return forces, fmt.Sprintf("baseline finding %q has no check or relationship key to re-run", finding.ID), false
 			}
 			addRelationships(run, standing...)
 			continue
@@ -659,12 +700,12 @@ func applyValidateRepairForcedSet(run *Run, state JudgmentBaseline, invalidated 
 		for _, key := range keys {
 			if IsRelationshipKey(key) {
 				if !forceRelationship(key) {
-					return nil, fmt.Sprintf("baseline finding %q names unknown relationship %q", finding.ID, relationshipName(key)), false
+					return forces, fmt.Sprintf("baseline finding %q names unknown relationship %q", finding.ID, relationshipName(key)), false
 				}
 				continue
 			}
 			if !currentSet[key] {
-				return nil, fmt.Sprintf("baseline finding %q is bound to %q, which is not in the current coverage surface", finding.ID, key), false
+				return forces, fmt.Sprintf("baseline finding %q is bound to %q, which is not in the current coverage surface", finding.ID, key), false
 			}
 			forceCheck(key)
 		}
@@ -672,17 +713,17 @@ func applyValidateRepairForcedSet(run *Run, state JudgmentBaseline, invalidated 
 	for _, raw := range invalidated {
 		if IsRelationshipKey(raw) {
 			if !forceRelationship(raw) {
-				return nil, fmt.Sprintf("invalidated judgment %q names an unknown relationship", raw), false
+				return forces, fmt.Sprintf("invalidated judgment %q names an unknown relationship", raw), false
 			}
 			continue
 		}
 		key, ok := normalizeGateKey(run, raw, currentSet)
 		if !ok {
-			return nil, fmt.Sprintf("invalidated judgment %q is not in the current coverage surface", raw), false
+			return forces, fmt.Sprintf("invalidated judgment %q is not in the current coverage surface", raw), false
 		}
 		forceCheck(key)
 	}
-	return forcedChecks, "", true
+	return forces, "", true
 }
 
 // buildDeltaPlan plans a validate delta run mechanically from the per-object
@@ -892,11 +933,11 @@ func (d *Derivation) buildDeltaPlan(run *Run) ([]CoverageKey, []string, []string
 	// check or relationship each baseline finding is bound to. The pass checks
 	// stay in the ordinary object selection and carry when their read sets are
 	// unchanged.
-	var forcedChecks map[string]bool
+	var repairForce validateRepairForce
 	if repair {
 		var defect string
 		var ok bool
-		forcedChecks, defect, ok = applyValidateRepairForcedSet(run, state, baseline.InvalidatedChecks, standing, currentSet, &selection)
+		repairForce, defect, ok = applyValidateRepairForcedSet(run, state, baseline.InvalidatedChecks, standing, currentSet, &selection)
 		if !ok {
 			return upgrade(defect, standing)
 		}
@@ -950,7 +991,7 @@ func (d *Derivation) buildDeltaPlan(run *Run) ([]CoverageKey, []string, []string
 	for group := range selection.SelectedGroups {
 		selected[group] = true
 	}
-	for _, key := range coverageKeysForRerun(run, forcedChecks) {
+	for _, key := range coverageKeysForRerun(run, repairForce.Checks) {
 		selected[key] = true
 	}
 	for _, key := range coverageKeysForRerun(run, rerunSet) {
@@ -960,8 +1001,8 @@ func (d *Derivation) buildDeltaPlan(run *Run) ([]CoverageKey, []string, []string
 		reason := "every object has changed"
 		if repair {
 			reason = "every object re-runs in the repair"
-			if detail := formatValidateCheckCounts(run.ValidateObjects, forcedChecks); detail != "" {
-				reason += " (forced check(s): " + detail + ")"
+			if detail := formatValidateRepairForce(run.ValidateObjects, repairForce); detail != "" {
+				reason += " (" + detail + ")"
 			}
 		}
 		return upgrade(reason, standing)
@@ -1012,8 +1053,8 @@ func (d *Derivation) buildDeltaPlan(run *Run) ([]CoverageKey, []string, []string
 		saved := len(run.ValidateObjects) - len(selection.RerunObjects)
 		reason := fmt.Sprintf("the %s plan's estimated cost (%.2f) is not lower than the full run's (%.2f); re-run object(s) %d, carried object(s) %d, session(s) %d, overhead %.2f; full session(s) %d, object(s) %d",
 			planName, deltaCost, fullCost, len(selection.RerunObjects), saved, len(rest), validateDeltaOverhead, len(full), len(run.ValidateObjects))
-		if detail := formatValidateCheckCounts(run.ValidateObjects, forcedChecks); detail != "" {
-			reason += "; forced check(s): " + detail
+		if detail := formatValidateRepairForce(run.ValidateObjects, repairForce); detail != "" {
+			reason += "; " + detail
 		}
 		if detail := formatValidateCarriedCounts(run.ValidateObjects, selection.RerunObjects); detail != "" {
 			reason += "; would have carried check(s): " + detail
@@ -1030,9 +1071,13 @@ func (d *Derivation) buildDeltaPlan(run *Run) ([]CoverageKey, []string, []string
 			}
 		}
 		sort.Strings(failed)
-		parts := []string{"validate repair: failed judgment(s) " + strings.Join(failed, ", ") + " re-run fully"}
-		if detail := formatValidateCheckCounts(run.ValidateObjects, forcedChecks); detail != "" {
-			parts = append(parts, "forced check(s) "+detail+" re-run all their objects")
+		parts := []string{"validate repair: failed judgment(s) " + strings.Join(failed, ", ") + " re-run"}
+		full, partial := formatValidateRepairForceCounts(run.ValidateObjects, repairForce)
+		if full != "" {
+			parts = append(parts, "forced check(s) "+full+" re-run all their objects")
+		}
+		if partial != "" {
+			parts = append(parts, "forced object(s) "+partial+" re-run")
 		}
 		if len(baseline.InvalidatedChecks) > 0 {
 			parts = append(parts, "persisted invalidated check(s) "+strings.Join(baseline.InvalidatedChecks, ", ")+" re-run")

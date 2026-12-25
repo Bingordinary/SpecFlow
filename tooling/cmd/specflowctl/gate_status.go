@@ -354,10 +354,10 @@ func gateNextAction(run *gaterun.Run, states []*gaterun.SessionState, uncovered 
 // gateRequiresSynthesis reports whether the run still needs an accepted final
 // synthesis before finalizing, mirroring gate-finalize's requirement
 // (tooling/cmd/specflowctl/gate_finalize.go requiresFinalSynthesis). Any
-// assigned relationship requires one. A validate run (full or delta)
-// additionally requires one for blocking P0/P1 findings only — its P2/P3
-// advisories are non-blocking. Verify requires one for any finding, or when a
-// moved final-synthesis standard forces it. Rule runs never synthesize.
+// assigned relationship requires one. Unit validate and verify also require
+// one for blocking P0/P1 findings; their P2/P3 advisories are non-blocking and
+// present directly. A moved final-synthesis standard forces it for both gates.
+// Rule runs never synthesize.
 func gateRequiresSynthesis(run *gaterun.Run, states []*gaterun.SessionState) bool {
 	if run.TargetKind == gaterun.TargetKindRule {
 		return false
@@ -368,41 +368,12 @@ func gateRequiresSynthesis(run *gaterun.Run, states []*gaterun.SessionState) boo
 	if len(run.Relationships) > 0 {
 		return true
 	}
-	if run.Gate == gaterun.GateValidate {
-		return statesHaveBlockingFindings(run, states)
-	}
-	return runHasFindings(run, states)
+	return statesHaveBlockingFindings(run, states)
 }
 
-// runHasFindings reports whether any accepted non-final session produced a
-// finding, the run carries a baseline finding in its carried results, or the
-// run has pending deferrals.
-func runHasFindings(run *gaterun.Run, states []*gaterun.SessionState) bool {
-	for i := range run.CarriedResults {
-		if len(resultFindings(&run.CarriedResults[i])) > 0 {
-			return true
-		}
-	}
-	if len(run.DeferredFindings) > 0 {
-		return true
-	}
-	for _, state := range states {
-		if state.Status != gaterun.SessionAccepted || state.Result == nil {
-			continue
-		}
-		if state.SessionID == gaterun.CrossKey {
-			continue
-		}
-		if len(state.Result.Findings) > 0 {
-			return true
-		}
-	}
-	return false
-}
-
-// runHasBlockingFindings reports whether the run carries a blocking P0/P1
-// finding (or a pending deferral). A validate run's P2/P3 advisories do not
-// require a final synthesis (framework/severity_policy.md §11).
+// statesHaveBlockingFindings reports whether the run carries a blocking P0/P1
+// finding (or a pending deferral). P2/P3 advisories do not require a final
+// synthesis for either gate (framework/severity_policy.md §11).
 func statesHaveBlockingFindings(run *gaterun.Run, states []*gaterun.SessionState) bool {
 	blocking := func(findings []gaterun.Finding) bool {
 		for _, finding := range findings {

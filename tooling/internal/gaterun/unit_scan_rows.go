@@ -361,6 +361,17 @@ func buildUnitScanRows(root string, run *Run, ck CoverageKey, sessionRows []Scan
 		d.Path, d.Own = ownPath(p)
 		return d, nil
 	}
+	rowStructure := func(p string) (judgments.Dependency, error) {
+		text, err := contenthash.FileText(filepath.Join(root, filepath.FromSlash(p)))
+		if err != nil {
+			return judgments.Dependency{}, err
+		}
+		dep, ok := contenthash.CodeStructureDep(text)
+		if !ok {
+			return rowWholeFile(p)
+		}
+		return rowRegion(p, dep)
+	}
 
 	specRegions, sectionRegions, err := unitScanSpecRegions(root, run)
 	if err != nil {
@@ -378,8 +389,18 @@ func buildUnitScanRows(root string, run *Run, ck CoverageKey, sessionRows []Scan
 			switch cr.Kind {
 			case judgments.RowKindDeclaration:
 				if cr.ID == "decl:rules" {
-					// A negative applicability ruling covers the complete declared behavior.
-					for _, file := range append(append([]string{}, run.OwnSpecFiles...), surfaceFiles(run, true)...) {
+					// Rule compliance judges implementation behavior, not just
+					// the declaration shape: pin the unit's own spec and every
+					// declared implementation file whole-file so any code edit
+					// that can violate a bound rule reopens this row.
+					for _, file := range run.OwnSpecFiles {
+						d, err := rowWholeFile(file)
+						if err != nil {
+							return nil, "", err
+						}
+						pin.Deps = append(pin.Deps, d)
+					}
+					for _, file := range surfaceFiles(run, true) {
 						d, err := rowWholeFile(file)
 						if err != nil {
 							return nil, "", err
@@ -429,7 +450,7 @@ func buildUnitScanRows(root string, run *Run, ck CoverageKey, sessionRows []Scan
 				}
 				pin.Deps = append(pin.Deps, d)
 				for _, f := range sessionRow.Files {
-					d, err := rowWholeFile(f)
+					d, err := rowStructure(f)
 					if err != nil {
 						return nil, "", err
 					}
@@ -631,6 +652,7 @@ func unitScanRowScope(root string, run *Run, record *judgments.Record, ref judgm
 	}
 	var grew []string
 	grewDeclaration := false
+	grewSurplus := false
 	for _, cr := range catalog {
 		if baselineRows[cr.ID] {
 			continue
@@ -640,12 +662,15 @@ func unitScanRowScope(root string, run *Run, record *judgments.Record, ref judgm
 		if cr.Kind == judgments.RowKindDeclaration && cr.ID != "decl:rules" {
 			grewDeclaration = true
 		}
+		if cr.Kind == judgments.RowKindSurplus {
+			grewSurplus = true
+		}
 	}
 	// The row catalog scopes content changes of already-declared objects. A
-	// declared code surface that grew is a whole-conclusion trigger: the
-	// shared NewlyRequiredEvidence check runs before row scoping, because a
-	// new implementation file can change a Step 1 declaration verdict and the
-	// new surplus row alone judges only Step 5 Part A.
+	// declared code surface that gained a file re-runs its existing
+	// declaration rows and the new surplus row without re-running every other
+	// Step 5 row (a new implementation file can change a Step 1 declaration
+	// verdict).
 	scope := unitScanScope{}
 	if len(grew) > 0 {
 		scope.notices = append(scope.notices, "unit-scan rows the baseline never judged: "+strings.Join(grew, ", "))
@@ -661,6 +686,22 @@ func unitScanRowScope(root string, run *Run, record *judgments.Record, ref judgm
 		}
 		if folded {
 			scope.notices = append(scope.notices, "unit-scan surplus rows re-run: the declaration-row set changed")
+		}
+	}
+	if grewSurplus {
+		// A new declared code file adds a surplus row and can change Step 1's
+		// declaration verdict. Re-run the existing declaration rows and the new
+		// surplus row without re-running every other Step 5 row.
+		declarationRerun := false
+		for _, cr := range catalog {
+			if cr.Kind != judgments.RowKindDeclaration || rerun[cr.ID] {
+				continue
+			}
+			rerun[cr.ID] = true
+			declarationRerun = true
+		}
+		if declarationRerun {
+			scope.notices = append(scope.notices, "unit-scan declaration rows re-run: the declared code surface gained a file")
 		}
 	}
 	if len(rerun) == 0 {

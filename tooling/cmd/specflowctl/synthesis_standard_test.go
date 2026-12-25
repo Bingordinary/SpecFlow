@@ -156,3 +156,43 @@ func TestVerifyFullRunRechecksSynthesisWhenItsStandardMoves(t *testing.T) {
 		t.Fatalf("the standing relationship must not carry, got %v", run.CarriedKeys)
 	}
 }
+
+// TestVerifyDeltaMovedSynthesisStandardDoesNotReportCarriedRelationship pins
+// the plan-notice contract when a local change and a moved final-synthesis
+// standard coincide: the standing relationship re-checks with the synthesis
+// and must not also be reported as carried.
+func TestVerifyDeltaMovedSynthesisStandardDoesNotReportCarriedRelationship(t *testing.T) {
+	root := createCLITestRepo(t)
+	grEnableMissionLayout(t, root)
+	grWriteSpec(t, root, "auth")
+	grWriteFile(t, root, "src/auth.go", "package auth\n\nfunc Login() string { return \"ok\" }\n\nfunc Logout() {}\n")
+	proof := "evidence/decision.md"
+	grWriteFile(t, root, proof, "decision evidence\n")
+	id := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--relationships", "contract_consistency", "--inputs-file", grInputsManifest(t, proof))
+	itemReport := grVerifyItemReport("auth.core", "docs/specs/units/candidate/unit_auth.md", "src/auth.go")
+	itemReport = strings.Replace(itemReport, "  Part A: No concerns", "  Part A: No concerns\n  Code basis: src/auth.go#Login", 1)
+	grSubmitOK(t, root, id, "auth.core", itemReport)
+	grAutoSubmitRemaining(t, root, id)
+	report := relationshipReport(t, root, id, map[string]string{"contract_consistency": proof}, "")
+	report += "Cross item keys: contract_consistency = item:auth:auth.core\n"
+	grSubmitOK(t, root, id, "cross", report)
+	grFinalizeOK(t, root, id)
+
+	editSynthesisStandard(t, root)
+	grWriteFile(t, root, "src/auth.go", "package auth\n\nfunc Login() string { return \"ok\" }\n\nfunc Logout() { println(\"bye\") }\n")
+	delta := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--mode", "delta", "--relationships", "none", "--inputs-file", grInputsManifest(t, proof))
+	run := mustLoadRun(t, root, delta)
+	if !grContainsString(run.Relationships, "contract_consistency") {
+		t.Fatalf("the moved synthesis standard must re-check the standing relationship, got %v", run.Relationships)
+	}
+	if grContainsString(run.CarriedKeys, "relationship:contract_consistency") {
+		t.Fatalf("the rechecked relationship must not carry, got %v", run.CarriedKeys)
+	}
+	notices := strings.Join(run.Notices, " ")
+	if strings.Contains(notices, "standing relationship conclusions whose consumed keys did not re-run and whose recorded status passed carry: contract_consistency") {
+		t.Fatalf("the plan notice claims a carried relationship that the synthesis re-checks: %v", run.Notices)
+	}
+	if !strings.Contains(notices, "the final-synthesis judging standard changed") {
+		t.Fatalf("the plan notice must explain the synthesis re-run: %v", run.Notices)
+	}
+}

@@ -196,6 +196,7 @@ func reportContractFor(run *gaterun.Run, session *gaterun.SessionSpec) gateRepor
 				"  evidence: <file:line or quoted fact>",
 				"  deterministic: <true|false>",
 				"  Part A: <concerns or No concerns>",
+				"  # optional: add Code basis: path#symbol lines to pin exactly the code symbols this item verified",
 				"  # for a MISMATCH, append one finding block per retained mismatch, in report order:",
 				"  Problem: <one line>",
 				"  Evidence:",
@@ -284,7 +285,10 @@ func reportContractFor(run *gaterun.Run, session *gaterun.SessionSpec) gateRepor
 					lines = append(lines,
 						"  # a Cross-check FAIL requires a new linked cross finding at P0/P1; an item FAIL",
 						"  # carrying only P2/P3 findings keeps the summary as <passed>/N PASS, and still",
-						"  # needs its own new finding at any severity")
+						"  # needs its own new finding at any severity",
+						"  # optional, per assigned relationship: the local coverage keys the comparison consumed;",
+						"  # a later verify delta re-checks the relationship only when one of these keys re-runs",
+						"  # Cross item keys: <relationship_name> = <local_key>[,<local_key>...]")
 				}
 			} else {
 				lines = append(lines, "Cross-check: <PASS|FAIL> — <reason>")
@@ -503,6 +507,12 @@ func reportContractFor(run *gaterun.Run, session *gaterun.SessionSpec) gateRepor
 		}
 		if session.Kind == gaterun.SessionKindChecks && len(session.CheckKeys) > 1 {
 			addLine("finding-affects", "each finding declares exactly the assigned report check keys it affects, written as the mission prints them in its Checks: line; every FAIL key has its own P0/P1 finding; encode the list as one CSV record, quoting any field containing a comma or double quote in double quotes and doubling each embedded double quote", "Finding affects: <finding_id> = <check_key>[,<check_key>...]")
+			c.Requirements[len(c.Requirements)-1].When = "if_findings"
+			c.Requirements[len(c.Requirements)-1].MinCount = 0
+			c.Requirements[len(c.Requirements)-1].MaxCount = -1
+		}
+		if session.Kind == gaterun.SessionKindChecks && run.Gate == gaterun.GateValidate && run.TargetKind == gaterun.TargetKindUnit && len(session.ValidateObjects) > 0 {
+			addLine("finding-objects", "when a finding is confined to specific assigned objects, declare the affected object ids (from the mission's assigned object list); omit the line only when the failure is check-wide and cannot be attributed", "Finding objects: <finding_id> = <object_id>[,<object_id>...]")
 			c.Requirements[len(c.Requirements)-1].When = "if_findings"
 			c.Requirements[len(c.Requirements)-1].MinCount = 0
 			c.Requirements[len(c.Requirements)-1].MaxCount = -1

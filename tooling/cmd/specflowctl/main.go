@@ -56,6 +56,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runInit(args[1:], stdout, stderr)
 	case "doctor":
 		return runDoctor(args[1:], stdout, stderr)
+	case "lint":
+		return runLint(args[1:], stdout, stderr)
 	case "build-release":
 		return runBuildRelease(args[1:], stdout, stderr)
 	case "tooling-fingerprint":
@@ -621,6 +623,7 @@ func writeRootUsage(w io.Writer) {
 	fmt.Fprintln(w, "  fork       Fork a stable spec/rule (and evidence record) to candidate layer")
 	fmt.Fprintln(w, "  init       Install specFlow framework files and platform hooks")
 	fmt.Fprintln(w, "  doctor     Check installed specFlow structure")
+	fmt.Fprintln(w, "  lint       Read-only mechanical code-hygiene diagnostics (formatting, whitespace)")
 	fmt.Fprintln(w, "  build-release Build platform binaries into <tooling-root>/bin")
 	fmt.Fprintln(w, "  tooling-fingerprint Print the live tooling source fingerprint")
 	fmt.Fprintln(w, "  next       Discover unit files, specs, rules, and dependencies")
