@@ -595,6 +595,9 @@ func writeGatePrompt(w io.Writer, mission gateMission) {
 	}
 	if len(p.ClauseKeys) > 0 {
 		fmt.Fprintln(w, "Append one line per assigned clause: Clause: <rule/id> PASS|NA|FAIL <concrete evidence or exclusion reason>")
+		if mission.Gate == gaterun.GateValidate {
+			fmt.Fprintln(w, "For each assigned clause append at least one `Clause basis: <rule/id> = <anchor>` line naming the unit-spec region the judgment relied on: `item:<acceptance item id>`, a promise id, a `##` section heading or `###`/deeper narrative-block heading text, or `whole-unit` when the judgment (including an absence proof) covered the whole spec. Every anchor must resolve.")
+		}
 		for _, key := range p.ClauseKeys {
 			fmt.Fprintf(w, "  - %s\n", key)
 		}

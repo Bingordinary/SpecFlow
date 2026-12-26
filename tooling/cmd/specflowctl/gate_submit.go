@@ -198,9 +198,9 @@ func submitGateSession(absRoot, runID, sessionID string, keys []string, reportPa
 		}
 		return fmt.Errorf("gate-submit: session %q declared it is over capacity (%s) — split these keys into smaller sessions of the same lens and mission each; this assignment is terminal: %s", sessionID, detail, gateList(keys))
 	}
-	body, decisions, err := run.ClauseReport(spec, report)
+	body, decisions, err := run.ClauseReport(absRoot, spec, report)
 	if err != nil {
-		return reject(gaterun.RejectionKindReport, err.Error())
+		return reject(rejectionKindFor(err), err.Error())
 	}
 	body, failedObjects, err := gaterun.SplitObjectFailures(spec, body)
 	if err != nil {

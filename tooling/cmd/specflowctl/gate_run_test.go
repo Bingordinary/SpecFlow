@@ -338,6 +338,9 @@ func grSubmit(t *testing.T, repoRoot, runID, sessionID, report string) (string, 
 		if err == nil && run.JudgesClauses(spec) && !strings.Contains(report, "Clause: ") {
 			for _, k := range run.ClauseKeys() {
 				report += "\nClause: " + k + " PASS checked fixture behavior\n"
+				if run.Gate == gaterun.GateValidate {
+					report += "Clause basis: " + k + " = whole-unit\n"
+				}
 			}
 		}
 	}

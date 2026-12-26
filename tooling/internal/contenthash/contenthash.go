@@ -1000,6 +1000,90 @@ func SpecAnchorDep(text, anchor string) (string, bool) {
 	return "", false
 }
 
+// ClauseBasisDep resolves one Check 8 clause report's declared unit-spec
+// basis anchor to the dependency pin that records it. `whole-unit` pins the
+// complete normalized unit spec (an explicit whole-spec dependency); `item:`
+// names an acceptance item region; `promise:` names a promise entry; every
+// other anchor uses the spec-anchor vocabulary (a promise id, a `##` section
+// heading, or a `###`/deeper narrative block heading). ok is false when the
+// anchor resolves to no unique unit-spec region.
+func ClauseBasisDep(text, anchor string) (string, bool) {
+	anchor = strings.TrimSpace(anchor)
+	switch {
+	case anchor == "whole-unit":
+		return "region:unit:" + RegionCID(text), true
+	case strings.HasPrefix(anchor, "item:"):
+		id := strings.TrimSpace(strings.TrimPrefix(anchor, "item:"))
+		if id == "" {
+			return "", false
+		}
+		region, ok := LocateAcceptanceItemRegion(text, id)
+		if !ok {
+			return "", false
+		}
+		return "region:acceptance_item:" + id + ":" + RegionCID(region.Text), true
+	case strings.HasPrefix(anchor, "promise:"):
+		id := strings.TrimSpace(strings.TrimPrefix(anchor, "promise:"))
+		if id == "" {
+			return "", false
+		}
+		region, ok := LocatePromiseRegion(text, id)
+		if !ok {
+			return "", false
+		}
+		return "region:promise:" + id + ":" + RegionCID(region.Text), true
+	}
+	return SpecAnchorDep(text, anchor)
+}
+
+// ClauseBasisUsable reports whether a recorded clause basis is a non-empty
+// list of well-formed, known region dependency pins. It checks record shape
+// only: a well-formed pin whose region changed or no longer resolves is a
+// changed dependency, not an unusable record. Missing or malformed basis
+// records fail closed in the planner.
+func ClauseBasisUsable(basis []string) bool {
+	if len(basis) == 0 {
+		return false
+	}
+	for _, dep := range basis {
+		if !regionDepUsable(dep) {
+			return false
+		}
+	}
+	return true
+}
+
+func regionDepUsable(dep string) bool {
+	rest, ok := strings.CutPrefix(dep, "region:")
+	if !ok {
+		return false
+	}
+	name, payload, ok := strings.Cut(rest, ":")
+	if !ok || payload == "" {
+		return false
+	}
+	switch name {
+	case "unit", "acceptance_items":
+		return validRegionCID(payload)
+	case "acceptance_item", "section", "subsection", "promise":
+		idx := strings.LastIndex(payload, ":sha256:")
+		if idx <= 0 {
+			return false
+		}
+		return validRegionCID(payload[idx+1:])
+	}
+	return false
+}
+
+func validRegionCID(cid string) bool {
+	hexPart, ok := strings.CutPrefix(cid, "sha256:")
+	if !ok || len(hexPart) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(hexPart)
+	return err == nil
+}
+
 // NarrativeSourceDep resolves a promise or acceptance-item source anchor to
 // the region dependency string that pins the narrative block it projects. A
 // source anchor is a `###` or deeper heading inside `## Design Narrative`; a
@@ -1141,6 +1225,10 @@ func ListMissingDeps(text string, deps []string) []string {
 			case "acceptance_items":
 				cid, err := AcceptanceItemSetCID(text)
 				if err != nil || stripCIDPrefix(payload) != stripCIDPrefix(cid) {
+					missing = append(missing, dep)
+				}
+			case "unit":
+				if stripCIDPrefix(payload) != stripCIDPrefix(RegionCID(text)) {
 					missing = append(missing, dep)
 				}
 			case "acceptance_item":

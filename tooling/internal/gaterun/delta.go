@@ -897,8 +897,9 @@ func (d *Derivation) buildDeltaPlan(run *Run) ([]CoverageKey, []string, []string
 		currentSet[key] = true
 	}
 	rerunSet := map[string]bool{}
-	if len(run.ClauseKeys()) > 0 || len(state.Clauses) != len(run.Clauses) {
-		rerunSet["8"] = true
+	clauseWork := len(run.ClauseKeys()) > 0 || len(state.Clauses) != len(run.Clauses)
+	if clauseWork {
+		run.ReviewRules = true
 	}
 	if !repair {
 		for _, raw := range baseline.InvalidatedChecks {
@@ -981,7 +982,7 @@ func (d *Derivation) buildDeltaPlan(run *Run) ([]CoverageKey, []string, []string
 	// selection would understate a repair that forces objects the read-set
 	// comparison left unchanged.
 	notices = append(notices, fmt.Sprintf("%d object(s) re-run; %d carried (their read sets are unchanged)", len(run.RerunObjects), len(run.ValidateObjects)-len(run.RerunObjects)))
-	if rerunSet["8"] {
+	if rerunSet["8"] || clauseWork {
 		ruleChanged = true
 	}
 	if rerunSet["7"] {
@@ -996,6 +997,11 @@ func (d *Derivation) buildDeltaPlan(run *Run) ([]CoverageKey, []string, []string
 	}
 	for _, key := range coverageKeysForRerun(run, rerunSet) {
 		selected[key] = true
+	}
+	if clauseWork {
+		for _, key := range coverageKeysForRerun(run, map[string]bool{"8": true}) {
+			selected[key] = true
+		}
 	}
 	if len(selection.RerunObjects) >= len(run.ValidateObjects) {
 		reason := "every object has changed"
@@ -1104,6 +1110,12 @@ func (d *Derivation) buildDeltaPlan(run *Run) ([]CoverageKey, []string, []string
 	}
 	for _, ck := range rest {
 		for _, key := range run.ReportKeys(ck) {
+			// Clause work re-judges Check 8 even when every catalog object
+			// carried: clause keys are Check 8's freshness and carry unit.
+			if key == "8" && clauseWork {
+				rerunOwned[key] = true
+				continue
+			}
 			// A check whose every object carried stays carried even though its
 			// group session runs for other objects. A check with no catalog
 			// object is judged by the group session directly.

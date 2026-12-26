@@ -817,7 +817,7 @@ func BuildSessionSpec(repoRoot string, run *Run, keys []string) (*SessionSpec, e
 		}
 		var kept []string
 		for _, key := range spec.CheckKeys {
-			if checkHasObject[key] && !rerunChecks[key] {
+			if checkHasObject[key] && !rerunChecks[key] && !(key == "8" && run.ReviewRules) {
 				continue
 			}
 			kept = append(kept, key)

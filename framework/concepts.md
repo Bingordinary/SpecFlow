@@ -44,7 +44,7 @@ Resolve mode, then read the target row and packages.
 | `verify@{unit}` | Resolve candidate/stable; discover evidence paths into the input manifest (`--inputs-file`, kept outside the evidence surface), then full run. Read `framework/verification_scope.md`, `framework/unit_verify_checklist.md` and `framework/shared_judgments.md`. |
 | `verify@{unit}:{keyword}` | Follow §Targeted Runs; read `framework/verification_scope.md`, `framework/unit_verify_checklist.md` and `framework/shared_judgments.md`. |
 | `verify@{rule}` | no verify; report `validate@{rule}`. Read `framework/verification_scope.md`. |
-| `revalidate@{unit}` | `specflowctl resolve --target {target}`; unit delta/repair (per-object scope; full scope otherwise). Read `framework/verification_scope.md` and `framework/unit_validate_checklist.md`. |
+| `revalidate@{unit}` | `specflowctl resolve --target {target}`; unit delta/repair (per-object and Check 8 clause scope; full scope otherwise). Read `framework/verification_scope.md` and `framework/unit_validate_checklist.md`. |
 | `reverify@{unit}` | Preview delta scope, discover affected evidence, plan with `--inputs-file`. Read `framework/verification_scope.md`, `framework/unit_verify_checklist.md` and `framework/shared_judgments.md`. |
 | `validate@all` / `revalidate@all` / `verify@all` / `reverify@all` | Batch current-layer gates (candidate first, stable fallback) by `fresh --scope all` status. Read `framework/operations/batch_gates.md` and the target checklist. |
 | `promote@{target}` | `specflowctl resolve --target {target}`; confirm intent; read `framework/unit_promote_workflow.md` or `framework/rule_promote_workflow.md`; check applicable gates only. |

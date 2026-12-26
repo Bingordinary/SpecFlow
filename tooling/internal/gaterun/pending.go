@@ -716,9 +716,25 @@ func pendingImportable(repoRoot string, run *Run, ck CoverageKey, pending *Pendi
 		if len(result.Clauses) != len(run.ClauseKeys()) {
 			return fmt.Errorf("clause coverage changed")
 		}
+		var specText string
+		if run.Gate == GateValidate {
+			if len(run.OwnSpecFiles) == 0 {
+				return fmt.Errorf("clause basis has no unit main spec")
+			}
+			data, err := contenthash.FileText(filepath.Join(repoRoot, filepath.FromSlash(run.OwnSpecFiles[0])))
+			if err != nil {
+				return fmt.Errorf("clause basis input unreadable: %w", err)
+			}
+			specText = data
+		}
 		for _, k := range run.ClauseKeys() {
 			if !result.Clauses[k].Matches(run.Clauses[k]) || result.Clauses[k].Constraint != run.Clauses[k].Constraint {
 				return fmt.Errorf("clause changed: %s", k)
+			}
+			if run.Gate == GateValidate {
+				if !contenthash.ClauseBasisUsable(result.Clauses[k].Basis) || len(contenthash.ListMissingDeps(specText, result.Clauses[k].Basis)) > 0 {
+					return fmt.Errorf("clause basis changed or missing: %s", k)
+				}
 			}
 		}
 	}

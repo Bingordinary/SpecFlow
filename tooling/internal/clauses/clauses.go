@@ -20,10 +20,11 @@ type Term struct {
 	Requirement string `yaml:"constraint"`
 }
 type Pin struct {
-	Scope      string `json:"scope"`
-	Constraint string `json:"constraint"`
-	Result     string `json:"result,omitempty"`
-	Evidence   string `json:"evidence,omitempty"`
+	Scope      string   `json:"scope"`
+	Constraint string   `json:"constraint"`
+	Result     string   `json:"result,omitempty"`
+	Evidence   string   `json:"evidence,omitempty"`
+	Basis      []string `json:"basis,omitempty"`
 }
 type Set map[string]Pin
 
