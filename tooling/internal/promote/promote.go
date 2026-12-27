@@ -237,7 +237,7 @@ func Promote(repoRoot, unitName string, dropEvidence bool) *Result {
 		return r
 	}
 	for _, blocker := range rulePrerequisites.Blockers {
-		r.Issues = append(r.Issues, fmt.Sprintf("rule_refs target '%s': %s", blocker.RuleID, blocker.Reason))
+		r.Issues = append(r.Issues, fmt.Sprintf("rule '%s': %s", blocker.RuleID, blocker.Reason))
 	}
 	if len(rulePrerequisites.Blockers) > 0 {
 		return r

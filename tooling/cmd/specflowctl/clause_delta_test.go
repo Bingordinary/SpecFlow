@@ -368,25 +368,21 @@ func impactOutput(t *testing.T, root, rule string, extra ...string) string {
 func TestConsumersImpactCandidateGlobalRule(t *testing.T) {
 	root, _, _ := sharedFixture(t)
 	args := []string{"--gate", "verify", "--unit", "auth", "--target", "candidate"}
-	sharedFinish(t, root, grPlan(t, root, args...))
-	grWriteFile(t, root, "docs/specs/rules/candidate/g_rule_data.md", databaseTerms)
-	first := impactOutput(t, root, "g_rule_data")
-	if !strings.Contains(first, "preview") || !strings.Contains(first, "candidate layer") || !strings.Contains(first, "verify@auth: g_rule_data/deletion") {
-		t.Fatal(first)
-	}
-	if c, err := validationcache.CheckVerify(root, "auth"); err != nil || !c.Fresh {
-		t.Fatalf("draft changed active gate: %+v %v", c, err)
-	}
 	grWriteFile(t, root, "docs/specs/rules/stable/g_rule_data.md", databaseTerms)
+	grWriteFile(t, root, "docs/specs/rules/candidate/g_rule_data.md", databaseTerms)
 	sharedFinish(t, root, grPlan(t, root, args...))
-	replaceInFile(t, filepath.Join(root, "docs/specs/rules/candidate/g_rule_data.md"), "Use soft deletion.", "Hard deletion only.")
 	active := impactOutput(t, root, "g_rule_data")
-	if !strings.Contains(active, "Active rule impact") || !strings.Contains(active, "stable layer") || strings.Contains(active, "verify@auth:") {
+	if !strings.Contains(active, "Active rule impact: g_rule_data (candidate layer)") || strings.Contains(active, "verify@auth: g_rule_data") {
 		t.Fatal(active)
 	}
-	preview := impactOutput(t, root, "g_rule_data", "--layer", "candidate")
-	if !strings.Contains(preview, "preview") || !strings.Contains(preview, "verify@auth: g_rule_data/deletion") {
-		t.Fatal(preview)
+	replaceInFile(t, filepath.Join(root, "docs/specs/rules/candidate/g_rule_data.md"), "Use soft deletion.", "Hard deletion only.")
+	draft := impactOutput(t, root, "g_rule_data")
+	if !strings.Contains(draft, "Active rule impact: g_rule_data (candidate layer)") || !strings.Contains(draft, "verify@auth: g_rule_data/deletion") {
+		t.Fatal(draft)
+	}
+	published := impactOutput(t, root, "g_rule_data", "--layer", "stable")
+	if !strings.Contains(published, "Rule impact preview: g_rule_data (stable layer") || strings.Contains(published, "verify@auth: g_rule_data/deletion") {
+		t.Fatal(published)
 	}
 }
 

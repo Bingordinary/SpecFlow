@@ -138,9 +138,10 @@ func runConsumers(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
-// resolveRuleImpact distinguishes the rule version used by unit gates from
-// an explicitly requested comparison. A first global draft has no active
-// version yet, so its default report is labeled as a preview.
+// resolveRuleImpact distinguishes the current-layer rule version used by unit
+// gates from an explicitly requested comparison. All rules (bound and global)
+// resolve candidate first, stable fallback, so an existing candidate file is
+// the active version and an explicit --layer stable comparison is a preview.
 func resolveRuleImpact(root, id, requested string) (path, layer string, preview bool, err error) {
 	candidate := filepath.Join(root, filepath.FromSlash(specpaths.RuleCandidateFileRef(id)))
 	stable := filepath.Join(root, filepath.FromSlash(specpaths.RuleStableFileRef(id)))
@@ -160,18 +161,14 @@ func resolveRuleImpact(root, id, requested string) (path, layer string, preview 
 		return "", "", false, err
 	}
 	active := ""
-	if hasStable {
-		active = "stable"
-	}
-	if hasCandidate && !strings.HasPrefix(id, "g_rule_") {
+	if hasCandidate {
 		active = "candidate"
+	} else if hasStable {
+		active = "stable"
 	}
 	layer = requested
 	if layer == "" {
 		layer = active
-		if layer == "" && hasCandidate {
-			layer = "candidate"
-		}
 	}
 	switch {
 	case layer == "candidate" && hasCandidate:

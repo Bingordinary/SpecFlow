@@ -107,7 +107,7 @@ func validateObjectBaseline(t *testing.T, repoRoot, unit string) []validatekeys.
 	} else if !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
-	globalRules, err := specpaths.StableGlobalRuleIDs(repoRoot)
+	globalRules, err := specpaths.GlobalRuleIDs(repoRoot)
 	if err != nil {
 		t.Fatal(err)
 	}

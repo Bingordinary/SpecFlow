@@ -237,7 +237,7 @@ rule_exceptions:
 
 Or `rule_exceptions: none`. Rules:
 
-1. Each referenced `rule` must be a stable global rule or a bound rule listed in this unit's `rule_refs`. A reference to any other rule is invalid.
+1. Each referenced `rule` must be a current-layer global rule or a bound rule listed in this unit's `rule_refs`. A reference to any other rule is invalid.
 2. The `reason` must be written justification; exceptions without a reason are invalid.
 3. Exceptions are recorded in the unit spec only — never in the rule file. Rule files do not store unit-specific deviations.
 4. Exceptions are not permanent. Each time the unit opens a candidate round, `validate` Check 8 re-evaluates every recorded exception: if it no longer holds (architecture rewritten, rule changed, or reason expired), it is reported for removal; if it still holds, the reason is re-examined and the exception is kept.
@@ -320,9 +320,9 @@ If the body says the unit relies on another unit's official behavior, declare th
 
 ## 5. Rule References
 
-Stable global rules are default inputs for every current-layer unit and are not repeated in each unit's `rule_refs`.
+Current-layer global rules (candidate file when present, otherwise stable) are default inputs for every current-layer unit and are not repeated in each unit's `rule_refs`.
 
-`rule_refs` is the only formal consumer binding for bound shared rules. Rules supplied as evidence through `--inputs-file` or `gate-extend` remain reference material unless already applicable through a formal binding or stable global scope.
+`rule_refs` is the only formal consumer binding for bound shared rules. Rules supplied as evidence through `--inputs-file` or `gate-extend` remain reference material unless already applicable through a formal binding or current-layer global scope.
 
 Rules:
 
@@ -723,7 +723,7 @@ Rule files must not store consumer lists. `bound_objects` is not the source of r
 
 ```text
 unit → rule
-stable global rule → unit and rule
+current-layer global rule → unit and rule
 rule → unit
 unit → unit through promise depends_on
 ```

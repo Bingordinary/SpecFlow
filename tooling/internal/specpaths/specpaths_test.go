@@ -32,7 +32,7 @@ func TestValidateTargetName(t *testing.T) {
 	}
 }
 
-func TestResolveRuleFileUsesApplicabilityLayer(t *testing.T) {
+func TestResolveRuleFileUsesCurrentLayer(t *testing.T) {
 	repoRoot := t.TempDir()
 	writeRule := func(t *testing.T, ref, content string) string {
 		t.Helper()
@@ -46,15 +46,15 @@ func TestResolveRuleFileUsesApplicabilityLayer(t *testing.T) {
 		return filepath.ToSlash(path)
 	}
 
-	globalStable := writeRule(t, RuleStableFileRef("g_rule_http"), "stable global\n")
-	writeRule(t, RuleCandidateFileRef("g_rule_http"), "candidate global\n")
-	if got := ResolveRuleFile(repoRoot, "g_rule_http"); got != globalStable {
-		t.Fatalf("global rule resolved to %q, want stable %q", got, globalStable)
+	writeRule(t, RuleStableFileRef("g_rule_http"), "stable global\n")
+	globalCandidate := writeRule(t, RuleCandidateFileRef("g_rule_http"), "candidate global\n")
+	if got := ResolveRuleFile(repoRoot, "g_rule_http"); got != globalCandidate {
+		t.Fatalf("global rule resolved to %q, want candidate %q", got, globalCandidate)
 	}
 
-	writeRule(t, RuleCandidateFileRef("g_rule_draft"), "candidate-only global\n")
-	if got := ResolveRuleFile(repoRoot, "g_rule_draft"); got != "" {
-		t.Fatalf("candidate-only global rule resolved to %q, want unresolved", got)
+	globalDraft := writeRule(t, RuleCandidateFileRef("g_rule_draft"), "candidate-only global\n")
+	if got := ResolveRuleFile(repoRoot, "g_rule_draft"); got != globalDraft {
+		t.Fatalf("candidate-only global rule resolved to %q, want %q", got, globalDraft)
 	}
 
 	writeRule(t, RuleStableFileRef("b_rule_http"), "stable bound\n")
@@ -142,7 +142,7 @@ func TestIsSpecDocumentPath(t *testing.T) {
 	}
 }
 
-func TestStableGlobalRuleIDs(t *testing.T) {
+func TestGlobalRuleIDs(t *testing.T) {
 	repoRoot := t.TempDir()
 	write := func(rel string) {
 		t.Helper()
@@ -156,23 +156,25 @@ func TestStableGlobalRuleIDs(t *testing.T) {
 	}
 	write(RuleStableFileRef("g_rule_b"))
 	write(RuleStableFileRef("g_rule_a"))
-	write(RuleStableFileRef("b_rule_bound"))
+	write(RuleCandidateFileRef("g_rule_b"))
 	write(RuleCandidateFileRef("g_rule_draft"))
+	write(RuleStableFileRef("b_rule_bound"))
+	write(RuleCandidateFileRef("b_rule_bound_draft"))
 	write(RuleStableDir + "/notes.txt")
 
-	ids, err := StableGlobalRuleIDs(repoRoot)
+	ids, err := GlobalRuleIDs(repoRoot)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ids) != 2 || ids[0] != "g_rule_a" || ids[1] != "g_rule_b" {
-		t.Fatalf("StableGlobalRuleIDs = %v, want [g_rule_a g_rule_b]", ids)
+	if len(ids) != 3 || ids[0] != "g_rule_a" || ids[1] != "g_rule_b" || ids[2] != "g_rule_draft" {
+		t.Fatalf("GlobalRuleIDs = %v, want [g_rule_a g_rule_b g_rule_draft]", ids)
 	}
 
-	empty, err := StableGlobalRuleIDs(t.TempDir())
+	empty, err := GlobalRuleIDs(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(empty) != 0 {
-		t.Fatalf("missing stable rule directory must yield no ids, got %v", empty)
+		t.Fatalf("missing rule directories must yield no ids, got %v", empty)
 	}
 }

@@ -860,7 +860,7 @@ func (d *Derivation) appendRunInputs(run *Run, inputs []string) ([]string, error
 				// run: a whole accepted round discarded where a rejected
 				// input costs one command, and extend cannot remove the
 				// entry once it is in the snapshot.
-				return nil, fmt.Errorf("input %q resolves to no file — units and bound rules resolve current-layer (candidate first, stable fallback), global rules stable-only; a unit evidence reference is spelled unit:{name}:evidence", canonical)
+				return nil, fmt.Errorf("input %q resolves to no file — units and rules resolve current-layer (candidate first, stable fallback); a unit evidence reference is spelled unit:{name}:evidence", canonical)
 			}
 			run.Refs = append(run.Refs, entry)
 			continue
@@ -1366,9 +1366,9 @@ func (d *Derivation) resolveRun(gate, targetKind, targetName, target, mode strin
 		if err != nil {
 			return nil, fmt.Errorf("load validate check contract: %w", err)
 		}
-		ruleIDs, err := specpaths.StableGlobalRuleIDs(repoRoot)
+		ruleIDs, err := specpaths.GlobalRuleIDs(repoRoot)
 		if err != nil {
-			return nil, fmt.Errorf("list stable global rules: %w", err)
+			return nil, fmt.Errorf("list global rules: %w", err)
 		}
 		var evidenceBase string
 		var evidenceSections []validatekeys.EvidenceSection
@@ -2171,7 +2171,7 @@ func deriveUnitValidate(repoRoot, unitName, target string) ([]Ref, error) {
 			}
 		}
 	}
-	globalIDs, err := specpaths.StableGlobalRuleIDs(repoRoot)
+	globalIDs, err := specpaths.GlobalRuleIDs(repoRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -2463,10 +2463,10 @@ func logicalRuleRef(repoRoot, ruleID, source string) Ref {
 // (freshness and promote re-bind by name, not by path), and the declaration
 // boundary rejects a rule file's physical path — so a physical spelling that
 // entered a run's snapshot would be readable by sessions yet undeclarable, a
-// state no report can satisfy. The physical layer is dropped on purpose: the
-// logical reference resolves by its documented applicability (global rules
-// stable-only, bound rules current-layer), exactly like the same rule
-// spelled logically in the input manifest.
+// state no report can satisfy. The physical layer is dropped on purpose: every
+// rule logical reference resolves current-layer (candidate first, stable
+// fallback), exactly like the same rule spelled logically in the input
+// manifest.
 func LogicalRuleRefForPath(p string) (string, bool) {
 	rest, ok := strings.CutPrefix(p, specpaths.RuleModulesRootDir+"/")
 	if !ok || !strings.HasSuffix(p, ".md") {
@@ -2484,11 +2484,11 @@ func LogicalRuleRefForPath(p string) (string, bool) {
 }
 
 // refreshRef re-resolves a ref against the current filesystem: logical unit
-// and bound-rule references resolve current-layer, logical global-rule
-// references resolve stable-only, and physical references resolve to their own
-// path. Returns the ref with Resolved and its snapshot identity updated; Source
-// and PinMode are preserved. A promise-governed ref refreshes the fingerprints
-// of its pinned promise ids; a read-only comparison ref carries no identity.
+// and rule references resolve current-layer, and physical references resolve
+// to their own path. Returns the ref with Resolved and its snapshot identity
+// updated; Source and PinMode are preserved. A promise-governed ref refreshes
+// the fingerprints of its pinned promise ids; a read-only comparison ref
+// carries no identity.
 func refreshRef(repoRoot string, ref Ref) Ref {
 	if isLogicalRef(ref.Ref) {
 		ref.Resolved = resolveLogical(repoRoot, ref.Ref)
@@ -2527,8 +2527,7 @@ func refreshRef(repoRoot string, ref Ref) Ref {
 
 // ResolvedPathAt returns the ref's current display/resolution path: a logical
 // reference resolves against the current workspace (current-layer unit and
-// bound-rule semantics, stable-only global rules), while a physical reference
-// keeps its recorded path. Mission rendering uses this so a layer move that the
+// rule semantics), while a physical reference keeps its recorded path. Mission rendering uses this so a layer move that the
 // snapshot correctly treats as non-drift does not leave read inputs pointing at
 // the retired layer path.
 func (ref Ref) ResolvedPathAt(repoRoot string) string {
@@ -2541,9 +2540,9 @@ func (ref Ref) ResolvedPathAt(repoRoot string) string {
 }
 
 // resolveLogical resolves a logical reference to its applicable repo-relative
-// path, or "" when it resolves to no file. Units and bound rules use
-// current-layer semantics; global rules use stable-only semantics. The
-// semantics mirror the cache freshness resolution.
+// path, or "" when it resolves to no file. Units and all rules use
+// current-layer semantics (candidate first, stable fallback). The semantics
+// mirror the cache freshness resolution.
 func resolveLogical(repoRoot, ref string) string {
 	var abs string
 	if rest, found := strings.CutPrefix(ref, "unit:"); found {

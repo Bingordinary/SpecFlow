@@ -134,10 +134,10 @@ func writeCandidateFreshSection(stdout io.Writer, absRoot string) error {
 	doneCount := 0
 	total := 0
 	// Rule-level notes are aggregated across units: a bound rule blocks every
-	// unit that binds it, so the summary states each rule fact once instead of
-	// repeating it under every affected unit.
+	// unit that binds it and a global rule blocks every current-layer unit, so
+	// the summary states each rule fact once instead of repeating it under
+	// every affected unit.
 	blockingRules := map[string]promote.RulePrerequisite{}
-	globalAdvisories := map[string]promote.RulePrerequisite{}
 
 	if len(unitNames) > 0 {
 		// One derivation serves every unit line: the repo-wide surface audit
@@ -178,9 +178,6 @@ func writeCandidateFreshSection(stdout io.Writer, absRoot string) error {
 			for _, blocker := range rulePrerequisites.Blockers {
 				blockingRules[blocker.RuleID] = blocker
 			}
-			for _, advisory := range rulePrerequisites.Advisories {
-				globalAdvisories[advisory.RuleID] = advisory
-			}
 		}
 		fmt.Fprintln(stdout)
 	}
@@ -198,15 +195,9 @@ func writeCandidateFreshSection(stdout io.Writer, absRoot string) error {
 		fmt.Fprintln(stdout)
 	}
 
-	// The summary states rule-level facts. A global candidate rule that one
-	// unit references explicitly is a blocker for that unit but would be only
-	// an advisory for the units that do not reference it, so a rule that blocks
-	// any unit is classified as a blocker and never repeated as an advisory.
-	for ruleID := range blockingRules {
-		delete(globalAdvisories, ruleID)
-	}
+	// The summary states each blocking rule fact once at rule level; every
+	// affected unit keeps its own `rules: BLOCKED` verdict.
 	writeBlockingRules(stdout, sortedPrerequisites(blockingRules))
-	writeGlobalRuleAdvisories(stdout, sortedPrerequisites(globalAdvisories))
 	fmt.Fprintf(stdout, "DONE: %d of %d unit(s)\n", doneCount, len(unitNames))
 	fmt.Fprintf(stdout, "READY FOR PROMOTE: %d of %d\n", readyCount, total)
 	return nil

@@ -423,7 +423,7 @@ func TestCheckValidateStalesOnNewEvidenceRecord(t *testing.T) {
 
 // TestCheckValidateCatalogRulesMatchPlanner pins issue #115: the current
 // catalog must derive the same rule inputs the planner recorded — the bound
-// rules from the spec and the current stable global rules. Supplemental
+// rules from the spec and the current-layer global rules. Supplemental
 // rule entries in the input surface do not add obligations.
 func TestCheckValidateCatalogRulesMatchPlanner(t *testing.T) {
 	repoRoot := t.TempDir()
@@ -591,37 +591,41 @@ func issue115ValidateCacheWrite(t *testing.T, repoRoot, unit, judgments string) 
 }
 
 func TestCheckValidateStalesOnNewGlobalRule(t *testing.T) {
-	repoRoot := t.TempDir()
-	candidateDir := filepath.Join(repoRoot, "docs/specs/units/candidate")
-	os.MkdirAll(candidateDir, 0755)
-	specPath := filepath.Join(candidateDir, "unit_test.md")
-	if err := writeCacheFixtureFile(t, specPath, []byte("---\nid: test\nrule_refs: none\n---\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	specHash, err := fileHash(specPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/test")
-	os.MkdirAll(cacheDir, 0755)
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n---\nAll checks passed.\n"
-	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if result, err := CheckValidate(repoRoot, "test"); err != nil || !result.Fresh {
-		t.Fatalf("baseline should be fresh: %+v %v", result, err)
-	}
-	rulesDir := filepath.Join(repoRoot, "docs/specs/rules/stable")
-	os.MkdirAll(rulesDir, 0755)
-	if err := writeCacheFixtureFile(t, filepath.Join(rulesDir, "g_rule_new.md"), []byte("---\nid: g_rule_new\n---\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	result, err := CheckValidate(repoRoot, "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Fresh || !strings.Contains(result.Reason, "rule:g_rule_new") {
-		t.Fatalf("a new global rule must stale the validate cache: %+v", result)
+	for _, layer := range []string{"stable", "candidate"} {
+		t.Run(layer, func(t *testing.T) {
+			repoRoot := t.TempDir()
+			candidateDir := filepath.Join(repoRoot, "docs/specs/units/candidate")
+			os.MkdirAll(candidateDir, 0755)
+			specPath := filepath.Join(candidateDir, "unit_test.md")
+			if err := writeCacheFixtureFile(t, specPath, []byte("---\nid: test\nrule_refs: none\n---\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			specHash, err := fileHash(specPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/test")
+			os.MkdirAll(cacheDir, 0755)
+			cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n---\nAll checks passed.\n"
+			if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if result, err := CheckValidate(repoRoot, "test"); err != nil || !result.Fresh {
+				t.Fatalf("baseline should be fresh: %+v %v", result, err)
+			}
+			rulesDir := filepath.Join(repoRoot, "docs/specs/rules", layer)
+			os.MkdirAll(rulesDir, 0755)
+			if err := writeCacheFixtureFile(t, filepath.Join(rulesDir, "g_rule_new.md"), []byte("---\nid: g_rule_new\n---\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			result, err := CheckValidate(repoRoot, "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Fresh || !strings.Contains(result.Reason, "rule:g_rule_new") {
+				t.Fatalf("a new global rule in the %s layer must stale the validate cache: %+v", layer, result)
+			}
+		})
 	}
 }
 
@@ -956,7 +960,7 @@ func TestReadGateBaselineTreatsUnusableCacheAsAbsent(t *testing.T) {
 
 // TestDeriveChangeReportAddsNewRequiredInputs pins that the change report used
 // by fresh and by the delta plan includes the current required inputs a
-// baseline never recorded: a new own evidence record and a newly published stable
+// baseline never recorded: a new own evidence record and a new current-layer
 // global rule. Without them fresh reports "no changes" for a cache its own
 // freshness check calls STALE.
 func TestDeriveChangeReportAddsNewRequiredInputs(t *testing.T) {
@@ -993,12 +997,14 @@ func TestDeriveChangeReportAddsNewRequiredInputs(t *testing.T) {
 	if err := os.WriteFile(evidencePath, []byte("---\nunit: test\n---\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rulePath := filepath.Join(repoRoot, "docs/specs/rules/stable/g_rule_new.md")
-	if err := os.MkdirAll(filepath.Dir(rulePath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(rulePath, []byte("---\nrule_id: g_rule_new\nrule_scope: global\n---\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Use HTTPS.\n"), 0o644); err != nil {
-		t.Fatal(err)
+	for _, rel := range []string{"docs/specs/rules/stable/g_rule_new.md", "docs/specs/rules/candidate/g_rule_draft.md"} {
+		rulePath := filepath.Join(repoRoot, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(rulePath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(rulePath, []byte("---\nrule_id: "+strings.TrimSuffix(filepath.Base(rel), ".md")+"\nrule_scope: global\n---\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Use HTTPS.\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	report, err := DeriveChangeReport(repoRoot, "unit", "test", "validate")
@@ -1012,8 +1018,10 @@ func TestDeriveChangeReportAddsNewRequiredInputs(t *testing.T) {
 	if got[evidenceRel] != "added" {
 		t.Fatalf("a new evidence record must join the change set as added, got %+v", report.Entries)
 	}
-	if got["rule:g_rule_new"] != "added" {
-		t.Fatalf("new stable global rule must join the change set as added, got %+v", report.Entries)
+	for _, id := range []string{"g_rule_new", "g_rule_draft"} {
+		if got["rule:"+id] != "added" {
+			t.Fatalf("new current-layer global rule %s must join the change set as added, got %+v", id, report.Entries)
+		}
 	}
 }
 
@@ -2786,7 +2794,7 @@ func TestCheckValidateLogicalRef(t *testing.T) {
 	}
 }
 
-func TestGlobalRuleLogicalRefUsesStableOnly(t *testing.T) {
+func TestGlobalRuleLogicalRefUsesCurrentLayer(t *testing.T) {
 	repoRoot := t.TempDir()
 	candidateUnitDir := filepath.Join(repoRoot, "docs/specs/units/candidate")
 	candidateRuleDir := filepath.Join(repoRoot, "docs/specs/rules/candidate")
@@ -2802,23 +2810,26 @@ func TestGlobalRuleLogicalRefUsesStableOnly(t *testing.T) {
 	if err := writeCacheFixtureFile(t, selfPath, []byte(selfContent), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	ruleText := func(constraint string) string {
+		return "---\nrule_id: g_rule_http\nrule_scope: global\n---\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: " + constraint + "\n"
+	}
 	stableRulePath := filepath.Join(stableRuleDir, "g_rule_http.md")
-	stableRuleContent := "---\nrule_id: g_rule_http\nrule_scope: global\n---\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Stable constraint.\n"
-	if err := writeCacheFixtureFile(t, stableRulePath, []byte(stableRuleContent), 0o644); err != nil {
+	if err := writeCacheFixtureFile(t, stableRulePath, []byte(ruleText("Stable constraint.")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	candidateRulePath := filepath.Join(candidateRuleDir, "g_rule_http.md")
-	if err := writeCacheFixtureFile(t, candidateRulePath, []byte("candidate draft\n"), 0o644); err != nil {
+	candidateContent := ruleText("Candidate constraint.")
+	if err := writeCacheFixtureFile(t, candidateRulePath, []byte(candidateContent), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	selfHash, _ := fileHash(selfPath)
-	stableRuleHash, _ := fileHash(stableRulePath)
+	candidateRuleHash, _ := fileHash(candidateRulePath)
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/self")
 	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: self\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_self.md\n    hash: sha256:" + selfHash + "\n" + "  - path: rule:g_rule_http\n    hash: sha256:" + stableRuleHash + "\n" + "---\n"
+	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: self\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_self.md\n    hash: sha256:" + selfHash + "\n" + "  - path: rule:g_rule_http\n    hash: sha256:" + candidateRuleHash + "\n" + "---\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -2828,10 +2839,15 @@ func TestGlobalRuleLogicalRefUsesStableOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !result.Fresh {
-		t.Fatalf("candidate sibling must not shadow the stable global rule: %s", result.Reason)
+		t.Fatalf("candidate sibling must be the current-layer global rule: %s", result.Reason)
 	}
 
-	if err := writeCacheFixtureFile(t, candidateRulePath, []byte("changed candidate draft\n"), 0o644); err != nil {
+	// Promoting the same content mirrors candidate to stable and removes the
+	// candidate file; the logical ref resolves the same content and stays fresh.
+	if err := writeCacheFixtureFile(t, stableRulePath, []byte(candidateContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(candidateRulePath); err != nil {
 		t.Fatal(err)
 	}
 	result, err = CheckValidate(repoRoot, "self")
@@ -2839,10 +2855,11 @@ func TestGlobalRuleLogicalRefUsesStableOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !result.Fresh {
-		t.Fatalf("candidate global change must not stale the unit cache: %s", result.Reason)
+		t.Fatalf("promoting identical global content must keep the cache fresh: %s", result.Reason)
 	}
 
-	if err := writeCacheFixtureFile(t, stableRulePath, []byte(strings.ReplaceAll(stableRuleContent, "Stable constraint.", "Changed stable constraint.")), 0o644); err != nil {
+	// A stable edit without a candidate changes the current dependency.
+	if err := writeCacheFixtureFile(t, stableRulePath, []byte(ruleText("Changed stable constraint.")), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	result, err = CheckValidate(repoRoot, "self")
@@ -2852,9 +2869,21 @@ func TestGlobalRuleLogicalRefUsesStableOnly(t *testing.T) {
 	if result.Fresh {
 		t.Fatal("stable global change must stale the unit cache")
 	}
+
+	// A candidate with the recorded content shadows the changed stable file.
+	if err := writeCacheFixtureFile(t, candidateRulePath, []byte(candidateContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	result, err = CheckValidate(repoRoot, "self")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Fresh {
+		t.Fatalf("candidate global must shadow stable: %s", result.Reason)
+	}
 }
 
-func TestGlobalRuleLogicalRefRejectsCandidateOnly(t *testing.T) {
+func TestGlobalRuleLogicalRefAcceptsCandidateOnly(t *testing.T) {
 	repoRoot := t.TempDir()
 	candidateUnitDir := filepath.Join(repoRoot, "docs/specs/units/candidate")
 	candidateRuleDir := filepath.Join(repoRoot, "docs/specs/rules/candidate")
@@ -2869,7 +2898,8 @@ func TestGlobalRuleLogicalRefRejectsCandidateOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	candidateRulePath := filepath.Join(candidateRuleDir, "g_rule_draft.md")
-	if err := writeCacheFixtureFile(t, candidateRulePath, []byte("candidate draft\n"), 0o644); err != nil {
+	candidateRule := "---\nrule_id: g_rule_draft\nrule_scope: global\n---\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Candidate constraint.\n"
+	if err := writeCacheFixtureFile(t, candidateRulePath, []byte(candidateRule), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -2888,8 +2918,8 @@ func TestGlobalRuleLogicalRefRejectsCandidateOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Fresh || !strings.Contains(result.Reason, "rule:g_rule_draft") {
-		t.Fatalf("candidate-only global reference must fail closed, got %+v", result)
+	if !result.Fresh {
+		t.Fatalf("candidate-only global reference must resolve current-layer, got %+v", result)
 	}
 }
 
@@ -3727,7 +3757,7 @@ func validateCatalogJudgments(t *testing.T, repoRoot, unit string) string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		globalRules, err := specpaths.StableGlobalRuleIDs(repoRoot)
+		globalRules, err := specpaths.GlobalRuleIDs(repoRoot)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -3780,7 +3810,7 @@ func writeCacheFixtureFile(t *testing.T, p string, data []byte, mode os.FileMode
 								evidenceSections = parsed
 							}
 						}
-						rules, _ := specpaths.StableGlobalRuleIDs(root)
+						rules, _ := specpaths.GlobalRuleIDs(root)
 						for _, entry := range cache.Files {
 							if ruleID, ok := strings.CutPrefix(entry.Path, "rule:"); ok && ruleID != "" {
 								rules = append(rules, ruleID)

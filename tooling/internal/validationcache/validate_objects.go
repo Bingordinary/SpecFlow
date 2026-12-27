@@ -81,7 +81,7 @@ func checkValidateObjectClosureForCache(repoRoot, unitName, specRel string, cach
 	if len(recorded.ValidateObjects) == 0 {
 		return CheckResult{Fresh: false, Category: CategoryStale, Reason: "validate cache has no per-object catalog — run the full validate"}, nil
 	}
-	rules, err := specpaths.StableGlobalRuleIDs(repoRoot)
+	rules, err := specpaths.GlobalRuleIDs(repoRoot)
 	if err != nil {
 		return CheckResult{Fresh: false, Category: CategoryStale, Reason: "validate catalog rule inputs cannot be derived: " + err.Error()}, nil
 	}

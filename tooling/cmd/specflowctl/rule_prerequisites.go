@@ -16,7 +16,6 @@ func writeRulePrerequisites(w io.Writer, report promote.RulePrerequisites) {
 	}
 	fmt.Fprintf(w, "RULE PREREQUISITES: %s\n", status)
 	writeRulePrerequisiteItems(w, report.Blockers)
-	writeGlobalRuleAdvisories(w, report.Advisories)
 }
 
 func writeRulePrerequisiteItems(w io.Writer, items []promote.RulePrerequisite) {
@@ -26,23 +25,16 @@ func writeRulePrerequisiteItems(w io.Writer, items []promote.RulePrerequisite) {
 }
 
 // writeBlockingRules prints the candidate section's publication blockers once
-// per rule. A bound rule blocks every unit that binds it, and the reason comes
-// from the rule's own candidate/stable content, so the summary states the rule
-// fact at rule level while each affected unit keeps its own `rules: BLOCKED`
-// verdict. Detail mode (`fresh --unit`) keeps the per-unit prerequisite view.
+// per rule. A bound rule blocks every unit that binds it and a global rule
+// blocks every current-layer unit; the reason comes from the rule's own
+// candidate/stable content, so the summary states the rule fact at rule level
+// while each affected unit keeps its own `rules: BLOCKED` verdict. Detail mode
+// (`fresh --unit`) keeps the per-unit prerequisite view.
 func writeBlockingRules(w io.Writer, items []promote.RulePrerequisite) {
 	if len(items) == 0 {
 		return
 	}
 	fmt.Fprintln(w, "BLOCKING RULES (publication prerequisites):")
-	writeRulePrerequisiteItems(w, items)
-}
-
-func writeGlobalRuleAdvisories(w io.Writer, items []promote.RulePrerequisite) {
-	if len(items) == 0 {
-		return
-	}
-	fmt.Fprintln(w, "PENDING GLOBAL RULES (advisory):")
 	writeRulePrerequisiteItems(w, items)
 }
 

@@ -250,58 +250,63 @@ func TestDeltaPlanExternalChangeRunsExternalGroup(t *testing.T) {
 }
 
 // TestDeltaPlanDerivedRuleChangeRunsExternalGroup pins the derived-rule
-// closure: a stable global rule applies by default and is never declared in
-// rule_refs, so the spec-derived catalog alone has no object for it. The
-// catalog must still carry one — a changed global rule selects the external
-// group instead of reporting "no changes" against a cache that `fresh`
-// reports STALE, and instead of carrying check 8 over the changed rule.
+// closure: a current-layer global rule applies by default and is never
+// declared in rule_refs, so the spec-derived catalog alone has no object for
+// it. The catalog must still carry one — a changed stable or candidate global
+// rule selects the external group instead of reporting "no changes" against a
+// cache that `fresh` reports STALE, and instead of carrying check 8 over the
+// changed rule.
 func TestDeltaPlanDerivedRuleChangeRunsExternalGroup(t *testing.T) {
-	repoRoot := newValidateRepo(t)
-	writeRule(t, repoRoot, "stable", "g_rule_x")
-	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
-	authEntry := evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/unit_auth.md", mainCheckMarkers())
-	ruleEntry := evidenceEntryWithChecks(t, repoRoot, "rule:g_rule_x", nil)
-	writeValidateBaseline(t, repoRoot, []validationcache.FileEntry{authEntry, ruleEntry}, "pass", false, "full")
+	for _, layer := range []string{"stable", "candidate"} {
+		t.Run(layer, func(t *testing.T) {
+			repoRoot := newValidateRepo(t)
+			writeRule(t, repoRoot, "stable", "g_rule_x")
+			writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
+			authEntry := evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/unit_auth.md", mainCheckMarkers())
+			ruleEntry := evidenceEntryWithChecks(t, repoRoot, "rule:g_rule_x", nil)
+			writeValidateBaseline(t, repoRoot, []validationcache.FileEntry{authEntry, ruleEntry}, "pass", false, "full")
 
-	full, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeFull, nil, nil, nil, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !derivedRuleCataloged(full, "rule:g_rule_x") {
-		t.Fatalf("the derived rule is missing from the full-run catalog: %+v", full.ValidateObjects)
-	}
+			full, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeFull, nil, nil, nil, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !derivedRuleCataloged(full, "rule:g_rule_x") {
+				t.Fatalf("the derived rule is missing from the full-run catalog: %+v", full.ValidateObjects)
+			}
 
-	writeFile(t, repoRoot, "docs/specs/rules/stable/g_rule_x.md", "---\nid: g_rule_x\nscope: unit\n---\n\n# g_rule_x\n\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Must use mTLS.\n")
+			writeFile(t, repoRoot, "docs/specs/rules/"+layer+"/g_rule_x.md", "---\nid: g_rule_x\nscope: unit\n---\n\n# g_rule_x\n\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Must use mTLS.\n")
 
-	run, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeDelta, nil, nil, nil, time.Now())
-	if err != nil {
-		t.Fatalf("plan: %v", err)
-	}
-	if run.Mode != ModeDelta {
-		t.Fatalf("a changed derived rule keeps the delta basis, got mode %q", run.Mode)
-	}
-	if got, want := strings.Join(coverageKeysOf(run), ","), "external"; got != want {
-		t.Fatalf("coverage = %s, want %s", got, want)
-	}
-	for _, key := range []string{"1", "2", "3", "4", "5", ConsistencyCheck} {
-		if !stringInSlice(run.CarriedKeys, key) {
-			t.Fatalf("check %s must carry, got %v", key, run.CarriedKeys)
-		}
-	}
-	for _, key := range []string{"6", "9"} {
-		if !stringInSlice(run.CarriedKeys, key) {
-			t.Fatalf("check %s has no object depending on the changed rule and must carry, got %v", key, run.CarriedKeys)
-		}
-	}
-	for _, key := range []string{"7", "8"} {
-		if stringInSlice(run.CarriedKeys, key) {
-			t.Fatalf("check %s is judged by the external session, got carried %v", key, run.CarriedKeys)
-		}
+			run, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeDelta, nil, nil, nil, time.Now())
+			if err != nil {
+				t.Fatalf("plan: %v", err)
+			}
+			if run.Mode != ModeDelta {
+				t.Fatalf("a changed derived rule keeps the delta basis, got mode %q", run.Mode)
+			}
+			if got, want := strings.Join(coverageKeysOf(run), ","), "external"; got != want {
+				t.Fatalf("coverage = %s, want %s", got, want)
+			}
+			for _, key := range []string{"1", "2", "3", "4", "5", ConsistencyCheck} {
+				if !stringInSlice(run.CarriedKeys, key) {
+					t.Fatalf("check %s must carry, got %v", key, run.CarriedKeys)
+				}
+			}
+			for _, key := range []string{"6", "9"} {
+				if !stringInSlice(run.CarriedKeys, key) {
+					t.Fatalf("check %s has no object depending on the changed rule and must carry, got %v", key, run.CarriedKeys)
+				}
+			}
+			for _, key := range []string{"7", "8"} {
+				if stringInSlice(run.CarriedKeys, key) {
+					t.Fatalf("check %s is judged by the external session, got carried %v", key, run.CarriedKeys)
+				}
+			}
+		})
 	}
 }
 
 // TestDeltaPlanNewDerivedRuleRunsExternalGroup pins the growth direction: a
-// stable global rule published after the baseline has no recorded verdict,
+// current-layer global rule added after the baseline has no recorded verdict,
 // so the external group must re-run instead of carrying rule alignment over
 // a rule the baseline never judged.
 func TestDeltaPlanNewDerivedRuleRunsExternalGroup(t *testing.T) {
@@ -310,7 +315,7 @@ func TestDeltaPlanNewDerivedRuleRunsExternalGroup(t *testing.T) {
 	authEntry := evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/unit_auth.md", mainCheckMarkers())
 	writeValidateBaseline(t, repoRoot, []validationcache.FileEntry{authEntry}, "pass", false, "full")
 
-	writeRule(t, repoRoot, "stable", "g_rule_new")
+	writeRule(t, repoRoot, "candidate", "g_rule_new")
 
 	run, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeDelta, nil, nil, nil, time.Now())
 	if err != nil {

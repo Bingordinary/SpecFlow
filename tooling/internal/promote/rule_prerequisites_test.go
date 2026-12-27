@@ -52,7 +52,7 @@ func TestUnitRulePrerequisitesPublication(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if (len(report.Blockers) > 0) != tc.block || len(report.Advisories) != 0 {
+			if (len(report.Blockers) > 0) != tc.block {
 				t.Fatalf("unexpected publication result: %+v", report)
 			}
 			if tc.block {
@@ -71,6 +71,10 @@ func TestUnitRulePrerequisitesPublication(t *testing.T) {
 	}
 }
 
+func globalRuleText(id, constraint string) string {
+	return "---\nrule_id: " + id + "\nrule_scope: global\n---\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: " + constraint + "\n"
+}
+
 func TestUnitRulePrerequisitesGlobalsAndDirectBindings(t *testing.T) {
 	root := t.TempDir()
 	writePromotableUnit(t, root, "consumer", "[b_rule_z, b_rule_a, b_rule_z]")
@@ -83,35 +87,43 @@ func TestUnitRulePrerequisitesGlobalsAndDirectBindings(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, specpaths.RuleCandidateFileRef("b_rule_unrelated")), 0755); err != nil {
 		t.Fatal(err)
 	}
-	writePrerequisiteFile(t, root, specpaths.RuleCandidateFileRef("g_rule_new"), "new global\n")
-	writePrerequisiteFile(t, root, specpaths.RuleCandidateFileRef("g_rule_changed"), "new global\n")
-	writePrerequisiteFile(t, root, specpaths.RuleStableFileRef("g_rule_changed"), "old global\n")
-	writePrerequisiteFile(t, root, specpaths.RuleCandidateFileRef("g_rule_identical"), "same global\r\n")
-	writePrerequisiteFile(t, root, specpaths.RuleStableFileRef("g_rule_identical"), "same global\n")
+	writePrerequisiteFile(t, root, specpaths.RuleCandidateFileRef("g_rule_new"), globalRuleText("g_rule_new", "New global."))
+	writePrerequisiteFile(t, root, specpaths.RuleCandidateFileRef("g_rule_changed"), globalRuleText("g_rule_changed", "New global."))
+	writePrerequisiteFile(t, root, specpaths.RuleStableFileRef("g_rule_changed"), globalRuleText("g_rule_changed", "Old global."))
+	writePrerequisiteFile(t, root, specpaths.RuleCandidateFileRef("g_rule_identical"), strings.ReplaceAll(globalRuleText("g_rule_identical", "Same global."), "\n", "\r\n"))
+	writePrerequisiteFile(t, root, specpaths.RuleStableFileRef("g_rule_identical"), globalRuleText("g_rule_identical", "Same global."))
 	report, err := CheckUnitRulePrerequisites(root, "consumer")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(report.Blockers) != 2 || report.Blockers[0].RuleID != "b_rule_a" || report.Blockers[1].RuleID != "b_rule_z" {
-		t.Fatalf("expected sorted direct bindings only: %+v", report)
+	want := []string{"b_rule_a", "b_rule_z", "g_rule_changed", "g_rule_new"}
+	if len(report.Blockers) != len(want) {
+		t.Fatalf("expected direct bindings and unpublished/changed globals, got %+v", report)
 	}
-	if len(report.Advisories) != 2 || report.Advisories[0].RuleID != "g_rule_changed" || report.Advisories[1].RuleID != "g_rule_new" {
-		t.Fatalf("expected sorted changed/new globals only: %+v", report)
+	for i, id := range want {
+		if report.Blockers[i].RuleID != id {
+			t.Fatalf("blockers = %+v, want order %v", report.Blockers, want)
+		}
 	}
 }
 
-func TestUnitRulePrerequisitesExplicitGlobalNeedsStable(t *testing.T) {
+func TestUnitRulePrerequisitesGlobalNeedsStable(t *testing.T) {
 	root := t.TempDir()
-	writePromotableUnit(t, root, "consumer", "g_rule_new")
-	writePrerequisiteFile(t, root, specpaths.RuleCandidateFileRef("g_rule_new"), "new global\n")
+	writePromotableUnit(t, root, "consumer", "none")
+	writePrerequisiteFile(t, root, specpaths.RuleCandidateFileRef("g_rule_new"), globalRuleText("g_rule_new", "New global."))
 	report, err := CheckUnitRulePrerequisites(root, "consumer")
-	if err != nil || len(report.Blockers) != 1 || len(report.Advisories) != 0 {
-		t.Fatalf("explicit global reference needs stable: %+v, %v", report, err)
+	if err != nil || len(report.Blockers) != 1 || report.Blockers[0].RuleID != "g_rule_new" {
+		t.Fatalf("candidate-only global needs stable: %+v, %v", report, err)
 	}
-	writePrerequisiteFile(t, root, specpaths.RuleStableFileRef("g_rule_new"), "old global\n")
+	writePrerequisiteFile(t, root, specpaths.RuleStableFileRef("g_rule_new"), globalRuleText("g_rule_new", "New global."))
 	report, err = CheckUnitRulePrerequisites(root, "consumer")
-	if err != nil || len(report.Blockers) != 0 || len(report.Advisories) != 1 {
-		t.Fatalf("published global must remain advisory: %+v, %v", report, err)
+	if err != nil || len(report.Blockers) != 0 {
+		t.Fatalf("published identical global must allow promote: %+v, %v", report, err)
+	}
+	writePrerequisiteFile(t, root, specpaths.RuleCandidateFileRef("g_rule_new"), globalRuleText("g_rule_new", "Changed global."))
+	report, err = CheckUnitRulePrerequisites(root, "consumer")
+	if err != nil || len(report.Blockers) != 1 || !strings.Contains(report.Blockers[0].Reason, "candidate content differs from stable") {
+		t.Fatalf("changed global must block like a bound rule: %+v, %v", report, err)
 	}
 }
 

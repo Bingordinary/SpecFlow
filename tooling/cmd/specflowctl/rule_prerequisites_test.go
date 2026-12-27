@@ -37,7 +37,7 @@ func validateJudgmentsForSpec(t *testing.T, specPath, unitName string) string {
 		layer = "stable"
 	}
 	root := strings.Split(filepath.ToSlash(specPath), "/docs/specs/")[0]
-	globalRules, err := specpaths.StableGlobalRuleIDs(root)
+	globalRules, err := specpaths.GlobalRuleIDs(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,8 +82,21 @@ func writePublicationUnit(t *testing.T, root, name, ruleRefs string, ruleInputs 
 		t.Fatal(err)
 	}
 	specRef := specpaths.CandidateUnitSpecFileRef(name)
+	globalRules, err := specpaths.GlobalRuleIDs(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputs := append([]string{specRef}, ruleInputs...)
+	for _, id := range globalRules {
+		inputs = append(inputs, "rule:"+id)
+	}
+	seenInputs := map[string]bool{}
 	var validateEntries []validationcache.FileEntry
-	for _, ref := range append([]string{specRef}, ruleInputs...) {
+	for _, ref := range inputs {
+		if seenInputs[ref] {
+			continue
+		}
+		seenInputs[ref] = true
 		entry, err := validationcache.BuildEvidenceEntry(root, ref)
 		if err != nil {
 			t.Fatal(err)
@@ -174,49 +187,83 @@ func TestRulePublicationBlocksFreshAndPromoteWithoutWrites(t *testing.T) {
 	}
 }
 
-func TestRulePublicationAllowsPublishedContentAndGlobalDrafts(t *testing.T) {
-	for _, identicalCandidate := range []bool{false, true} {
-		t.Run(fmt.Sprintf("identical candidate %t", identicalCandidate), func(t *testing.T) {
+func TestRulePublicationAllowsPublishedContent(t *testing.T) {
+	root := createCLITestRepo(t)
+	bound := publicationRuleText("b_rule_http", "bound", "Use HTTPS.")
+	grWriteFile(t, root, specpaths.RuleStableFileRef("b_rule_http"), bound)
+	grWriteFile(t, root, specpaths.RuleCandidateFileRef("b_rule_http"), strings.ReplaceAll(strings.TrimSuffix(bound, "\n"), "\n", "\r\n"))
+	global := publicationRuleText("g_rule_updated", "global", "Current global.")
+	grWriteFile(t, root, specpaths.RuleStableFileRef("g_rule_updated"), global)
+	grWriteFile(t, root, specpaths.RuleCandidateFileRef("g_rule_updated"), strings.ReplaceAll(strings.TrimSuffix(global, "\n"), "\n", "\r\n"))
+	grWriteFile(t, root, specpaths.RuleCandidateFileRef("b_rule_unrelated"), publicationRuleText("b_rule_unrelated", "bound", "Other constraint."))
+	writePublicationUnit(t, root, "consumer", "b_rule_http", []string{"rule:b_rule_http", "rule:g_rule_updated"})
+	detail, err := freshRun(t, root, "--unit", "consumer")
+	if err != nil || !strings.Contains(detail, "READY FOR PROMOTE: yes") || strings.Contains(detail, "b_rule_unrelated") || strings.Contains(detail, "g_rule_updated") {
+		t.Fatalf("published equivalent rules must allow ready: %v\n%s", err, detail)
+	}
+	output, err := publicationPromote(t, root, "unit", "consumer")
+	if err != nil {
+		t.Fatalf("published equivalent rules must allow promote: %v\n%s", err, output)
+	}
+	stable, err := freshRun(t, root, "--unit", "consumer")
+	if err != nil || strings.Contains(stable, "RULE PREREQUISITES") {
+		t.Fatalf("stable confirmation must not gain promotion prerequisites: %v\n%s", err, stable)
+	}
+}
+
+func TestRulePublicationBlocksUnpublishedGlobalRules(t *testing.T) {
+	for _, tc := range []struct {
+		name, stable string
+	}{
+		{"changed global", publicationRuleText("g_rule_x", "global", "Old global.")},
+		{"candidate-only global", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			root := createCLITestRepo(t)
-			bound := publicationRuleText("b_rule_http", "bound", "Use HTTPS.")
-			grWriteFile(t, root, specpaths.RuleStableFileRef("b_rule_http"), bound)
-			if identicalCandidate {
-				grWriteFile(t, root, specpaths.RuleCandidateFileRef("b_rule_http"), strings.ReplaceAll(strings.TrimSuffix(bound, "\n"), "\n", "\r\n"))
+			if tc.stable != "" {
+				grWriteFile(t, root, specpaths.RuleStableFileRef("g_rule_x"), tc.stable)
 			}
-			grWriteFile(t, root, specpaths.RuleStableFileRef("g_rule_updated"), publicationRuleText("g_rule_updated", "global", "Old global."))
-			grWriteFile(t, root, specpaths.RuleCandidateFileRef("g_rule_updated"), publicationRuleText("g_rule_updated", "global", "New global."))
-			grWriteFile(t, root, specpaths.RuleCandidateFileRef("g_rule_new"), publicationRuleText("g_rule_new", "global", "New global."))
-			grWriteFile(t, root, specpaths.RuleCandidateFileRef("b_rule_unrelated"), publicationRuleText("b_rule_unrelated", "bound", "Other constraint."))
-			writePublicationUnit(t, root, "consumer", "b_rule_http", []string{"rule:b_rule_http", "rule:g_rule_updated"})
+			grWriteFile(t, root, specpaths.RuleCandidateFileRef("g_rule_x"), publicationRuleText("g_rule_x", "global", "New global."))
+			writePublicationUnit(t, root, "consumer", "none", nil)
+			grWriteFile(t, root, specpaths.StableUnitSpecFileRef("consumer"), "previous stable unit\n")
+			grWriteFile(t, root, "docs/specs/meta/baseline/unit/consumer.yaml", "previous baseline\n")
+			before := publicationFiles(t, root)
 			detail, err := freshRun(t, root, "--unit", "consumer")
-			if err != nil || !strings.Contains(detail, "READY FOR PROMOTE: yes") || !strings.Contains(detail, "PENDING GLOBAL RULES (advisory)") || strings.Contains(detail, "b_rule_unrelated") {
-				t.Fatalf("published constraints must allow ready with global advisories: %v\n%s", err, detail)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertGateStatus(t, detail, "validate", "FRESH")
+			assertGateStatus(t, detail, "verify", "FRESH")
+			if !strings.Contains(detail, "RULE PREREQUISITES: BLOCKED") || !strings.Contains(detail, "g_rule_x") || !strings.Contains(detail, "READY FOR PROMOTE: no") || strings.Contains(detail, "PENDING GLOBAL RULES") {
+				t.Fatalf("unpublished global must block publication independently of caches:\n%s", detail)
+			}
+			summary, err := freshRun(t, root, "--scope", "candidate")
+			if err != nil || strings.Count(summary, "BLOCKING RULES (publication prerequisites):") != 1 || strings.Count(summary, "g_rule_x:") != 1 || !strings.Contains(summary, "rules: BLOCKED") {
+				t.Fatalf("summary must show the global blocker once and mark the unit: %v\n%s", err, summary)
 			}
 			output, err := publicationPromote(t, root, "unit", "consumer")
-			if err != nil || !strings.Contains(output, "PENDING GLOBAL RULES (advisory)") {
-				t.Fatalf("global drafts must not block promote: %v\n%s", err, output)
+			if err == nil || !strings.Contains(output, "g_rule_x") || strings.Contains(output, "Validate cache:") {
+				t.Fatalf("global blocker must precede cache checks: %v\n%s", err, output)
 			}
-			stable, err := freshRun(t, root, "--unit", "consumer")
-			if err != nil || strings.Contains(stable, "RULE PREREQUISITES") || strings.Contains(stable, "PENDING GLOBAL RULES") {
-				t.Fatalf("stable confirmation must not gain promotion prerequisites: %v\n%s", err, stable)
+			if after := publicationFiles(t, root); !reflect.DeepEqual(before, after) {
+				t.Fatal("fresh or rejected promote changed candidate, stable, caches, or baseline")
 			}
 		})
 	}
 }
 
-func TestRulePublicationSummaryDeduplicatesGlobalAdvisories(t *testing.T) {
+func TestRulePublicationSummaryListsGlobalBlockerOnce(t *testing.T) {
 	root := createCLITestRepo(t)
 	for _, name := range []string{"one", "two"} {
 		writePublicationUnit(t, root, name, "none", nil)
 	}
 	grWriteFile(t, root, specpaths.RuleCandidateFileRef("g_rule_new"), publicationRuleText("g_rule_new", "global", "New global."))
 	output, err := freshRun(t, root, "--scope", "all")
-	if err != nil || strings.Count(output, "PENDING GLOBAL RULES (advisory):") != 1 || strings.Count(output, "g_rule_new: unpublished global draft") != 1 {
-		t.Fatalf("summary must display global advice once: %v\n%s", err, output)
+	if err != nil || strings.Count(output, "BLOCKING RULES (publication prerequisites):") != 1 || strings.Count(output, "g_rule_new:") != 1 {
+		t.Fatalf("summary must display the global blocker once: %v\n%s", err, output)
 	}
-	// Both units remain ready; the unvalidated rule is not ready.
-	if !strings.Contains(output, "READY FOR PROMOTE: 2 of 3") {
-		t.Fatalf("global advice changed unit readiness:\n%s", output)
+	if !strings.Contains(output, "READY FOR PROMOTE: 0 of 3") {
+		t.Fatalf("unpublished global must lower unit readiness:\n%s", output)
 	}
 }
 
@@ -245,12 +292,9 @@ func TestRulePublicationSummaryDeduplicatesBlockers(t *testing.T) {
 	}
 }
 
-func TestRulePublicationSummaryBlockedGlobalRuleIsNotAlsoAdvisory(t *testing.T) {
+func TestRulePublicationExplicitGlobalRuleBlockedOnce(t *testing.T) {
 	root := createCLITestRepo(t)
 	grWriteFile(t, root, specpaths.RuleCandidateFileRef("g_rule_x"), publicationRuleText("g_rule_x", "global", "New global."))
-	// One unit references the candidate-only global rule explicitly, so the rule
-	// blocks it; the other unit does not, so the same rule would surface there
-	// as a mere advisory.
 	grWriteSpecItems(t, root, "alpha", "none", "g_rule_x", []string{"alpha.core"})
 	grWriteSpecItems(t, root, "beta", "none", "none", []string{"beta.core"})
 	output, err := freshRun(t, root, "--scope", "candidate")
@@ -258,11 +302,11 @@ func TestRulePublicationSummaryBlockedGlobalRuleIsNotAlsoAdvisory(t *testing.T) 
 		t.Fatal(err)
 	}
 	if strings.Count(output, "BLOCKING RULES (publication prerequisites):") != 1 ||
-		strings.Count(output, "g_rule_x: rule_refs target exists only in candidate layer") != 1 {
-		t.Fatalf("a rule blocking any unit must be stated once as a blocker:\n%s", output)
+		strings.Count(output, "g_rule_x:") != 1 {
+		t.Fatalf("a global rule blocking both units must be stated once at rule level:\n%s", output)
 	}
-	if strings.Contains(output, "PENDING GLOBAL RULES (advisory):") {
-		t.Fatalf("a rule already reported as a blocker must not repeat as an advisory:\n%s", output)
+	if strings.Count(output, "rules: BLOCKED") != 2 {
+		t.Fatalf("every affected unit must show its own BLOCKED verdict:\n%s", output)
 	}
 }
 
@@ -317,6 +361,34 @@ func TestRulePublicationDroppedBindingDoesNotBlock(t *testing.T) {
 	}
 }
 
+func TestCandidateGlobalRuleStalesUnitGates(t *testing.T) {
+	root := createCLITestRepo(t)
+	id := "g_rule_x"
+	grWriteFile(t, root, specpaths.RuleStableFileRef(id), publicationRuleText(id, "global", "Use old policy."))
+	writePublicationUnit(t, root, "consumer", "none", nil)
+	before, err := freshRun(t, root, "--unit", "consumer")
+	if err != nil || !strings.Contains(before, "READY FOR PROMOTE: yes") {
+		t.Fatalf("stable baseline must be ready: %v\n%s", err, before)
+	}
+	assertGateStatus(t, before, "validate", "FRESH")
+	assertGateStatus(t, before, "verify", "FRESH")
+
+	grWriteFile(t, root, specpaths.RuleCandidateFileRef(id), publicationRuleText(id, "global", "Use new policy."))
+	after, err := freshRun(t, root, "--unit", "consumer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertGateStatus(t, after, "validate", "STALE")
+	assertGateStatus(t, after, "verify", "STALE")
+	if !strings.Contains(after, "RULE PREREQUISITES: BLOCKED") || !strings.Contains(after, "READY FOR PROMOTE: no") {
+		t.Fatalf("candidate global rule must block promote and stale both gates:\n%s", after)
+	}
+	summary, err := freshRun(t, root, "--scope", "candidate")
+	if err != nil || !strings.Contains(summary, "rules: BLOCKED") || !strings.Contains(summary, "READY: false") {
+		t.Fatalf("summary must show the blocked candidate global rule: %v\n%s", err, summary)
+	}
+}
+
 func TestRulePublicationEndToEndPreservesUnitGateEvidence(t *testing.T) {
 	root := createCLITestRepo(t)
 	id := "b_rule_http"
@@ -352,6 +424,44 @@ func TestRulePublicationEndToEndPreservesUnitGateEvidence(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, specpaths.CandidateUnitSpecFileRef("consumer"))); !os.IsNotExist(err) {
 		t.Fatalf("candidate unit was not cleaned up: %v", err)
+	}
+}
+
+func TestRulePublicationEndToEndGlobalRulePreservesUnitGateEvidence(t *testing.T) {
+	root := createCLITestRepo(t)
+	id := "g_rule_x"
+	grWriteFile(t, root, specpaths.RuleStableFileRef(id), publicationRuleText(id, "global", "Use old policy."))
+	candidate := grWriteFile(t, root, specpaths.RuleCandidateFileRef(id), publicationRuleText(id, "global", "Use new policy."))
+	writeRuleCache(t, root, id, []cacheFileSpec{{path: specpaths.RuleCandidateFileRef(id), hash: computeHash(candidate)}})
+	writePublicationUnit(t, root, "consumer", "none", nil)
+	cacheDir := filepath.Join(root, "docs/specs/meta/validation/unit/consumer")
+	beforeValidate, _ := os.ReadFile(filepath.Join(cacheDir, "validate_result.md"))
+	beforeVerify, _ := os.ReadFile(filepath.Join(cacheDir, "verify_result.md"))
+	detail, err := freshRun(t, root, "--unit", "consumer")
+	if err != nil || !strings.Contains(detail, "RULE PREREQUISITES: BLOCKED") || !strings.Contains(detail, id) {
+		t.Fatalf("fresh must block on the candidate global rule: %v\n%s", err, detail)
+	}
+	assertGateStatus(t, detail, "validate", "FRESH")
+	assertGateStatus(t, detail, "verify", "FRESH")
+	if output, err := publicationPromote(t, root, "unit", "consumer"); err == nil || !strings.Contains(output, id) {
+		t.Fatalf("unit promoted before its global rule:\n%s", output)
+	}
+	if output, err := publicationPromote(t, root, "rule", id); err != nil {
+		t.Fatalf("global rule promote failed: %v\n%s", err, output)
+	}
+	afterValidate, _ := os.ReadFile(filepath.Join(cacheDir, "validate_result.md"))
+	afterVerify, _ := os.ReadFile(filepath.Join(cacheDir, "verify_result.md"))
+	if !bytes.Equal(beforeValidate, afterValidate) || !bytes.Equal(beforeVerify, afterVerify) {
+		t.Fatal("global rule promote changed the unit's passing gate evidence")
+	}
+	output, err := freshRun(t, root, "--unit", "consumer")
+	if err != nil || !strings.Contains(output, "READY FOR PROMOTE: yes") {
+		t.Fatalf("same published global content must preserve gate freshness: %v\n%s", err, output)
+	}
+	assertGateStatus(t, output, "validate", "FRESH")
+	assertGateStatus(t, output, "verify", "FRESH")
+	if output, err := publicationPromote(t, root, "unit", "consumer"); err != nil {
+		t.Fatalf("unit promote failed after global rule publication: %v\n%s", err, output)
 	}
 }
 

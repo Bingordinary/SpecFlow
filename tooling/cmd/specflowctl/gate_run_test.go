@@ -1621,12 +1621,17 @@ func TestGateRunLogicalReference(t *testing.T) {
 	}
 }
 
-func TestGateRunGlobalRuleUsesStableTruth(t *testing.T) {
+func TestGateRunGlobalRuleUsesCurrentLayer(t *testing.T) {
 	repoRoot := createValidateRepo(t)
 	mainPath := grWriteSpec(t, repoRoot, "self")
-	stableRulePath := grWriteFile(t, repoRoot, "docs/specs/rules/stable/g_rule_http.md", "---\nrule_id: g_rule_http\nrule_scope: global\n---\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: Stable constraint.\n")
-	grWriteFile(t, repoRoot, "docs/specs/rules/candidate/g_rule_http.md", "---\nrule_id: g_rule_http\nrule_scope: global\n---\nCandidate draft.\n")
-	grWriteFile(t, repoRoot, "docs/specs/rules/candidate/g_rule_draft.md", "---\nrule_id: g_rule_draft\nrule_scope: global\n---\nCandidate-only draft.\n")
+	ruleText := func(id, constraint string) string {
+		return "---\nrule_id: " + id + "\nrule_scope: global\n---\n## Clauses\nclauses:\n  - id: behavior\n    applies_when: All operations\n    constraint: " + constraint + "\n"
+	}
+	grWriteFile(t, repoRoot, "docs/specs/rules/stable/g_rule_http.md", ruleText("g_rule_http", "Stable constraint."))
+	candidateText := ruleText("g_rule_http", "Candidate constraint.")
+	candidatePath := grWriteFile(t, repoRoot, "docs/specs/rules/candidate/g_rule_http.md", candidateText)
+	draftText := ruleText("g_rule_draft", "Draft constraint.")
+	draftPath := grWriteFile(t, repoRoot, "docs/specs/rules/candidate/g_rule_draft.md", draftText)
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "self", "--target", "candidate")
 	run, err := gaterun.Load(repoRoot, runID)
@@ -1634,11 +1639,12 @@ func TestGateRunGlobalRuleUsesStableTruth(t *testing.T) {
 		t.Fatal(err)
 	}
 	global, ok := grRefByName(run, "rule:g_rule_http")
-	if !ok || global.Resolved != "docs/specs/rules/stable/g_rule_http.md" {
-		t.Fatalf("planned global rule must resolve to stable truth, got %+v", global)
+	if !ok || global.Resolved != "docs/specs/rules/candidate/g_rule_http.md" {
+		t.Fatalf("planned global rule must resolve current-layer to the candidate file, got %+v", global)
 	}
-	if _, ok := grRefByName(run, "rule:g_rule_draft"); ok {
-		t.Fatalf("candidate-only global rule must not enter the plan: %+v", run.Refs)
+	draft, ok := grRefByName(run, "rule:g_rule_draft")
+	if !ok || draft.Resolved != "docs/specs/rules/candidate/g_rule_draft.md" {
+		t.Fatalf("candidate-only global rule must resolve in the plan, got %+v", run.Refs)
 	}
 
 	main := filepath.ToSlash(strings.TrimPrefix(mainPath, repoRoot+string(filepath.Separator)))
@@ -1656,26 +1662,47 @@ func TestGateRunGlobalRuleUsesStableTruth(t *testing.T) {
 	}))
 	grSubmitOK(t, repoRoot, runID, "external", grDependenciesReport(map[string][]string{
 		"7": {main + ": frontmatter"},
-		"8": {"rule:g_rule_http: all"},
+		"8": {"rule:g_rule_http: all", "rule:g_rule_draft: all"},
 	}))
 	grSubmitClarity(t, repoRoot, runID, main)
 	grSubmitOK(t, repoRoot, runID, "cross", grCrossReport(main, "Description"))
 	grFinalizeOK(t, repoRoot, runID)
 
-	stableText, err := contenthash.FileText(stableRulePath)
+	candidateContent, err := contenthash.FileText(candidatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	draftContent, err := contenthash.FileText(draftPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cache := grReadCache(t, repoRoot, "docs/specs/meta/validation/unit/self/validate_result.md")
-	if !strings.Contains(cache, "- path: rule:g_rule_http") || !strings.Contains(cache, "hash: "+contenthash.FileHashText(stableText)) {
-		t.Fatalf("cache must retain the logical global ref with the stable hash, got:\n%s", cache)
+	if !strings.Contains(cache, "- path: rule:g_rule_http") || !strings.Contains(cache, "hash: "+contenthash.FileHashText(candidateContent)) {
+		t.Fatalf("cache must record the candidate global rule hash, got:\n%s", cache)
+	}
+	if !strings.Contains(cache, "- path: rule:g_rule_draft") || !strings.Contains(cache, "hash: "+contenthash.FileHashText(draftContent)) {
+		t.Fatalf("cache must record the candidate-only global rule hash, got:\n%s", cache)
 	}
 	result, err := validationcache.CheckValidate(repoRoot, "self")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !result.Fresh {
-		t.Fatalf("finalized cache must be fresh against stable global truth: %s", result.Reason)
+		t.Fatalf("finalized cache must be fresh against the candidate global rule: %s", result.Reason)
+	}
+
+	// Promoting the candidate global rule mirrors identical content into stable
+	// and removes the candidate file; the unit cache stays fresh.
+	grWriteFile(t, repoRoot, "docs/specs/rules/stable/g_rule_http.md", candidateText)
+	if err := os.Remove(candidatePath); err != nil {
+		t.Fatal(err)
+	}
+	result, err = validationcache.CheckValidate(repoRoot, "self")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Fresh {
+		t.Fatalf("promoting identical global content must keep the unit cache fresh: %s", result.Reason)
 	}
 }
 

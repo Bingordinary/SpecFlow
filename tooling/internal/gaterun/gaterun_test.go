@@ -144,11 +144,12 @@ func TestOpenDerivesUnitValidateSurface(t *testing.T) {
 		t.Fatalf("affects.files must not enter a validate run's input surface: %+v", run.Refs)
 	}
 	global, ok := refByRef(run, "rule:g_rule_repo")
-	if !ok || global.Resolved != "docs/specs/rules/stable/g_rule_repo.md" {
-		t.Fatalf("global rule must resolve to stable, got %+v", global)
+	if !ok || global.Resolved != "docs/specs/rules/candidate/g_rule_repo.md" {
+		t.Fatalf("global rule must resolve current-layer to the candidate file, got %+v", global)
 	}
-	if _, ok := refByRef(run, "rule:g_rule_draft"); ok {
-		t.Fatalf("candidate-only global rule must not enter the unit validate snapshot: %+v", run.Refs)
+	draft, ok := refByRef(run, "rule:g_rule_draft")
+	if !ok || draft.Resolved != "docs/specs/rules/candidate/g_rule_draft.md" {
+		t.Fatalf("candidate-only global rule must enter the unit validate snapshot, got %+v", run.Refs)
 	}
 	if len(run.Surfaces) != 0 {
 		t.Fatalf("validate runs declare no code surface, got %+v", run.Surfaces)
@@ -718,7 +719,8 @@ func TestCompareDetectsRefDivergences(t *testing.T) {
 	}
 	mustContain(t, divergences, "modified: docs/specs/units/candidate/unit_auth.md")
 
-	// A candidate-only global rule is unpublished and is not an input change.
+	// A candidate-only global rule is a current-layer input and appears as an
+	// added derived ref.
 	run2, err := open(t, repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, nil, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -728,9 +730,7 @@ func TestCompareDetectsRefDivergences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(divergences) != 0 {
-		t.Fatalf("candidate-only global rule must not change the snapshot, got %v", divergences)
-	}
+	mustContain(t, divergences, "input added: rule:g_rule_draft")
 
 	// A new stable global rule appears — an added derived input.
 	writeRule(t, repoRoot, "stable", "g_rule_new")
@@ -765,7 +765,7 @@ func TestCompareDetectsRefDivergences(t *testing.T) {
 	mustContain(t, divergences, "provider promise contract changed: dep.core")
 }
 
-func TestCompareTracksOnlyStableGlobalRules(t *testing.T) {
+func TestCompareTracksCurrentLayerGlobalRules(t *testing.T) {
 	repoRoot := newValidateRepo(t)
 	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
 	writeRule(t, repoRoot, "stable", "g_rule_active")
@@ -776,22 +776,26 @@ func TestCompareTracksOnlyStableGlobalRules(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	writeFile(t, repoRoot, "docs/specs/rules/candidate/g_rule_active.md", "changed candidate draft\n")
-	writeRule(t, repoRoot, "candidate", "g_rule_draft")
+	// The candidate sibling shadows stable: a stable edit is not part of the
+	// current dependency surface while the candidate exists.
+	writeFile(t, repoRoot, "docs/specs/rules/stable/g_rule_active.md", "changed stable constraint\n")
 	divergences, err := Compare(repoRoot, run)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(divergences) != 0 {
-		t.Fatalf("candidate global changes must not change a unit snapshot, got %v", divergences)
+		t.Fatalf("shadowed stable global edit must not change the unit snapshot, got %v", divergences)
 	}
 
-	writeFile(t, repoRoot, "docs/specs/rules/stable/g_rule_active.md", "changed stable constraint\n")
+	// A candidate global edit is a current-layer input change.
+	writeFile(t, repoRoot, "docs/specs/rules/candidate/g_rule_active.md", "changed candidate draft\n")
+	writeRule(t, repoRoot, "candidate", "g_rule_draft")
 	divergences, err = Compare(repoRoot, run)
 	if err != nil {
 		t.Fatal(err)
 	}
 	mustContain(t, divergences, "modified: rule:g_rule_active")
+	mustContain(t, divergences, "input added: rule:g_rule_draft")
 }
 
 func TestCompareDetectsSurfaceDivergences(t *testing.T) {

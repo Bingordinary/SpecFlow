@@ -20,14 +20,16 @@ type RulePrerequisite struct {
 
 // RulePrerequisites is a read-only publication check, separate from gate caches.
 type RulePrerequisites struct {
-	Blockers   []RulePrerequisite
-	Advisories []RulePrerequisite
+	Blockers []RulePrerequisite
 }
 
 // CheckUnitRulePrerequisites checks the candidate unit's direct rule_refs and
-// unpublished global rules. It never advances rules or changes gate evidence.
-// Scope follows the same ID-based applicability as specpaths.ResolveRuleFile;
-// rule validation independently enforces ID/scope consistency.
+// every current-layer global rule. It never advances rules or changes gate
+// evidence. Scope follows the same current-layer applicability as
+// specpaths.ResolveRuleFile; rule validation independently enforces ID/scope
+// consistency. A candidate that exists only in the candidate layer, or whose
+// clauses differ from its stable sibling, blocks promotion until the rule is
+// published; bound rules and global rules use the same comparison.
 func CheckUnitRulePrerequisites(repoRoot, unitName string) (RulePrerequisites, error) {
 	var report RulePrerequisites
 	if err := specpaths.ValidateTargetName("unit", unitName); err != nil {
@@ -52,12 +54,18 @@ func CheckUnitRulePrerequisites(repoRoot, unitName string) (RulePrerequisites, e
 			refs[id] = true
 		}
 	}
+	globalIDs, err := specpaths.GlobalRuleIDs(repoRoot)
+	if err != nil {
+		return report, fmt.Errorf("list global rules: %w", err)
+	}
+	for _, id := range globalIDs {
+		refs[id] = true
+	}
 	ids := make([]string, 0, len(refs))
 	for id := range refs {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	blocked := map[string]bool{}
 	for _, id := range ids {
 		candidateHash, stableHash, err := ruleLayerHashes(repoRoot, id)
 		if err != nil {
@@ -68,8 +76,12 @@ func CheckUnitRulePrerequisites(repoRoot, unitName string) (RulePrerequisites, e
 		case stableHash == "" && candidateHash == "":
 			reason = "rule_refs target does not exist in stable or candidate"
 		case stableHash == "":
-			reason = "rule_refs target exists only in candidate layer — promote it first"
-		case !strings.HasPrefix(id, "g_rule_") && candidateHash != "" && candidateHash != stableHash:
+			if strings.HasPrefix(id, "g_rule_") {
+				reason = "global rule exists only in candidate layer — promote it first"
+			} else {
+				reason = "rule_refs target exists only in candidate layer — promote it first"
+			}
+		case candidateHash != "" && candidateHash != stableHash:
 			candidate, err := clauses.Load(id, filepath.Join(repoRoot, specpaths.RuleCandidateFileRef(id)))
 			if err != nil {
 				return report, err
@@ -92,38 +104,6 @@ func CheckUnitRulePrerequisites(repoRoot, unitName string) (RulePrerequisites, e
 		}
 		if reason != "" {
 			report.Blockers = append(report.Blockers, RulePrerequisite{RuleID: id, Reason: reason})
-			blocked[id] = true
-		}
-	}
-
-	dir := filepath.Join(repoRoot, filepath.FromSlash(specpaths.RuleCandidateDir))
-	entries, err := os.ReadDir(dir)
-	if os.IsNotExist(err) {
-		return report, nil
-	}
-	if err != nil {
-		return report, fmt.Errorf("read %s: %w", dir, err)
-	}
-	// ReadDir sorts by filename. Only global candidates are discovery inputs;
-	// unrelated bound candidates are neither read nor publication prerequisites.
-	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasPrefix(name, "g_rule_") || !strings.HasSuffix(name, ".md") {
-			continue
-		}
-		id := strings.TrimSuffix(name, ".md")
-		if blocked[id] {
-			continue
-		}
-		candidateHash, stableHash, err := ruleLayerHashes(repoRoot, id)
-		if err != nil {
-			return report, err
-		}
-		if candidateHash != "" && candidateHash != stableHash {
-			report.Advisories = append(report.Advisories, RulePrerequisite{
-				RuleID: id,
-				Reason: "unpublished global draft — publish it first if this unit's current round will adopt it",
-			})
 		}
 	}
 	return report, nil

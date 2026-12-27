@@ -178,7 +178,7 @@ func writeValidateWriteResult(stdout io.Writer, result validateResult) {
 
 // runValidateKeys is a read-only diagnostic: it prints the per-object
 // judgment catalog derived from the spec's existing structured fields and
-// the current stable global rules that apply by default. A gate plan also
+// the current-layer global rules that apply by default. A gate plan also
 // appends rule files supplied through the input manifest. It does not run
 // any gate, write state, or judge the spec.
 func runValidateKeys(args []string, stdout, stderr io.Writer) error {
@@ -242,9 +242,9 @@ func runValidateKeys(args []string, stdout, stderr io.Writer) error {
 		}
 		evidenceSections = sections
 	}
-	globalRules, err := specpaths.StableGlobalRuleIDs(absRoot)
+	globalRules, err := specpaths.GlobalRuleIDs(absRoot)
 	if err != nil {
-		return fmt.Errorf("list stable global rules: %w", err)
+		return fmt.Errorf("list global rules: %w", err)
 	}
 	catalog := validatekeys.BuildCatalog(graph, validatekeys.CatalogInput{
 		Unit:             unitName,

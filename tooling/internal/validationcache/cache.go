@@ -1457,10 +1457,10 @@ func classifyCache(repoRoot, targetKind, targetName, command string, validResult
 	}
 
 	// A validate cache is bound to the input surface it judged. A new own
-	// evidence record or a new stable global rule is a required input that the old
-	// cache never recorded, so the cache cannot stay fresh — otherwise a unit
-	// could be promoted after a new global constraint landed without Check 8
-	// ever reading it. Verify has per-conclusion evidence requirements for the
+	// evidence record or a new current-layer global rule is a required input
+	// that the old cache never recorded, so the cache cannot stay fresh —
+	// otherwise a unit could be promoted after a new global constraint landed
+	// without Check 8 ever reading it. Verify has per-conclusion evidence requirements for the
 	// same purpose (NewlyRequiredEvidence).
 	if command == "validate" && targetKind == "unit" {
 		layer := "candidate"
@@ -1552,7 +1552,7 @@ func classifyCache(repoRoot, targetKind, targetName, command string, validResult
 
 // requiredValidateInput is one input the current repository state requires a
 // unit validate cache to carry. Entry is the spelling a cache entry uses
-// (a repository-relative evidence-record path, or rule:<id> for a stable
+// (a repository-relative evidence-record path, or rule:<id> for a current-layer
 // global rule); Abs is the resolved absolute path used for membership
 // comparison.
 type requiredValidateInput struct {
@@ -1562,9 +1562,9 @@ type requiredValidateInput struct {
 
 // currentRequiredValidateInputs resolves the inputs a unit validate cache must
 // currently carry: the unit's own evidence record in the cache's target layer
-// and every published stable global rule. Both are discovered from current
-// repository state, never from the recorded cache, so a newly added input
-// cannot be silently carried.
+// and every current-layer global rule (candidate first, stable fallback). Both
+// are discovered from current repository state, never from the recorded cache,
+// so a newly added or modified input cannot be silently carried.
 func currentRequiredValidateInputs(repoRoot string, cache *cacheFile, layer string) ([]requiredValidateInput, error) {
 	record, err := specpaths.UnitEvidenceRecord(repoRoot, cache.Unit, layer)
 	if err != nil {
@@ -1577,15 +1577,18 @@ func currentRequiredValidateInputs(repoRoot string, cache *cacheFile, layer stri
 			Abs:   filepath.Clean(resolvePath(repoRoot, record.Path)),
 		})
 	}
-	globalRules, err := specpaths.StableGlobalRuleIDs(repoRoot)
+	globalRules, err := specpaths.GlobalRuleIDs(repoRoot)
 	if err != nil {
 		return nil, fmt.Errorf("resolve current global-rule input surface: %w", err)
 	}
 	for _, ruleID := range globalRules {
-		path := specpaths.RuleStableFileRef(ruleID)
+		path := specpaths.ResolveRuleFile(repoRoot, ruleID)
+		if path == "" {
+			continue
+		}
 		out = append(out, requiredValidateInput{
 			Entry: "rule:" + ruleID,
-			Abs:   filepath.Clean(resolvePath(repoRoot, path)),
+			Abs:   filepath.Clean(path),
 		})
 	}
 	return out, nil
@@ -2457,12 +2460,11 @@ func resolvePath(repoRoot, filePath string) string {
 }
 
 // resolveEntryPath resolves a cache file entry to an absolute file path.
-// Logical unit/evidence-record and bound-rule references resolve to the
+// Logical unit/evidence-record and rule references resolve to the
 // current-layer file (candidate first, stable fallback), so promotion does not
-// stale caches whose dependency content is unchanged. Logical global-rule
-// references resolve stable-only because candidate globals are unpublished.
-// Physical paths resolve directly. Returns "" when a logical reference
-// resolves to no applicable file.
+// stale caches whose dependency content is unchanged. Physical paths resolve
+// directly. Returns "" when a logical reference resolves to no applicable
+// file.
 func resolveEntryPath(repoRoot, path string) string {
 	if strings.HasPrefix(path, "unit:") {
 		rest := strings.TrimPrefix(path, "unit:")

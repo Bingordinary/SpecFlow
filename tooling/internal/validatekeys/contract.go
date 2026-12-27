@@ -620,7 +620,7 @@ func (b *builder) reads(names []string, ctx buildContext) []string {
 			}
 		case "rule_declarations":
 			// Check 6 validates affects.rules membership against frontmatter
-			// rule_refs and the stable global rule set. Fingerprint those two
+			// rule_refs and the current-layer global rule set. Fingerprint those two
 			// declaration sets together so changing either membership side
 			// re-runs every item affects object without coupling it to
 			// unrelated spec structure.

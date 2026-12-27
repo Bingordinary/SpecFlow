@@ -73,11 +73,11 @@ func TestRunValidateKeysJSON(t *testing.T) {
 	}
 }
 
-// TestRunValidateKeysIncludesStableGlobalRules pins the diagnostic to the
-// planner's catalog derivation: stable global rules apply by default even
-// though they are never declared in rule_refs, and candidate global drafts do
-// not constrain the unit.
-func TestRunValidateKeysIncludesStableGlobalRules(t *testing.T) {
+// TestRunValidateKeysIncludesCurrentLayerGlobalRules pins the diagnostic to
+// the planner's catalog derivation: current-layer global rules apply by
+// default even though they are never declared in rule_refs, and a candidate
+// global rule shadows its stable sibling.
+func TestRunValidateKeysIncludesCurrentLayerGlobalRules(t *testing.T) {
 	root := t.TempDir()
 	write := func(rel, content string) {
 		t.Helper()
@@ -91,6 +91,7 @@ func TestRunValidateKeysIncludesStableGlobalRules(t *testing.T) {
 	}
 	write(specpaths.CandidateUnitSpecFileRef("auth"), validateKeysFixture)
 	write(specpaths.RuleStableFileRef("g_rule_http"), "---\nrule_id: g_rule_http\nrule_scope: global\n---\nGlobal constraint.\n")
+	write(specpaths.RuleCandidateFileRef("g_rule_http"), "---\nrule_id: g_rule_http\nrule_scope: global\n---\nCandidate constraint.\n")
 	write(specpaths.RuleCandidateFileRef("g_rule_draft"), "---\nrule_id: g_rule_draft\nrule_scope: global\n---\nDraft.\n")
 
 	var stdout, stderr bytes.Buffer
@@ -109,12 +110,19 @@ func TestRunValidateKeysIncludesStableGlobalRules(t *testing.T) {
 	if !ok {
 		t.Fatalf("catalog is missing global:rule-interactions: %+v", catalog.Keys)
 	}
-	if !stringInList(interactions.Reads, "rule:g_rule_http") {
-		t.Fatalf("global:rule-interactions must read the stable global rule, got: %v", interactions.Reads)
+	if !stringInList(interactions.Reads, "rule:g_rule_http") || !stringInList(interactions.Reads, "rule:g_rule_draft") {
+		t.Fatalf("global:rule-interactions must read both current-layer global rules, got: %v", interactions.Reads)
 	}
+	foundDraft, foundHTTP := false, false
 	for id := range byID {
 		if strings.Contains(id, "g_rule_draft") {
-			t.Fatalf("candidate-only global draft must not enter the catalog: %s", id)
+			foundDraft = true
 		}
+		if strings.Contains(id, "g_rule_http") {
+			foundHTTP = true
+		}
+	}
+	if !foundDraft || !foundHTTP {
+		t.Fatalf("catalog must include every current-layer global rule, got: %v", catalog.Keys)
 	}
 }

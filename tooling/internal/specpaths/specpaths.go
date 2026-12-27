@@ -137,18 +137,13 @@ func LogicalUnitRefForPath(root, p string) (string, bool) {
 	return "", false
 }
 
-// ResolveRuleFile resolves a rule logical reference according to its
-// applicability. Global rules (g_rule_*) are active only from the stable
-// layer; bound rules keep current-layer semantics (candidate first, stable
-// fallback). It returns "" when no applicable file exists.
+// ResolveRuleFile resolves a rule logical reference to its current-layer file
+// (candidate first, stable fallback) for both bound and global rules. A
+// candidate global rule shadows its stable sibling just like a bound rule, so
+// promoting identical content from candidate to stable does not stale a cache
+// whose recorded dependency content is unchanged. It returns "" when no rule
+// file exists in either layer.
 func ResolveRuleFile(repoRoot, ruleID string) string {
-	if strings.HasPrefix(ruleID, "g_rule_") {
-		p := filepath.Join(repoRoot, filepath.FromSlash(RuleStableFileRef(ruleID)))
-		if _, err := os.Stat(p); err == nil {
-			return filepath.ToSlash(p)
-		}
-		return ""
-	}
 	for _, ref := range []string{RuleCandidateFileRef(ruleID), RuleStableFileRef(ruleID)} {
 		p := filepath.Join(repoRoot, filepath.FromSlash(ref))
 		if _, err := os.Stat(p); err == nil {
@@ -158,28 +153,32 @@ func ResolveRuleFile(repoRoot, ruleID string) string {
 	return ""
 }
 
-// StableGlobalRuleIDs lists the published global rule (g_rule_*) ids in the
-// stable layer. A global rule applies to every unit by default and is never
-// declared in a unit's rule_refs; only its stable copy is active, so candidate
-// global drafts do not constrain units. This is the single definition of the
-// default global-rule set used by planning, freshness, and diagnostics.
-func StableGlobalRuleIDs(repoRoot string) ([]string, error) {
-	entries, err := os.ReadDir(filepath.Join(repoRoot, filepath.FromSlash(RuleStableDir)))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
+// GlobalRuleIDs lists the current-layer global rule (g_rule_*) ids across the
+// candidate and stable layers. A global rule applies to every current-layer
+// unit by default and is never declared in a unit's rule_refs. This is the
+// single definition of the default global-rule set used by planning,
+// freshness, and diagnostics; resolution between a candidate and its stable
+// sibling follows ResolveRuleFile.
+func GlobalRuleIDs(repoRoot string) ([]string, error) {
+	seen := map[string]bool{}
+	for _, dir := range []string{RuleCandidateDir, RuleStableDir} {
+		entries, err := os.ReadDir(filepath.Join(repoRoot, filepath.FromSlash(dir)))
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return nil, err
 		}
-		return nil, err
+		for _, entry := range entries {
+			name := entry.Name()
+			if strings.HasPrefix(name, "g_rule_") && strings.HasSuffix(name, ".md") {
+				seen[strings.TrimSuffix(name, ".md")] = true
+			}
+		}
 	}
-	var out []string
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		name := entry.Name()
-		if strings.HasPrefix(name, "g_rule_") && strings.HasSuffix(name, ".md") {
-			out = append(out, strings.TrimSuffix(name, ".md"))
-		}
+	out := make([]string, 0, len(seen))
+	for id := range seen {
+		out = append(out, id)
 	}
 	sort.Strings(out)
 	return out, nil

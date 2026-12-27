@@ -190,7 +190,7 @@ func Parse(unit, content string) (*Graph, error) {
 // Catalog derives the spec-derived portion of the full-run key set from the
 // parsed graph. The key ids and read refs are deterministic for the same
 // graph. The run completes the catalog with one object per derived rule
-// reference (gaterun.appendDerivedRuleObjects): a stable global rule applies
+// reference (gaterun.appendDerivedRuleObjects): a current-layer global rule applies
 // by default and never appears in the spec's declared fields.
 func parseSections(content string) []Section {
 	lines := strings.Split(content, "\n")

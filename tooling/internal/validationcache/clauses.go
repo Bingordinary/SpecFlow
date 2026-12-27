@@ -14,7 +14,7 @@ import (
 // must notice newly published globals, including a first publication.
 func clauseChanges(root string, cache *cacheFile) (map[string][]string, error) {
 	previous := clauses.Recorded(cache.Judgments)
-	ids, err := specpaths.StableGlobalRuleIDs(root)
+	ids, err := specpaths.GlobalRuleIDs(root)
 	if err != nil {
 		return nil, err
 	}
@@ -22,12 +22,12 @@ func clauseChanges(root string, cache *cacheFile) (map[string][]string, error) {
 	for _, id := range ids {
 		rules[id] = true
 	}
-	// Every resolvable global rule is a formal rule. A recorded global ref
-	// without a published file cannot be a valid supplemental input: it was
-	// either removed or never eligible for a unit gate in the first place.
+	// Every current-layer global rule is a formal rule. A recorded global ref
+	// without a rule file in either layer cannot be a valid supplemental input:
+	// it was either removed or never eligible for a unit gate in the first place.
 	for _, file := range cache.Files {
 		if id, ok := strings.CutPrefix(file.Path, "rule:"); ok && strings.HasPrefix(id, "g_rule_") && !rules[id] {
-			return nil, fmt.Errorf("rule:%s: no published global rule", id)
+			return nil, fmt.Errorf("rule:%s: no global rule file", id)
 		}
 	}
 	// Include the current explicit bindings even when a stored entry was

@@ -125,7 +125,7 @@ func (d *Derivation) addReviewInputs(run *Run) error {
 	if err != nil {
 		return err
 	}
-	global, err := specpaths.StableGlobalRuleIDs(root)
+	global, err := specpaths.GlobalRuleIDs(root)
 	if err != nil {
 		return err
 	}
