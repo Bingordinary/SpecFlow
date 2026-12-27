@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/gaterun"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/judgments"
+	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/specpaths"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validationcache"
 )
 
@@ -246,6 +248,120 @@ func TestVerifyCarriedRelationshipKeepsSynthesisEvidence(t *testing.T) {
 	nextRun := mustLoadRun(t, root, next)
 	if !grContainsString(nextRun.Relationships, "contract_consistency") {
 		t.Fatalf("changed cited evidence must re-run the carried relationship synthesis, got %v", nextRun.Relationships)
+	}
+}
+
+// TestVerifySynthesisRerunDropsDisposedCarriedPins pins the carried-synthesis
+// pin rule: when a verify delta re-runs the final synthesis because a pinned
+// synthesis-evidence file changed, the accepted synthesis is the recorded
+// conclusion. A baseline cross finding it suppresses is an input awaiting
+// disposition, not evidence that the baseline synthesis conclusion carried, so
+// the rewritten cache records only the new synthesis's pin for that path and
+// finalizes instead of failing its stale-evidence self-check.
+func TestVerifySynthesisRerunDropsDisposedCarriedPins(t *testing.T) {
+	root := createCLITestRepo(t)
+	main := grWriteSpec(t, root, "auth")
+	grWriteFile(t, root, "src/auth.go", "package auth\n")
+	proof := "evidence/decision.md"
+	grWriteFile(t, root, proof, "decision evidence v1\n")
+	manifest := grInputsManifest(t, proof)
+	itemKey := "item:auth:auth.core"
+
+	full := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--relationships", "contract_consistency", "--inputs-file", manifest)
+	grSubmitOK(t, root, full, "auth.core", grVerifyItemReport("auth.core", main, "src/auth.go"))
+	grAutoSubmitRemaining(t, root, full)
+	grSubmitOK(t, root, full, "cross", fmt.Sprintf(
+		"Cross item: contract_consistency = FAIL — producer and consumer disagree\n"+
+			"Cross item finding: contract_consistency = %s/cross/F1\n"+
+			"relationship:contract_consistency: %s: all\n"+
+			"Cross-check: 0/1 PASS — advisory relationship failure linked to a P2 finding\n"+
+			"[P2] relationship — two otherwise valid parts disagree (actionable)\n"+
+			"  problem: definitions disagree\n"+
+			"  evidence: both definitions read\n"+
+			"  impact: combined behavior drifts\n"+
+			"  fix: reconcile the definitions\n"+
+			"Finding affects: %s/cross/F1 = relationship:contract_consistency,%s\n",
+		full, proof, full, itemKey))
+	grFinalizeOK(t, root, full)
+
+	before := grReadJudgmentBaseline(t, root, "unit", "auth", "verify")
+	var oldFindingID string
+	for _, finding := range before.Findings {
+		if finding.SourceKey == gaterun.CrossKey {
+			oldFindingID = finding.ID
+		}
+	}
+	if oldFindingID == "" {
+		t.Fatalf("fixture baseline has no cross finding: %+v", before.Findings)
+	}
+	oldPin := ""
+	for _, pin := range before.SynthesisEvidence {
+		if pin.Path == proof {
+			oldPin = pin.Hash
+		}
+	}
+	if oldPin == "" {
+		t.Fatalf("fixture baseline has no synthesis pin for %s: %+v", proof, before.SynthesisEvidence)
+	}
+
+	grWriteFile(t, root, proof, "decision evidence v2 — the relationship now resolves\n")
+	delta := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--mode", "delta", "--relationships", "none", "--inputs-file", manifest)
+	run := mustLoadRun(t, root, delta)
+	if !grNoticeContains(run.Notices, "synthesis evidence changed: "+proof) {
+		t.Fatalf("plan did not disclose the changed synthesis evidence: %v", run.Notices)
+	}
+	if !grContainsString(run.Relationships, "contract_consistency") {
+		t.Fatalf("changed synthesis evidence must re-run the standing relationship, got %v", run.Relationships)
+	}
+	if !grContainsString(run.CarriedKeys, itemKey) {
+		t.Fatalf("the item must carry while the synthesis re-runs, got %v", run.CarriedKeys)
+	}
+	carriedOld := false
+	for _, result := range run.CarriedResults {
+		for _, finding := range result.Findings {
+			if finding.ID == oldFindingID {
+				carriedOld = true
+			}
+		}
+	}
+	if !carriedOld {
+		t.Fatalf("fixture did not attach baseline cross finding %s to a carried result", oldFindingID)
+	}
+
+	grSubmitOK(t, root, delta, "cross", fmt.Sprintf(
+		"Cross item: contract_consistency = PASS — the changed decision evidence resolves the disagreement\n"+
+			"relationship:contract_consistency: %s: all\n"+
+			"Cross-check: 1/1 PASS — relationships re-derived over the changed decision evidence\n"+
+			"Finding disposition: %s = suppressed — the changed decision evidence resolves the disagreement\n",
+		proof, oldFindingID))
+	grFinalizeOK(t, root, delta)
+
+	after := grReadJudgmentBaseline(t, root, "unit", "auth", "verify")
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(proof)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPin := specpaths.HashText(data)
+	pins := 0
+	for _, pin := range after.SynthesisEvidence {
+		if pin.Path == proof {
+			pins++
+			if pin.Hash != wantPin || pin.Hash == oldPin {
+				t.Fatalf("synthesis pin for %s = %s, want current hash %s (stale %s must be dropped)", proof, pin.Hash, wantPin, oldPin)
+			}
+		}
+	}
+	if pins != 1 {
+		t.Fatalf("expected exactly one synthesis pin for %s, got %d: %+v", proof, pins, after.SynthesisEvidence)
+	}
+	for _, finding := range after.Findings {
+		if finding.ID == oldFindingID {
+			t.Fatalf("suppressed baseline cross finding %s remained in the outcome: %+v", oldFindingID, after.Findings)
+		}
+	}
+	check, err := validationcache.CheckVerify(root, "auth")
+	if err != nil || !check.Fresh {
+		t.Fatalf("finalized verify cache with the re-run synthesis must be fresh: %+v %v", check, err)
 	}
 }
 

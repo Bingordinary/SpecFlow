@@ -276,8 +276,8 @@ func finalizeGateRun(absRoot, runID, now string, stdout io.Writer) error {
 		if cross != nil {
 			synthesisPins = gaterun.SynthesisEvidencePins(absRoot, run, cross.text)
 		}
-		if carriesSynthesisConclusion(run) {
-			synthesisPins = mergeSynthesisPins(run.CarriedSynthesisEvidence, synthesisPins)
+		if carriesSynthesisConclusion(run, outcome.Findings, cross != nil) {
+			synthesisPins = mergeSynthesisPins(synthesisPins, run.CarriedSynthesisEvidence)
 		}
 	}
 	decisions, err := run.CompletedClauses(states, result == "pass")
@@ -772,41 +772,48 @@ func runHasProviderRef(run *gaterun.Run, unit string) bool {
 }
 
 // carriesSynthesisConclusion reports whether this run keeps a final-synthesis
-// conclusion from the baseline without re-deriving every relationship/finding.
-// A carried relationship key or a carried synthesis finding still depends on
-// the previous synthesis's supplied-evidence pins.
-func carriesSynthesisConclusion(run *gaterun.Run) bool {
+// conclusion from the baseline without re-deriving it. A carried relationship
+// key is a standing conclusion this run did not re-check. A synthesis finding
+// in the terminal outcome carries a baseline conclusion only when no new final
+// synthesis was accepted: while a new synthesis runs, the baseline cross
+// findings in CarriedResults are inputs awaiting disposition, not a carried
+// conclusion, and the accepted synthesis is the recorded conclusion.
+func carriesSynthesisConclusion(run *gaterun.Run, terminalFindings []gaterun.Finding, synthesisAccepted bool) bool {
 	for _, key := range run.CarriedKeys {
 		if gaterun.IsRelationshipKey(key) {
 			return true
 		}
 	}
-	for i := range run.CarriedResults {
-		for _, finding := range run.CarriedResults[i].Findings {
-			if finding.SourceKey == gaterun.CrossKey {
-				return true
-			}
+	if synthesisAccepted {
+		return false
+	}
+	for _, finding := range terminalFindings {
+		if finding.SourceKey == gaterun.CrossKey {
+			return true
 		}
 	}
 	return false
 }
 
-// mergeSynthesisPins unions two pin sets without duplicating the same
-// path/content pair, preserving stable order for deterministic cache output.
-func mergeSynthesisPins(base, extra []gaterun.EvidencePin) []gaterun.EvidencePin {
-	if len(base) == 0 && len(extra) == 0 {
+// mergeSynthesisPins combines the accepted synthesis's pins with the baseline
+// pins a carried conclusion still needs. Per path, the accepted synthesis's
+// pin wins: a re-run synthesis supersedes the baseline pin for a path it cites,
+// and a baseline pin is kept only for a path the new synthesis did not pin.
+// The result is path-sorted for deterministic cache output.
+func mergeSynthesisPins(fresh, carried []gaterun.EvidencePin) []gaterun.EvidencePin {
+	if len(fresh) == 0 && len(carried) == 0 {
 		return nil
 	}
 	seen := map[string]bool{}
 	var out []gaterun.EvidencePin
-	for _, pin := range append(append([]gaterun.EvidencePin(nil), base...), extra...) {
-		key := pin.Path + "\x00" + pin.Hash
-		if seen[key] {
+	for _, pin := range append(append([]gaterun.EvidencePin(nil), fresh...), carried...) {
+		if pin.Path == "" || seen[pin.Path] {
 			continue
 		}
-		seen[key] = true
+		seen[pin.Path] = true
 		out = append(out, pin)
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out
 }
 
