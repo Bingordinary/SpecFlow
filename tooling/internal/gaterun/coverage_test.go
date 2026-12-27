@@ -135,6 +135,51 @@ func filePresenceForKeys(t *testing.T, repoRoot string, keys []validatekeys.Key)
 	return out
 }
 
+// readDigestsForKeys computes the structural region content identities of the
+// named read refs the catalog uses, derived from the current fixture files the
+// same way gate-finalize records them.
+func readDigestsForKeys(t *testing.T, repoRoot, unit string, keys []validatekeys.Key) map[string]string {
+	t.Helper()
+	allowed := map[string]bool{}
+	for _, key := range keys {
+		for _, read := range key.Reads {
+			allowed[read] = true
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(repoRoot, "docs/specs/units/candidate", "unit_"+unit+".md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mainText := specpaths.NormalizeText(string(data))
+	graph, err := validatekeys.Parse(unit, mainText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var evidenceText string
+	var evidenceSections []validatekeys.EvidenceSection
+	recordPath := filepath.Join(repoRoot, "docs/specs/units/candidate/evidence", "unit_"+unit+".md")
+	if recordData, err := os.ReadFile(recordPath); err == nil {
+		evidenceText = specpaths.NormalizeText(string(recordData))
+		sections, err := validatekeys.ParseEvidenceRecord("unit_"+unit, evidenceText, graph)
+		if err != nil {
+			t.Fatal(err)
+		}
+		evidenceSections = sections
+	} else if !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for ref, cid := range validatekeys.RegionReadDigests(mainText, graph, evidenceText, evidenceSections) {
+		if allowed[ref] {
+			out[ref] = cid
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 // writeValidateBaseline writes a validate cache for unit auth with the given
 // result/blocking and per-check behaviour.
 func writeValidateBaseline(t *testing.T, repoRoot string, entries []validationcache.FileEntry, result string, blocking bool, basis string) {
@@ -185,7 +230,7 @@ func writeValidateBaselineFor(t *testing.T, repoRoot, unit string, entries []val
 			objectStatus[object.ID] = "pass"
 		}
 	}
-	judgments, err := json.Marshal(JudgmentBaseline{SchemaVersion: validationcache.RecordStateSchemaValidate, LogicalStatus: statuses, ObjectStatus: objectStatus, Findings: findings, SynthesisDigest: "sha256:test", ValidateObjects: catalog, FilePresence: filePresenceForKeys(t, repoRoot, catalog)})
+	judgments, err := json.Marshal(JudgmentBaseline{SchemaVersion: validationcache.RecordStateSchemaValidate, LogicalStatus: statuses, ObjectStatus: objectStatus, Findings: findings, SynthesisDigest: "sha256:test", ValidateObjects: catalog, ReadDigests: readDigestsForKeys(t, repoRoot, unit, catalog), FilePresence: filePresenceForKeys(t, repoRoot, catalog)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -733,9 +778,9 @@ func TestDeltaPlanRepairBoundFindingForcesOnlyBoundObjects(t *testing.T) {
 }
 
 // writeUnitItemsSpecPadded writes the item fixture with a large Narrative
-// paragraph so content-defined chunk boundaries fall inside the spec. Adding
-// or removing an item at the end then localizes the change report to the tail
-// chunk instead of rewriting the whole small file as one chunk.
+// paragraph so a single-line narrative edit changes only that region's content
+// identity. Adding or removing an item at the end then re-runs only the
+// affected objects instead of selecting every object in the spec.
 func writeUnitItemsSpecPadded(t *testing.T, repoRoot string, itemIDs ...string) string {
 	t.Helper()
 	path := writeUnitItemsSpec(t, repoRoot, itemIDs...)
@@ -743,7 +788,7 @@ func writeUnitItemsSpecPadded(t *testing.T, repoRoot string, itemIDs ...string) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	filler := strings.Repeat("Narrative filler sentence for stable content-defined chunk boundaries. ", 100)
+	filler := strings.Repeat("Narrative filler sentence for stable region content boundaries. ", 100)
 	updated := strings.Replace(string(data), "Prose.", "Prose. "+filler, 1)
 	if updated == string(data) {
 		t.Fatal("padded fixture edit did not apply")

@@ -123,17 +123,6 @@ func planFullRunCarry(repoRoot string, run *Run) ([]string, []string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(report.Inconsistent()) > 0 {
-		// The cache records evidence that contradicts itself, so the change is
-		// known but not localizable: the standing conclusions re-run instead of
-		// being carried.
-		for _, key := range candidates {
-			run.Relationships = appendUnique(run.Relationships, relationshipName(key))
-		}
-		run.Relationships = dedupeSorted(run.Relationships)
-		notices = append(notices, "the baseline cache records contradictory evidence — the standing relationship conclusions re-run: "+strings.Join(candidates, ", "))
-		return nil, notices, nil
-	}
 	if report.Empty() {
 		// Nothing changed since promote: the standing conclusions carry
 		// mechanically.

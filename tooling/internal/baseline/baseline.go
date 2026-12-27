@@ -9,11 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/contenthash"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/repofiles"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/specpaths"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/specvalidation"
@@ -35,10 +33,8 @@ type CheckResult struct {
 }
 
 type entry struct {
-	Path    string
-	Hash    string
-	Chunker string
-	Chunks  []contenthash.ChunkRecord
+	Path string
+	Hash string
 }
 
 type surface struct {
@@ -57,9 +53,8 @@ func baselinePath(repoRoot, kind, name string) string {
 // declared by the unit spec (implementation_surface + affects.files).
 // Directories expand to their repository-content files so that later
 // additions are detected as drift too. The <pending> placeholder is not a
-// real surface and is skipped. Each entry records the whole-file hash and the
-// ordered chunk sequence at promote time; drift detection compares them with
-// the same ordered bidirectional chunk diff the gates use.
+// real surface and is skipped. Each entry records the whole-file hash at
+// promote time; drift detection compares it against current content.
 func WriteUnitBaseline(repoRoot, unitName, specContent string) error {
 	path, data, err := PrepareUnitBaseline(repoRoot, unitName, specContent)
 	if err != nil {
@@ -75,9 +70,6 @@ func PrepareUnitBaseline(repoRoot, unitName, specContent string) (string, []byte
 		specvalidation.ExtractImplementationSurfaces(specContent),
 		specvalidation.ExtractAffectsFiles(specContent))
 	if err != nil {
-		return "", nil, err
-	}
-	if err := addChunkEvidence(repoRoot, surfaces); err != nil {
 		return "", nil, err
 	}
 	return baselinePath(repoRoot, "unit", unitName), renderBaseline("unit", unitName, surfaces), nil
@@ -102,11 +94,7 @@ func PrepareRuleBaseline(repoRoot, ruleID, artifactPath string) (string, []byte,
 	if err != nil {
 		return "", nil, err
 	}
-	text, err := contenthash.FileText(artifactPath)
-	if err != nil {
-		return "", nil, err
-	}
-	e := entry{Path: "docs/specs/rules/stable/" + ruleID + ".md", Hash: hash, Chunker: contenthash.ChunkerVersion, Chunks: contenthash.ChunkRecords(text)}
+	e := entry{Path: "docs/specs/rules/stable/" + ruleID + ".md", Hash: hash}
 	s := surface{Path: e.Path, Entries: []entry{e}}
 	return baselinePath(repoRoot, "rule", ruleID), renderBaseline("rule", ruleID, []surface{s}), nil
 }
@@ -187,23 +175,6 @@ func collectSurfaces(repoRoot string, surfacePaths, filePaths []string) ([]surfa
 	return surfaces, nil
 }
 
-// addChunkEvidence fills each surface entry with the ordered chunk sequence of
-// its current content.
-func addChunkEvidence(repoRoot string, surfaces []surface) error {
-	for i := range surfaces {
-		for j := range surfaces[i].Entries {
-			full := filepath.Join(repoRoot, filepath.FromSlash(surfaces[i].Entries[j].Path))
-			text, err := contenthash.FileText(full)
-			if err != nil {
-				return err
-			}
-			surfaces[i].Entries[j].Chunker = contenthash.ChunkerVersion
-			surfaces[i].Entries[j].Chunks = contenthash.ChunkRecords(text)
-		}
-	}
-	return nil
-}
-
 // ------------------------------------------------------------
 // Serialization (YAML subset, dependency-free)
 // ------------------------------------------------------------
@@ -223,15 +194,6 @@ func renderBaseline(kind, name string, surfaces []surface) []byte {
 		for _, e := range s.Entries {
 			fmt.Fprintf(&buf, "      - path: %q\n", e.Path)
 			fmt.Fprintf(&buf, "        hash: %q\n", e.Hash)
-			if e.Chunker != "" {
-				fmt.Fprintf(&buf, "        chunker: %q\n", e.Chunker)
-				buf.WriteString("        chunks:\n")
-				for _, c := range e.Chunks {
-					fmt.Fprintf(&buf, "          - cid: %q\n", c.CID)
-					fmt.Fprintf(&buf, "            start: %d\n", c.StartLine)
-					fmt.Fprintf(&buf, "            end: %d\n", c.EndLine)
-				}
-			}
 		}
 	}
 	return []byte(buf.String())
@@ -258,7 +220,6 @@ func readBaseline(path string) (*parsedBaseline, error) {
 	b := &parsedBaseline{}
 	var cur *surface
 	var curEntry *entry
-	inChunks := false
 	for _, line := range strings.Split(string(data), "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" {
@@ -271,38 +232,14 @@ func readBaseline(path string) (*parsedBaseline, error) {
 			}
 			cur.Entries = append(cur.Entries, entry{Path: unquote(strings.TrimSpace(strings.TrimPrefix(trimmed, "- path:")))})
 			curEntry = &cur.Entries[len(cur.Entries)-1]
-			inChunks = false
 		case strings.HasPrefix(line, "        hash:"):
 			if curEntry != nil {
 				curEntry.Hash = unquote(strings.TrimSpace(strings.TrimPrefix(trimmed, "hash:")))
-			}
-		case strings.HasPrefix(line, "        chunker:"):
-			if curEntry != nil {
-				curEntry.Chunker = unquote(strings.TrimSpace(strings.TrimPrefix(trimmed, "chunker:")))
-			}
-		case strings.HasPrefix(line, "        chunks:"):
-			if curEntry != nil {
-				inChunks = true
-			}
-		case strings.HasPrefix(trimmed, "- cid:"):
-			if inChunks && curEntry != nil {
-				curEntry.Chunks = append(curEntry.Chunks, contenthash.ChunkRecord{CID: unquote(strings.TrimSpace(strings.TrimPrefix(trimmed, "- cid:")))})
-			}
-		case strings.HasPrefix(trimmed, "start:"):
-			if inChunks && curEntry != nil && len(curEntry.Chunks) > 0 {
-				n, _ := strconv.Atoi(unquote(strings.TrimSpace(strings.TrimPrefix(trimmed, "start:"))))
-				curEntry.Chunks[len(curEntry.Chunks)-1].StartLine = n
-			}
-		case strings.HasPrefix(trimmed, "end:"):
-			if inChunks && curEntry != nil && len(curEntry.Chunks) > 0 {
-				n, _ := strconv.Atoi(unquote(strings.TrimSpace(strings.TrimPrefix(trimmed, "end:"))))
-				curEntry.Chunks[len(curEntry.Chunks)-1].EndLine = n
 			}
 		case strings.HasPrefix(trimmed, "- path:"):
 			b.surfaces = append(b.surfaces, surface{Path: unquote(strings.TrimSpace(strings.TrimPrefix(trimmed, "- path:")))})
 			cur = &b.surfaces[len(b.surfaces)-1]
 			curEntry = nil
-			inChunks = false
 		case strings.HasPrefix(trimmed, "kind:"):
 			b.kind = strings.TrimSpace(strings.TrimPrefix(trimmed, "kind:"))
 		case strings.HasPrefix(trimmed, "name:"):
@@ -421,41 +358,16 @@ func dedupeStrings(in []string) []string {
 	return out
 }
 
-// entryDrift compares one baseline entry against current content. The entry
-// records chunk evidence (a chunker); the comparison is the same ordered
-// bidirectional chunk diff the gates use, and the detail names the changed
-// line spans. A recorded sequence may be empty — content that chunks to
-// nothing (an empty or newline-only file) — and is still diffed, so the
-// empty→content transition is localized. An entry without chunk evidence
-// lacks required recorded evidence and is reported as drifted; a fresh run
-// rewrites it.
+// entryDrift compares one baseline entry's recorded whole-file hash against
+// current content.
 func entryDrift(repoRoot, rel string, be entry) (string, bool) {
 	full := filepath.Join(repoRoot, filepath.FromSlash(rel))
-	text, err := contenthash.FileText(full)
+	hash, err := specpaths.FileHash(full)
 	if err != nil {
 		return be.Path + " (unreadable)", true
 	}
-	if be.Chunker == "" {
-		return be.Path + " (no chunk evidence recorded)", true
-	}
-	changes := contenthash.DiffChunks(be.Chunks, text)
-	if len(changes) == 0 {
+	if be.Hash != "" && strings.TrimPrefix(be.Hash, "sha256:") == strings.TrimPrefix(hash, "sha256:") {
 		return "", false
 	}
-	var spans []string
-	for _, c := range changes {
-		switch c.Kind {
-		case contenthash.ChangeAdded:
-			spans = append(spans, fmt.Sprintf("added lines %d-%d", c.StartLine, c.EndLine))
-		case contenthash.ChangeChanged:
-			spans = append(spans, fmt.Sprintf("changed lines %d-%d", c.StartLine, c.EndLine))
-		case contenthash.ChangeRemoved:
-			if c.StartLine == c.EndLine {
-				spans = append(spans, fmt.Sprintf("removed near line %d", c.StartLine))
-			} else {
-				spans = append(spans, fmt.Sprintf("removed between lines %d-%d", c.StartLine, c.EndLine))
-			}
-		}
-	}
-	return be.Path + " (" + strings.Join(spans, "; ") + ")", true
+	return be.Path + " (changed)", true
 }

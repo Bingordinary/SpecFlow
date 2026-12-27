@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/baseline"
-	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/contenthash"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/gaterun"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/judgments"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/specvalidation"
@@ -393,23 +392,12 @@ func freshRun(t *testing.T, repoRoot string, args ...string) (string, error) {
 	return stdout.String(), err
 }
 
-// cacheDepsAt renders the recorded chunk evidence block for a cache entry.
+// cacheDepsAt renders the per-entry evidence block for a cache entry. The
+// current cache format records only the whole-file hash line, so this is
+// empty.
 func cacheDepsAt(t *testing.T, repoRoot, relPath string) string {
 	t.Helper()
-	full := filepath.Join(repoRoot, filepath.FromSlash(relPath))
-	text, err := contenthash.FileText(full)
-	if err != nil {
-		t.Fatal(err)
-	}
-	records := contenthash.ChunkRecords(text)
-	var b strings.Builder
-	if len(records) > 0 {
-		b.WriteString("    chunker: " + contenthash.ChunkerVersion + "\n    chunks:\n")
-	}
-	for _, c := range records {
-		fmt.Fprintf(&b, "      - cid: %q\n        start: %d\n        end: %d\n", c.CID, c.StartLine, c.EndLine)
-	}
-	return b.String()
+	return ""
 }
 
 // appendToFile appends content to a file (used to invalidate cache evidence).
@@ -732,8 +720,7 @@ func TestFreshUnitVerifyUndeducibleCoverageFailsClosed(t *testing.T) {
 }
 
 // TestFreshUnitDetailStaleEvidence verifies that a STALE gate prints the
-// mechanical change report: the changed file with the localized line spans
-// computed from the recorded chunk evidence.
+// mechanical change report: the changed file, by path.
 func TestFreshUnitDetailStaleEvidence(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
 	specPath := filepath.Join(repoRoot, "docs/specs/units/candidate", "unit_user_auth.md")
@@ -758,8 +745,11 @@ func TestFreshUnitDetailStaleEvidence(t *testing.T) {
 	if !strings.Contains(output, "CHANGE REPORT (validate):") {
 		t.Fatalf("expected the change report section, got:\n%s", output)
 	}
-	if !strings.Contains(output, "unit_user_auth.md: changed") || !strings.Contains(output, "lines") {
-		t.Fatalf("expected the localized change reported, got:\n%s", output)
+	if !strings.Contains(output, "unit_user_auth.md: changed") {
+		t.Fatalf("expected the changed file reported, got:\n%s", output)
+	}
+	if strings.Contains(output, "lines ") {
+		t.Fatalf("the change report must stay file-level without line spans, got:\n%s", output)
 	}
 	if strings.Contains(output, "plan:") {
 		t.Fatalf("a read-only report must not print planner lines, got:\n%s", output)
@@ -1112,7 +1102,7 @@ func TestFreshStableScope_LocalizesDrift(t *testing.T) {
 
 	var sb strings.Builder
 	for i := 0; i < 300; i++ {
-		fmt.Fprintf(&sb, "line %03d: some padding content to grow the chunk set\n", i)
+		fmt.Fprintf(&sb, "line %03d: some padding content\n", i)
 	}
 	content := sb.String()
 	srcDir := filepath.Join(repoRoot, "src")
@@ -1154,8 +1144,11 @@ func TestFreshStableScope_LocalizesDrift(t *testing.T) {
 	if !strings.Contains(out, "drift") || !strings.Contains(out, "Drift: possible") {
 		t.Fatalf("expected settled drift reported, got:\n%s", out)
 	}
-	if !strings.Contains(out, "lines") {
-		t.Fatalf("expected a localized line span, got:\n%s", out)
+	if !strings.Contains(out, "src/a.go (changed)") {
+		t.Fatalf("expected the changed file reported, got:\n%s", out)
+	}
+	if strings.Contains(out, "lines ") {
+		t.Fatalf("the drift report must stay file-level without line spans, got:\n%s", out)
 	}
 }
 
@@ -1632,8 +1625,8 @@ func TestFreshUnitDetailChangeStales(t *testing.T) {
 		{path: "src/shared.go", hash: computeHash(sharedPath)},
 	})
 
-	// Any content change in a recorded file stales the gate; the recorded
-	// chunk evidence localizes the change to its line span.
+	// Any content change in a recorded file stales the gate; the change report
+	// names the changed file.
 	data, _ := os.ReadFile(sharedPath)
 	os.WriteFile(sharedPath, []byte(strings.Replace(string(data), "line 200:", "line 200 CHANGED:", 1)), 0644)
 
@@ -1645,8 +1638,11 @@ func TestFreshUnitDetailChangeStales(t *testing.T) {
 	if !strings.Contains(output, "CHANGE REPORT (validate):") {
 		t.Fatalf("expected the change report in the fresh report, got:\n%s", output)
 	}
-	if !strings.Contains(output, "src/shared.go: changed") || !strings.Contains(output, "lines") {
-		t.Fatalf("expected the localized change reported, got:\n%s", output)
+	if !strings.Contains(output, "src/shared.go: changed") {
+		t.Fatalf("expected the changed file reported, got:\n%s", output)
+	}
+	if strings.Contains(output, "lines ") {
+		t.Fatalf("the change report must stay file-level without line spans, got:\n%s", output)
 	}
 }
 

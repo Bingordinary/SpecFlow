@@ -646,9 +646,8 @@ func writeChangeReportSections(stdout io.Writer, absRoot, targetKind, targetName
 	}
 }
 
-// writeChangeReportDetail renders one gate's change report: localized change
-// entries per file, removed files, and files whose recorded evidence
-// contradicts itself (a complete run is required for those).
+// writeChangeReportDetail renders one gate's file-level change report: changed,
+// removed, added, and moved-promise entries.
 func writeChangeReportDetail(stdout io.Writer, report *validationcache.ChangeReport) {
 	if report.Empty() {
 		fmt.Fprintln(stdout, "  no changes detected in the recorded input surface")
@@ -658,17 +657,12 @@ func writeChangeReportDetail(stdout io.Writer, report *validationcache.ChangeRep
 		switch entry.Kind {
 		case "changed":
 			fmt.Fprintf(stdout, "  %s: changed\n", entry.Path)
-			for _, c := range entry.Changes {
-				fmt.Fprintf(stdout, "    %-7s lines %d-%d\n", c.Kind, c.StartLine, c.EndLine)
-			}
 		case "removed":
 			fmt.Fprintf(stdout, "  %s: removed\n", entry.Path)
 		case "added":
 			fmt.Fprintf(stdout, "  %s: added\n", entry.Path)
 		case "promise":
 			fmt.Fprintf(stdout, "  promise %s: %s (%s)\n", entry.Promise, entry.Reason, entry.Path)
-		case "inconsistent":
-			fmt.Fprintf(stdout, "  %s: changed — the recorded evidence contradicts itself (hash and chunk sequence disagree); run the full gate\n", entry.Path)
 		}
 	}
 }

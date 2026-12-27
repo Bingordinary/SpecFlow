@@ -36,6 +36,13 @@ func ParseEvidenceRecord(base, content string, graph *Graph) ([]EvidenceSection,
 		return nil, fmt.Errorf("evidence record reference is empty")
 	}
 	lines := strings.Split(content, "\n")
+	// Normalized text ends with a newline, so Split yields one artificial
+	// trailing empty element. It is not a line: a file-final section must not
+	// claim it (see framework/validation_cache.md §Structural Region
+	// Dependencies).
+	if n := len(lines); n > 0 && lines[n-1] == "" {
+		lines = lines[:n-1]
+	}
 	type heading struct {
 		text  string
 		index int

@@ -1,16 +1,8 @@
-// Package contenthash provides content-defined chunking (CDC) for
-// content-addressed change detection.
-//
-// A file's normalized text is split into content-defined chunks using a
-// rolling buzhash. Each chunk gets a content identifier (CID) — the SHA-256
-// of the chunk's bytes. CIDs are content identity, not position: a chunk's
-// CID changes if and only if its content changes, regardless of where the
-// content sits in the file. Inserting or deleting content only re-aligns
-// chunk boundaries near the edit; content far from the edit keeps its CID.
-//
-// The delta-review model records a file's ordered chunk sequence with line
-// positions (ChunkRecord) and aligns it against current content to report
-// what changed (DiffChunks) — the reviewer reads that change set.
+// Package contenthash provides content identifiers for normalized text and
+// locates the structural regions of a spec. A content identifier (CID) is the
+// SHA-256 of a byte block formatted as "sha256:<hex>"; a region's CID is the
+// CID of its normalized text, so equal content yields an equal identity
+// regardless of where the region sits in the file.
 package contenthash
 
 import (
@@ -24,85 +16,6 @@ import (
 
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/specpaths"
 )
-
-const (
-	// WindowSize is the rolling-hash window in bytes.
-	WindowSize = 64
-	// MinChunk is the smallest chunk allowed before a boundary may fire.
-	MinChunk = 512
-	// MaxChunk is a defensive ceiling. With the graduated mask below,
-	// boundaries are content-driven in practice (probability grows with
-	// chunk size), so this almost never fires. It must stay large: a
-	// position-based forced cut would desynchronize the chunk sequence
-	// after any insertion.
-	MaxChunk = 65536
-	// prime is an odd 64-bit prime used by the Rabin-style rolling hash.
-	prime = 0x100000001b3
-)
-
-// boundaryMask returns the mask for the rolling-hash boundary test at a
-// given chunk size. The mask grows with size, so the probability of a
-// boundary rises as a chunk grows — chunk sizes stay in the KB range
-// (roughly 2–4 KB on average, larger for big files) and the
-// boundary stays content-driven at every size.
-func boundaryMask(size int) uint64 {
-	switch {
-	case size < 4096:
-		return 2047
-	case size < 8192:
-		return 4095
-	case size < 16384:
-		return 8191
-	case size < 32768:
-		return 16383
-	default:
-		return 32767
-	}
-}
-
-// primePowers[k] = prime^k mod 2^64.
-var primePowers [WindowSize]uint64
-
-// buzhashTable maps each byte to a deterministic pseudo-random value.
-// The table is derived from a fixed xorshift64 state so that chunk
-// boundaries are stable across platforms and Go versions.
-var buzhashTable [256]uint64
-
-func init() {
-	state := uint64(0x9E3779B97F4A7C15)
-	for i := range buzhashTable {
-		state ^= state << 13
-		state ^= state >> 7
-		state ^= state << 17
-		buzhashTable[i] = state
-	}
-	primePowers[0] = 1
-	for i := 1; i < WindowSize; i++ {
-		primePowers[i] = primePowers[i-1] * prime
-	}
-}
-
-// Chunk is one content-defined chunk of a file.
-type Chunk struct {
-	Start int    // byte offset in the normalized text (inclusive)
-	End   int    // byte offset in the normalized text (exclusive)
-	CID   string // "sha256:<hex>" — content identity of the chunk
-}
-
-// FileChunks is the chunked representation of one normalized text.
-type FileChunks struct {
-	Text       string
-	Chunks     []Chunk
-	LineStarts []int // byte offset of each line start (0-based; includes the trailing empty line)
-}
-
-// LineCount returns the number of lines in the normalized text.
-func (fc FileChunks) LineCount() int {
-	if len(fc.LineStarts) == 0 {
-		return 0
-	}
-	return len(fc.LineStarts) - 1
-}
 
 // CID computes the content identifier of a byte block.
 func CID(block []byte) string {
@@ -122,78 +35,6 @@ func FileText(path string) (string, error) {
 		return "", err
 	}
 	return specpaths.NormalizeText(string(data)), nil
-}
-
-// rabinRolling is a Rabin-style rolling hash over a fixed-size byte window.
-// It maintains h = Σ table[b_{i-k}] · prime^(WindowSize-1-k) mod 2^64, where
-// b_i is the most recent byte (weight prime^0) and b_{i-WindowSize+1} is the
-// oldest byte in the window (weight prime^(WindowSize-1)).
-type rabinRolling struct {
-	hash uint64
-}
-
-// add feeds one byte into the rolling hash. When hasOut is false the window
-// is not full yet and the byte is only accumulated; when true, out is the
-// byte leaving the window and the hash rolls forward. The returned value is
-// the hash of the last WindowSize bytes (or of all bytes fed so far, before
-// the window fills).
-func (r *rabinRolling) add(b byte, out byte, hasOut bool) uint64 {
-	if !hasOut {
-		r.hash = r.hash*prime + buzhashTable[b]
-		return r.hash
-	}
-	// Drop the outgoing byte (weight prime^(WindowSize-1)), shift the rest
-	// by one prime power, add the new byte at weight prime^0.
-	r.hash = (r.hash-buzhashTable[out]*primePowers[WindowSize-1])*prime + buzhashTable[b]
-	return r.hash
-}
-
-// ChunkText splits text into content-defined chunks. The text is normalized
-// (line endings, trailing newline) before chunking, so the same logical
-// content always produces the same chunks regardless of CRLF/LF.
-func ChunkText(text string) FileChunks {
-	text = specpaths.NormalizeText(text)
-	data := []byte(text)
-	fc := FileChunks{Text: text, LineStarts: []int{0}}
-	for i := 0; i < len(data); i++ {
-		if data[i] == '\n' {
-			fc.LineStarts = append(fc.LineStarts, i+1)
-		}
-	}
-
-	start := 0
-	roll := rabinRolling{}
-	for i := 0; i < len(data); i++ {
-		var h uint64
-		if i-start < WindowSize {
-			h = roll.add(data[i], 0, false)
-		} else {
-			h = roll.add(data[i], data[i-WindowSize], true)
-		}
-		size := i - start + 1
-		if size >= MinChunk && (h&boundaryMask(size) == 0 || size >= MaxChunk) {
-			fc.Chunks = append(fc.Chunks, Chunk{Start: start, End: i + 1, CID: CID(data[start : i+1])})
-			start = i + 1
-			roll = rabinRolling{}
-		}
-	}
-	if start < len(data) {
-		// A trailing chunk containing only the normalized trailing newline
-		// of an otherwise empty text has no content — skip it.
-		if start < len(data)-1 || data[start] != '\n' {
-			fc.Chunks = append(fc.Chunks, Chunk{Start: start, End: len(data), CID: CID(data[start:])})
-		}
-	}
-	return fc
-}
-
-// ChunkFile reads a file, normalizes it, and chunks it.
-func ChunkFile(path string) (FileChunks, error) {
-	text, err := FileText(path)
-	if err != nil {
-		return FileChunks{}, err
-	}
-	return ChunkText(text), nil
 }
 
 // AcceptanceItemsRegion locates the acceptance_item_set structural region of
@@ -952,7 +793,7 @@ func PromiseRegions(text string) []AcceptanceItemRegion {
 		regions = append(regions, AcceptanceItemRegion{
 			ID:    id,
 			Start: section.Start + start,
-			End:   section.Start + end,
+			End:   section.Start + end - 1,
 			Text:  strings.Join(lines[start:end], "\n"),
 		})
 	}
@@ -1196,107 +1037,99 @@ func NarrativeStrayProseLines(text string) (lines []int, ok bool) {
 	return lines, true
 }
 
-// ListMissingDeps reports which declared dependencies no longer hold for the
-// given normalized text. Chunk CIDs are matched against the text's current
-// content-defined chunk set; structural region dependencies
+// ListMissingDeps reports which declared region dependencies no longer hold
+// for the given normalized text. Structural region dependencies
 // (`region:acceptance_items:<cid>` whole set, `region:acceptance_item:<id>:<cid>`
 // one item, `region:promise:<id>:<cid>` one promise) and section region
 // dependencies (`region:section:<heading>:<cid>` a `##` section,
 // `region:subsection:<heading>:<cid>` a level-3-or-deeper narrative block) are
-// re-located by structure and compared by content identity. An unknown region
-// type fails closed (reported missing). Missing dependencies are returned in
-// declaration order.
+// re-located by structure and compared by content identity. A dependency that
+// is not a known region spelling fails closed (reported missing). Missing
+// dependencies are returned in declaration order.
 func ListMissingDeps(text string, deps []string) []string {
-	fc := ChunkText(text)
-	present := make(map[string]bool, len(fc.Chunks))
-	for _, c := range fc.Chunks {
-		present[stripCIDPrefix(c.CID)] = true
-	}
 	var missing []string
 	for _, dep := range deps {
-		if strings.HasPrefix(dep, "region:") {
-			rest := strings.TrimPrefix(dep, "region:")
-			name, payload, found := strings.Cut(rest, ":")
-			if !found {
+		if !strings.HasPrefix(dep, "region:") {
+			missing = append(missing, dep)
+			continue
+		}
+		rest := strings.TrimPrefix(dep, "region:")
+		name, payload, found := strings.Cut(rest, ":")
+		if !found {
+			missing = append(missing, dep)
+			continue
+		}
+		switch name {
+		case "acceptance_items":
+			cid, err := AcceptanceItemSetCID(text)
+			if err != nil || stripCIDPrefix(payload) != stripCIDPrefix(cid) {
+				missing = append(missing, dep)
+			}
+		case "unit":
+			if stripCIDPrefix(payload) != stripCIDPrefix(RegionCID(text)) {
+				missing = append(missing, dep)
+			}
+		case "acceptance_item":
+			idx := strings.LastIndex(payload, ":sha256:")
+			if idx < 0 {
 				missing = append(missing, dep)
 				continue
 			}
-			switch name {
-			case "acceptance_items":
-				cid, err := AcceptanceItemSetCID(text)
-				if err != nil || stripCIDPrefix(payload) != stripCIDPrefix(cid) {
-					missing = append(missing, dep)
-				}
-			case "unit":
-				if stripCIDPrefix(payload) != stripCIDPrefix(RegionCID(text)) {
-					missing = append(missing, dep)
-				}
-			case "acceptance_item":
-				idx := strings.LastIndex(payload, ":sha256:")
-				if idx < 0 {
-					missing = append(missing, dep)
-					continue
-				}
-				id, cid := payload[:idx], payload[idx+1:]
-				region, ok := LocateAcceptanceItemRegion(text, id)
-				if !ok || stripCIDPrefix(cid) != stripCIDPrefix(RegionCID(region.Text)) {
-					missing = append(missing, dep)
-				}
-			case "section":
-				idx := strings.LastIndex(payload, ":sha256:")
-				if idx < 0 {
-					missing = append(missing, dep)
-					continue
-				}
-				heading, cid := payload[:idx], payload[idx+1:]
-				region, ok := LocateSectionRegion(text, heading)
-				if !ok || stripCIDPrefix(cid) != stripCIDPrefix(RegionCID(region.Text)) {
-					missing = append(missing, dep)
-				}
-			case "subsection":
-				idx := strings.LastIndex(payload, ":sha256:")
-				if idx < 0 {
-					missing = append(missing, dep)
-					continue
-				}
-				heading, cid := payload[:idx], payload[idx+1:]
-				block, ok := LocateNarrativeBlock(text, heading)
-				if !ok || stripCIDPrefix(cid) != stripCIDPrefix(RegionCID(block.Text)) {
-					missing = append(missing, dep)
-				}
-			case "promise":
-				idx := strings.LastIndex(payload, ":sha256:")
-				if idx < 0 {
-					missing = append(missing, dep)
-					continue
-				}
-				id, cid := payload[:idx], payload[idx+1:]
-				region, ok := LocatePromiseRegion(text, id)
-				if !ok || stripCIDPrefix(cid) != stripCIDPrefix(RegionCID(region.Text)) {
-					missing = append(missing, dep)
-				}
-			case "code_symbol":
-				idx := strings.LastIndex(payload, ":sha256:")
-				if idx < 0 {
-					missing = append(missing, dep)
-					continue
-				}
-				symbol, cid := payload[:idx], payload[idx+1:]
-				got, ok := CodeSymbolDep(text, symbol)
-				if !ok || stripCIDPrefix(cid) != stripCIDPrefix(strings.TrimPrefix(got, "region:code_symbol:"+symbol+":")) {
-					missing = append(missing, dep)
-				}
-			case "code_structure":
-				got, ok := CodeStructureDep(text)
-				if !ok || stripCIDPrefix(payload) != stripCIDPrefix(strings.TrimPrefix(got, "region:code_structure:")) {
-					missing = append(missing, dep)
-				}
-			default:
+			id, cid := payload[:idx], payload[idx+1:]
+			region, ok := LocateAcceptanceItemRegion(text, id)
+			if !ok || stripCIDPrefix(cid) != stripCIDPrefix(RegionCID(region.Text)) {
 				missing = append(missing, dep)
 			}
-			continue
-		}
-		if !present[stripCIDPrefix(dep)] {
+		case "section":
+			idx := strings.LastIndex(payload, ":sha256:")
+			if idx < 0 {
+				missing = append(missing, dep)
+				continue
+			}
+			heading, cid := payload[:idx], payload[idx+1:]
+			region, ok := LocateSectionRegion(text, heading)
+			if !ok || stripCIDPrefix(cid) != stripCIDPrefix(RegionCID(region.Text)) {
+				missing = append(missing, dep)
+			}
+		case "subsection":
+			idx := strings.LastIndex(payload, ":sha256:")
+			if idx < 0 {
+				missing = append(missing, dep)
+				continue
+			}
+			heading, cid := payload[:idx], payload[idx+1:]
+			block, ok := LocateNarrativeBlock(text, heading)
+			if !ok || stripCIDPrefix(cid) != stripCIDPrefix(RegionCID(block.Text)) {
+				missing = append(missing, dep)
+			}
+		case "promise":
+			idx := strings.LastIndex(payload, ":sha256:")
+			if idx < 0 {
+				missing = append(missing, dep)
+				continue
+			}
+			id, cid := payload[:idx], payload[idx+1:]
+			region, ok := LocatePromiseRegion(text, id)
+			if !ok || stripCIDPrefix(cid) != stripCIDPrefix(RegionCID(region.Text)) {
+				missing = append(missing, dep)
+			}
+		case "code_symbol":
+			idx := strings.LastIndex(payload, ":sha256:")
+			if idx < 0 {
+				missing = append(missing, dep)
+				continue
+			}
+			symbol, cid := payload[:idx], payload[idx+1:]
+			got, ok := CodeSymbolDep(text, symbol)
+			if !ok || stripCIDPrefix(cid) != stripCIDPrefix(strings.TrimPrefix(got, "region:code_symbol:"+symbol+":")) {
+				missing = append(missing, dep)
+			}
+		case "code_structure":
+			got, ok := CodeStructureDep(text)
+			if !ok || stripCIDPrefix(payload) != stripCIDPrefix(strings.TrimPrefix(got, "region:code_structure:")) {
+				missing = append(missing, dep)
+			}
+		default:
 			missing = append(missing, dep)
 		}
 	}
@@ -1304,8 +1137,7 @@ func ListMissingDeps(text string, deps []string) []string {
 }
 
 // DepsPresent reports whether every declared dependency still holds for the
-// given normalized text. Chunk CIDs are matched against the text's current
-// content-defined chunk set; structural region dependencies
+// given normalized text. Structural region dependencies
 // (`region:<type>:<cid>` / `region:acceptance_item:<id>:<cid>` /
 // `region:promise:<id>:<cid>`) are re-located by structure and compared by
 // content identity, so edits outside the region do not invalidate them. An

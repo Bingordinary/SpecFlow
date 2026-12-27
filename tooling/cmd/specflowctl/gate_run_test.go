@@ -1533,24 +1533,17 @@ func TestGateRunRecordsWholeFileEvidence(t *testing.T) {
 	if !strings.Contains(cache, "hash: "+contenthash.FileHashText(text)) {
 		t.Fatalf("expected computed hash in cache, got:\n%s", cache)
 	}
-	if !strings.Contains(cache, "chunker: "+contenthash.ChunkerVersion) {
-		t.Fatalf("expected the chunker version in cache, got:\n%s", cache)
-	}
-	for _, c := range contenthash.ChunkRecords(text) {
-		if !strings.Contains(cache, "cid: "+c.CID) {
-			t.Fatalf("expected chunk CID %s in the recorded chunk sequence, got:\n%s", c.CID, cache)
-		}
+	if strings.Contains(cache, "chunker:") || strings.Contains(cache, "chunks:") {
+		t.Fatalf("the cache must record whole-file hashes only, got:\n%s", cache)
 	}
 }
 
 // TestGateFinalizeEmptyFileSurface pins that a run whose input surface
 // contains an empty repository-content file — a 0-byte .gitkeep admitted by
-// directory expansion, a documented manifest form — is completable. The
-// chunker produces no chunk for content that normalizes to nothing, so the
-// entry records the chunker with an empty chunk list, which is current-format
-// evidence. Before the fix, gate-finalize rejected its own rendered cache
-// ("no comparable chunk evidence") after every session had been accepted,
-// leaving no recovery but a full re-plan (issue #81).
+// directory expansion, a documented manifest form — is completable and records
+// the file's normalized whole-file hash. Before the fix, gate-finalize rejected
+// its own rendered cache after every session had been accepted, leaving no
+// recovery but a full re-plan (issue #81).
 func TestGateFinalizeEmptyFileSurface(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
 	grWriteSpec(t, repoRoot, "auth")
@@ -1580,8 +1573,11 @@ func TestGateFinalizeEmptyFileSurface(t *testing.T) {
 	if end := strings.Index(entry, "\n  - path: "); end >= 0 {
 		entry = entry[:end]
 	}
-	if !strings.Contains(entry, "chunker: "+contenthash.ChunkerVersion) || !strings.Contains(entry, "chunks:") {
-		t.Fatalf("expected recorded chunk evidence on the empty-file entry, got:\n%s", entry)
+	if !strings.Contains(entry, "hash: sha256:") {
+		t.Fatalf("expected the empty-file entry to record its whole-file hash, got:\n%s", entry)
+	}
+	if strings.Contains(entry, "chunker:") || strings.Contains(entry, "chunks:") {
+		t.Fatalf("the cache must record whole-file hashes only, got:\n%s", entry)
 	}
 }
 
@@ -3096,7 +3092,7 @@ func TestGateRunSalvagedDriftStalesEvidence(t *testing.T) {
 
 // TestGateRunSalvagesRemovedSurfaceFile proves a recorded input that
 // disappears mid-run is salvaged like any other content drift: the cache keeps
-// the plan-time entry (path + hash, empty chunk sequence), the judgments that
+// the plan-time entry (path + hash), the judgments that
 // read the file are invalidated, and the unaffected judgments carry.
 func TestGateRunSalvagesRemovedSurfaceFile(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
@@ -3731,8 +3727,8 @@ func TestGateRunVerifyItemLevelDelta(t *testing.T) {
 	grFinalizeOK(t, repoRoot, runID, "--result", "pass")
 
 	cache := grReadCache(t, repoRoot, "docs/specs/meta/validation/unit/auth/verify_result.md")
-	if !strings.Contains(cache, "chunker: ") || !strings.Contains(cache, "chunks:") {
-		t.Fatalf("expected the whole-file chunk evidence in the verify cache, got:\n%s", cache)
+	if strings.Contains(cache, "chunker:") || strings.Contains(cache, "chunks:") {
+		t.Fatalf("the verify cache must record whole-file hashes only, got:\n%s", cache)
 	}
 	original := grReadJudgmentBaseline(t, repoRoot, "unit", "auth", "verify")
 	// Each item judgment pins its own item region (located by id), so

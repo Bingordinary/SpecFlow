@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/specpaths"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validatekeys"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validationcache"
 )
@@ -22,10 +23,12 @@ type validateObjectScope struct {
 	Notices         []string
 }
 
-// selectValidateObjectScope compares the current per-object catalog against
-// the baseline catalog and the mechanical change report. An object re-runs
-// when it is not in the baseline catalog, when its read set changed, or when a read
-// ref's content changed. A group re-runs when any of its objects re-runs.
+// selectValidateObjectScope compares the current per-object catalog and the
+// current structural region content identities against the baseline. An object
+// re-runs when it is not in the baseline catalog, when its read set changed,
+// or when a named read ref's region content identity changed (a ref the
+// baseline or the current document cannot identify fails closed as changed).
+// A group re-runs when any of its objects re-runs.
 func (d *Derivation) selectValidateObjectScope(run *Run, state JudgmentBaseline, report *validationcache.ChangeReport) (validateObjectScope, error) {
 	scope := validateObjectScope{SelectedGroups: map[string]bool{}, RerunObjects: map[string]bool{}}
 	if len(run.ValidateObjects) == 0 {
@@ -36,49 +39,45 @@ func (d *Derivation) selectValidateObjectScope(run *Run, state JudgmentBaseline,
 	if err != nil {
 		return scope, err
 	}
-	graph, err := validatekeys.Parse(run.TargetName, string(data))
+	mainText := specpaths.NormalizeText(string(data))
+	graph, err := validatekeys.Parse(run.TargetName, mainText)
 	if err != nil {
 		return scope, err
 	}
-	sectionRange := map[string][2]int{}
-	for _, section := range graph.Sections {
-		sectionRange[section.Heading] = [2]int{section.Start, section.End}
-	}
-	itemRange := map[string][2]int{}
-	for _, item := range graph.Items {
-		itemRange[item.ID] = [2]int{item.Start, item.End}
-	}
-	promiseRange := map[string][2]int{}
-	for _, promise := range graph.Promises {
-		promiseRange[promise.ID] = [2]int{promise.Start, promise.End}
-	}
 	evidencePath := ""
-	var evidenceReportKeys []string
 	for _, path := range run.OwnSpecFiles {
 		clean := filepath.ToSlash(path)
 		if !strings.Contains(clean, "/evidence/") {
 			continue
 		}
 		evidencePath = path
-		evidenceReportKeys = append(evidenceReportKeys, changeReportKey(path))
-		if ref := logicalEvidenceRef(run, path); ref != "" {
-			evidenceReportKeys = append(evidenceReportKeys, changeReportKey(ref))
-		}
+		break
 	}
-	evidenceSectionRange := map[string][2]int{}
+	var evidenceText string
+	var evidenceSections []validatekeys.EvidenceSection
 	if evidencePath != "" {
 		data, err := os.ReadFile(filepath.Join(d.root, filepath.FromSlash(evidencePath)))
 		if err != nil {
 			return scope, err
 		}
+		evidenceText = specpaths.NormalizeText(string(data))
 		base := strings.TrimSuffix(filepath.Base(evidencePath), ".md")
-		sections, err := validatekeys.ParseEvidenceRecord(base, string(data), graph)
+		evidenceSections, err = validatekeys.ParseEvidenceRecord(base, evidenceText, graph)
 		if err != nil {
 			return scope, err
 		}
-		for _, section := range sections {
-			evidenceSectionRange[validatekeys.EvidenceSectionRef(section.Item)] = [2]int{section.Start, section.End}
+	}
+	currentDigests := validatekeys.RegionReadDigests(mainText, graph, evidenceText, evidenceSections)
+	digestChanged := func(ref string) bool {
+		base, ok := state.ReadDigests[ref]
+		if !ok {
+			return true
 		}
+		current, ok := currentDigests[ref]
+		if !ok {
+			return true
+		}
+		return base != current
 	}
 
 	ownSet := map[string]bool{}
@@ -89,8 +88,6 @@ func (d *Derivation) selectValidateObjectScope(run *Run, state JudgmentBaseline,
 			ownSet[changeReportKey(ref)] = true
 		}
 	}
-	changedLines := map[string]map[int]bool{}
-	changedAll := map[string]bool{}
 	changedEvidence := false
 	for _, entry := range report.Entries {
 		key := changeReportKey(entry.Path)
@@ -98,67 +95,9 @@ func (d *Derivation) selectValidateObjectScope(run *Run, state JudgmentBaseline,
 			continue
 		}
 		ownSpecChanged = true
-		if entry.Kind != "changed" || len(entry.Changes) == 0 {
-			changedAll[key] = true
-		} else {
-			if changedLines[key] == nil {
-				changedLines[key] = map[int]bool{}
-			}
-			for _, change := range entry.Changes {
-				start, end := change.StartLine, change.EndLine
-				if start < 1 {
-					start = 1
-				}
-				if end < start {
-					end = start
-				}
-				for line := start; line <= end; line++ {
-					changedLines[key][line] = true
-				}
-			}
-		}
 		if evidenceRecordBase(entry.Path) != "" {
 			changedEvidence = true
 		}
-	}
-	regionChangedFor := func(pathKey string, bounds [2]int) bool {
-		if bounds[0] == 0 {
-			// A baseline read ref the current document no longer locates was
-			// removed or renamed. Its reader cannot carry the old judgment:
-			// fail closed and re-run the object instead of treating the
-			// missing region as unchanged.
-			return true
-		}
-		if changedAll[pathKey] {
-			return true
-		}
-		for line := bounds[0]; line <= bounds[1]; line++ {
-			if changedLines[pathKey][line] {
-				return true
-			}
-		}
-		return false
-	}
-	regionChanged := func(bounds [2]int) bool {
-		return regionChangedFor(changeReportKey(main), bounds)
-	}
-	evidenceSectionChanged := func(ref string) bool {
-		item := strings.TrimPrefix(ref, "evidence_section:")
-		if item == ref {
-			return true
-		}
-		bounds, ok := evidenceSectionRange[ref]
-		if !ok {
-			// A section the current catalog cannot locate has no baseline
-			// evidence to carry; re-run rather than trust an unknown region.
-			return true
-		}
-		for _, key := range evidenceReportKeys {
-			if regionChangedFor(key, bounds) {
-				return true
-			}
-		}
-		return false
 	}
 	// Rule and provider changes are matched to the run's actual references.
 	// A path substring such as "rule_" is not a dependency classification:
@@ -227,7 +166,7 @@ func (d *Derivation) selectValidateObjectScope(run *Run, state JudgmentBaseline,
 		switch {
 		case strings.HasPrefix(object.ID, "item:") || strings.HasPrefix(object.ID, "promise:") || strings.HasPrefix(object.ID, "contradiction:"):
 			for _, read := range object.Reads {
-				if itemOrPromiseRefChanged(read, itemRange, promiseRange, regionChanged) {
+				if itemOrPromiseRefChanged(read, digestChanged) {
 					anyItemOrPromiseChanged = true
 					break
 				}
@@ -239,7 +178,7 @@ func (d *Derivation) selectValidateObjectScope(run *Run, state JudgmentBaseline,
 	}
 	anySectionChanged := false
 	for _, section := range graph.Sections {
-		if section.Level >= 3 && regionChanged(sectionRange[section.Heading]) {
+		if section.Level >= 3 && digestChanged("section:"+section.Heading) {
 			anySectionChanged = true
 			break
 		}
@@ -249,12 +188,8 @@ func (d *Derivation) selectValidateObjectScope(run *Run, state JudgmentBaseline,
 		switch {
 		case strings.HasPrefix(ref, "unit:"):
 			return ownSpecChanged
-		case strings.HasPrefix(ref, "section:"):
-			return regionChanged(sectionRange[strings.TrimPrefix(ref, "section:")])
-		case strings.HasPrefix(ref, "item:"):
-			return regionChanged(itemRange[strings.TrimPrefix(ref, "item:")])
-		case strings.HasPrefix(ref, "promise:"):
-			return regionChanged(promiseRange[strings.TrimPrefix(ref, "promise:")])
+		case strings.HasPrefix(ref, "section:"), strings.HasPrefix(ref, "item:"), strings.HasPrefix(ref, "promise:"):
+			return digestChanged(ref)
 		case strings.HasPrefix(ref, "contradiction:"):
 			return false
 		case strings.HasPrefix(ref, "structure:"), strings.HasPrefix(ref, "affects:"), strings.HasPrefix(ref, "affects_scope:"):
@@ -264,7 +199,7 @@ func (d *Derivation) selectValidateObjectScope(run *Run, state JudgmentBaseline,
 		case strings.HasPrefix(ref, "provider:"):
 			return providerChangedAny || changedPromises[strings.TrimPrefix(ref, "provider:")]
 		case strings.HasPrefix(ref, "evidence_section:"):
-			return evidenceSectionChanged(ref)
+			return digestChanged(ref)
 		case strings.HasPrefix(ref, "evidence:"):
 			return changedEvidence
 		case strings.HasPrefix(ref, "file:"):
@@ -452,12 +387,10 @@ func (d *Derivation) selectValidateObjectScope(run *Run, state JudgmentBaseline,
 	return scope, nil
 }
 
-func itemOrPromiseRefChanged(ref string, itemRange, promiseRange map[string][2]int, regionChanged func([2]int) bool) bool {
+func itemOrPromiseRefChanged(ref string, digestChanged func(string) bool) bool {
 	switch {
-	case strings.HasPrefix(ref, "item:"):
-		return regionChanged(itemRange[strings.TrimPrefix(ref, "item:")])
-	case strings.HasPrefix(ref, "promise:"):
-		return regionChanged(promiseRange[strings.TrimPrefix(ref, "promise:")])
+	case strings.HasPrefix(ref, "item:"), strings.HasPrefix(ref, "promise:"):
+		return digestChanged(ref)
 	case strings.HasPrefix(ref, "section:"):
 		return false
 	}

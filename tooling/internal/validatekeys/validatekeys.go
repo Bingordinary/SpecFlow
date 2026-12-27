@@ -194,6 +194,14 @@ func Parse(unit, content string) (*Graph, error) {
 // by default and never appears in the spec's declared fields.
 func parseSections(content string) []Section {
 	lines := strings.Split(content, "\n")
+	// Normalized text ends with a newline, so Split yields one artificial
+	// trailing empty element. It is not a line: a file-final section must not
+	// claim it (see framework/validation_cache.md §Structural Region
+	// Dependencies).
+	lineCount := len(lines)
+	if lineCount > 0 && lines[lineCount-1] == "" {
+		lineCount--
+	}
 	var sections []Section
 	fence := fenceState{}
 	for i, line := range lines {
@@ -202,7 +210,7 @@ func parseSections(content string) []Section {
 			continue
 		}
 		if level, heading, ok := headingLine(line); ok {
-			sections = append(sections, Section{Heading: heading, Level: level, Start: i + 1, End: len(lines)})
+			sections = append(sections, Section{Heading: heading, Level: level, Start: i + 1, End: lineCount})
 		}
 		fence.advance(line)
 	}

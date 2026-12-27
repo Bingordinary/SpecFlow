@@ -36,6 +36,7 @@ func TestFullRunCarriesCarriedRelationship(t *testing.T) {
 		Relationships:   []string{"coverage_scope"},
 		SynthesisDigest: "sha256:test",
 		ValidateObjects: catalog,
+		ReadDigests:     readDigestsForKeys(t, repoRoot, "auth", catalog),
 		FilePresence:    filePresenceForKeys(t, repoRoot, catalog),
 	})
 	if err != nil {

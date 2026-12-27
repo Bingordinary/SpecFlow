@@ -125,6 +125,19 @@ func TestLocateNarrativeBlock(t *testing.T) {
 	}
 }
 
+func TestPromiseRegionsBoundsMatchText(t *testing.T) {
+	lines := strings.Split(narrativeSpec, "\n")
+	if n := len(lines); n > 0 && lines[n-1] == "" {
+		lines = lines[:n-1]
+	}
+	for _, r := range PromiseRegions(narrativeSpec) {
+		got := strings.Join(lines[r.Start-1:r.End], "\n")
+		if got != r.Text {
+			t.Fatalf("promise %q bounds %d-%d resolve to %q, want %q", r.ID, r.Start, r.End, got, r.Text)
+		}
+	}
+}
+
 func TestPromiseRegionsAndLocation(t *testing.T) {
 	regions := PromiseRegions(narrativeSpec)
 	if len(regions) != 2 {

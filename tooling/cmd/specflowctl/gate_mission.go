@@ -394,7 +394,7 @@ func buildGateMission(root string, run *gaterun.Run, spec *gaterun.SessionSpec, 
 		{"session", "one independently reviewed batch of coverage keys in a gate run", framework + "/verification_scope.md §Coverage model"},
 		{"check_keys", "the checks this session must report, excluding carried checks", framework + "/verification_scope.md §Session record"},
 		{"read_refs", "the exact evidence files this session may read", framework + "/verification_scope.md §Session record"},
-		{"input surface", "every file a run records as evidence; each cache entry holds the whole-file hash and ordered chunk sequence", framework + "/validation_cache.md §Format"},
+		{"input surface", "every file a run records as evidence; each cache entry holds the whole-file hash", framework + "/validation_cache.md §Format"},
 	}
 	if spec.Kind == gaterun.SessionKindCross {
 		glossary = append(glossary,

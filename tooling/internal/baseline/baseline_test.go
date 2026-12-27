@@ -256,7 +256,7 @@ func TestWriteUnitBaseline_PendingPlaceholderSkipped(t *testing.T) {
 	}
 }
 
-func TestWriteUnitBaseline_ChunksRoundTrip(t *testing.T) {
+func TestWriteUnitBaseline_HashRoundTrip(t *testing.T) {
 	repoRoot := setupRepo(t)
 	writeUnitBaseline(t, repoRoot)
 
@@ -272,8 +272,8 @@ func TestWriteUnitBaseline_ChunksRoundTrip(t *testing.T) {
 				continue
 			}
 			found = true
-			if e.Chunker != contenthash.ChunkerVersion || len(e.Chunks) == 0 {
-				t.Fatalf("expected recorded chunk evidence, got chunker=%q chunks=%d", e.Chunker, len(e.Chunks))
+			if strings.TrimSpace(e.Hash) == "" {
+				t.Fatal("expected a recorded whole-file hash")
 			}
 		}
 	}
@@ -287,16 +287,14 @@ func TestWriteUnitBaseline_ChunksRoundTrip(t *testing.T) {
 	}
 }
 
-// TestCheckUnitBaseline_LocalizesChange pins the drift detail contract: a
-// changed file is reported with the line span of the change, computed from
-// the recorded chunk sequence with the same ordered bidirectional diff the
-// gates use.
-func TestCheckUnitBaseline_LocalizesChange(t *testing.T) {
+// TestCheckUnitBaseline_ReportsChangedFile pins the drift detail contract: a
+// changed file is reported by path.
+func TestCheckUnitBaseline_ReportsChangedFile(t *testing.T) {
 	repoRoot := setupRepo(t)
 	full := filepath.Join(repoRoot, "internal/demo/handler.go")
 	var sb strings.Builder
 	for i := 0; i < 300; i++ {
-		fmt.Fprintf(&sb, "line %03d: some padding content to grow the chunk set beyond one chunk\n", i)
+		fmt.Fprintf(&sb, "line %03d: some padding content\n", i)
 	}
 	if err := os.WriteFile(full, []byte(sb.String()), 0644); err != nil {
 		t.Fatal(err)
@@ -311,17 +309,15 @@ func TestCheckUnitBaseline_LocalizesChange(t *testing.T) {
 	if result.Status != StatusChanged {
 		t.Fatalf("expected CHANGED, got %s: %s", result.Status, result.Details)
 	}
-	if !strings.Contains(result.Details, "handler.go") || !strings.Contains(result.Details, "lines") {
-		t.Fatalf("expected a localized line span in the details, got: %s", result.Details)
+	if !strings.Contains(result.Details, "handler.go") || !strings.Contains(result.Details, "changed") {
+		t.Fatalf("expected the changed file in the details, got: %s", result.Details)
 	}
 }
 
-// TestWriteUnitBaseline_EmptyFileZeroChunks pins that a repository-content
-// file whose content chunks to nothing (a 0-byte placeholder such as
-// .gitkeep) is still recorded with the chunker and an empty chunk list, and
-// that the empty→content transition is localized as an addition rather than
-// falling back to the whole-file hash.
-func TestWriteUnitBaseline_EmptyFileZeroChunks(t *testing.T) {
+// TestWriteUnitBaseline_EmptyFile pins that a repository-content file whose
+// content is empty (a 0-byte placeholder such as .gitkeep) is recorded with its
+// whole-file hash, and a later content change is detected.
+func TestWriteUnitBaseline_EmptyFile(t *testing.T) {
 	repoRoot := setupRepo(t)
 	writeBaselineTestFile(t, repoRoot, "internal/demo/.gitkeep", "")
 	writeUnitBaseline(t, repoRoot)
@@ -339,8 +335,8 @@ func TestWriteUnitBaseline_EmptyFileZeroChunks(t *testing.T) {
 	if end := strings.Index(entry, "      - path: "); end >= 0 {
 		entry = entry[:end]
 	}
-	if !strings.Contains(entry, "chunker:") || !strings.Contains(entry, "chunks:") {
-		t.Fatalf("expected recorded chunk evidence on the empty-file entry:\n%s", entry)
+	if !strings.Contains(entry, "hash:") {
+		t.Fatalf("expected a recorded whole-file hash on the empty-file entry:\n%s", entry)
 	}
 
 	if result := CheckUnitBaseline(repoRoot, "demo"); result.Status != StatusOK {
@@ -349,15 +345,15 @@ func TestWriteUnitBaseline_EmptyFileZeroChunks(t *testing.T) {
 
 	writeBaselineTestFile(t, repoRoot, "internal/demo/.gitkeep", "content now\n")
 	result := CheckUnitBaseline(repoRoot, "demo")
-	if result.Status != StatusChanged || !strings.Contains(result.Details, "lines") {
-		t.Fatalf("expected the empty→content transition to be localized, got %s: %s", result.Status, result.Details)
+	if result.Status != StatusChanged || !strings.Contains(result.Details, ".gitkeep") {
+		t.Fatalf("expected the empty→content transition to be reported, got %s: %s", result.Status, result.Details)
 	}
 }
 
-// TestCheckUnitBaseline_EntryWithoutChunkEvidenceIsStale pins the
-// required-evidence rule: an entry without chunk evidence is stale and reported
-// as drifted, regardless of the stored whole-file hash.
-func TestCheckUnitBaseline_EntryWithoutChunkEvidenceIsStale(t *testing.T) {
+// TestCheckUnitBaseline_HashOnlyEntryValid pins that a baseline entry carrying
+// only its whole-file hash is current-format evidence: it is fresh while the
+// hash matches and stale once the file changes.
+func TestCheckUnitBaseline_HashOnlyEntryValid(t *testing.T) {
 	repoRoot := setupRepo(t)
 	full := filepath.Join(repoRoot, "internal/demo/handler.go")
 	text, err := contenthash.FileText(full)
@@ -369,15 +365,19 @@ func TestCheckUnitBaseline_EntryWithoutChunkEvidenceIsStale(t *testing.T) {
 		t.Fatal(err)
 	}
 	yaml := fmt.Sprintf("kind: unit\nname: demo\ntimestamp: 2026-08-09T00:00:00Z\nsurfaces:\n  - path: %q\n    entries:\n      - path: %q\n        hash: %q\n",
-		"internal/demo", "internal/demo/handler.go", contenthash.FileHashText(text))
+		"internal/demo/handler.go", "internal/demo/handler.go", contenthash.FileHashText(text))
 	if err := os.WriteFile(basePath, []byte(yaml), 0644); err != nil {
 		t.Fatal(err)
 	}
 	result := CheckUnitBaseline(repoRoot, "demo")
-	if result.Status != StatusChanged {
-		t.Fatalf("expected CHANGED for an entry without chunk evidence, got %s: %s", result.Status, result.Details)
+	if result.Status != StatusOK {
+		t.Fatalf("expected OK for a matching hash-only entry, got %s: %s", result.Status, result.Details)
 	}
-	if !strings.Contains(result.Details, "no chunk evidence recorded") {
-		t.Fatalf("expected the chunk-evidence wording in the details, got: %s", result.Details)
+	if err := os.WriteFile(full, []byte(string(text)+"\n// changed\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	result = CheckUnitBaseline(repoRoot, "demo")
+	if result.Status != StatusChanged {
+		t.Fatalf("expected CHANGED after content change, got %s: %s", result.Status, result.Details)
 	}
 }

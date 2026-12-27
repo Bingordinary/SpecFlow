@@ -412,19 +412,7 @@ func writeRuleValidateCache(t *testing.T, repoRoot, ruleID string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text, err := contenthash.FileText(rulePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	records := contenthash.ChunkRecords(text)
-	var chunks strings.Builder
-	if len(records) > 0 {
-		chunks.WriteString("    chunker: " + contenthash.ChunkerVersion + "\n    chunks:\n")
-	}
-	for _, c := range records {
-		fmt.Fprintf(&chunks, "      - cid: \"%s\"\n        start: %d\n        end: %d\n", c.CID, c.StartLine, c.EndLine)
-	}
-	cache := "---\ncommand: validate\nstandard: " + fixtureStandard(t, repoRoot) + "\nrule: " + ruleID + "\nmode: full\nresult: pass\ntarget: candidate\ntimestamp: \"2026-07-31T10:00:00Z\"\nfiles:\n  - path: docs/specs/rules/candidate/" + ruleID + ".md\n    hash: sha256:" + ruleHash + "\n" + chunks.String() + "---\n"
+	cache := "---\ncommand: validate\nstandard: " + fixtureStandard(t, repoRoot) + "\nrule: " + ruleID + "\nmode: full\nresult: pass\ntarget: candidate\ntimestamp: \"2026-07-31T10:00:00Z\"\nfiles:\n  - path: docs/specs/rules/candidate/" + ruleID + ".md\n    hash: sha256:" + ruleHash + "\n---\n"
 	if err := os.WriteFile(filepath.Join(cacheDir, "validate_result.md"), []byte(cache), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -1071,7 +1059,7 @@ func TestPromoteUnit_WritesBaseline(t *testing.T) {
 
 	// Verify pass cache for the code surface. The baseline no longer copies
 	// verify-time dependency declarations: promote computes each surface
-	// file's whole-file hash and ordered chunk sequence itself.
+	// file's whole-file hash itself.
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/demo")
 	if err := os.MkdirAll(cacheDir, 0755); err != nil {
 		t.Fatal(err)
@@ -1092,8 +1080,11 @@ func TestPromoteUnit_WritesBaseline(t *testing.T) {
 	if err != nil {
 		t.Fatalf("baseline not written: %v", err)
 	}
-	if !strings.Contains(string(data), "chunker:") || !strings.Contains(string(data), "chunks:") {
-		t.Fatalf("baseline missing chunk evidence:\n%s", data)
+	if !strings.Contains(string(data), "hash:") {
+		t.Fatalf("baseline missing whole-file hashes:\n%s", data)
+	}
+	if strings.Contains(string(data), "chunker:") || strings.Contains(string(data), "chunks:") {
+		t.Fatalf("baseline must record whole-file hashes only:\n%s", data)
 	}
 }
 

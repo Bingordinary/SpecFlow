@@ -5,14 +5,14 @@
 // Cache files for units live under docs/specs/meta/validation/unit/{name}/.
 // Cache files for rules live under docs/specs/meta/validation/rule/{id}/.
 // They record:
-//   - Which files were checked (paths + whole-file hash + ordered chunk sequence)
+//   - Which files were checked (paths + whole-file hash)
 //   - Whether the check passed (pass)
 //   - When the check was run
 //
 // specflowctl promote reads both caches and re-hashes every listed file: any
-// content change stales the recorded evidence. The ordered chunk sequence
-// localizes the change for the mechanical delta plan (gate-plan --mode
-// delta/repair); it never decides skip scope.
+// content change stales the recorded evidence. Validate delta scope comes from
+// the recorded structural region identities in the judgment state; the file
+// list is whole-file freshness evidence only.
 package validationcache
 
 import (
@@ -158,23 +158,13 @@ type cacheFile struct {
 	Files           []cacheFileEntry
 }
 
-// cacheFileEntry is one file in a cache's files list: its whole-file hash and
-// ordered chunk sequence with line positions (the baseline side of the change
-// diff), plus its per-check markers. Checks lists the judgment keys attached
-// to this entry (alignment lens coverage and failure-record statuses).
+// cacheFileEntry is one file in a cache's files list: its whole-file hash plus
+// its per-check markers. Checks lists the judgment keys attached to this entry
+// (alignment lens coverage and failure-record statuses).
 type cacheFileEntry struct {
-	Path    string                    `yaml:"path"`
-	Hash    string                    `yaml:"hash"`
-	Checks  []checkEntry              `yaml:"checks,omitempty"`
-	Chunker string                    `yaml:"chunker,omitempty"`
-	Chunks  []contenthash.ChunkRecord `yaml:"chunks,omitempty"`
-	// chunkEvidenceSeen records whether the entry's `chunks:` evidence block
-	// was present in the cache text. The current format requires every entry
-	// to record its chunk evidence; a recorded block whose chunk list is empty
-	// is valid evidence (the entry's content chunks to nothing — an empty or
-	// newline-only file), while a missing block is not. This is parser state
-	// about the cache text, never a serialized field.
-	chunkEvidenceSeen bool `yaml:"-"`
+	Path   string       `yaml:"path"`
+	Hash   string       `yaml:"hash"`
+	Checks []checkEntry `yaml:"checks,omitempty"`
 }
 
 // checkEntry is one check marker inside a files entry: the check key, its
@@ -584,23 +574,13 @@ func failureRecordStaleReason(staleReason, command string, cache *cacheFile) str
 }
 
 // FileEntry is the full content of one cache `files` entry: the whole-file
-// hash and the ordered chunk sequence of one input-surface file at write
-// time, plus the per-check markers attached to the entry (lens coverage and
-// failure-record statuses). Hash and chunks are computed by the tooling
-// (contenthash), never supplied by the agent.
+// hash of one input-surface file at write time, plus the per-check markers
+// attached to the entry (lens coverage and failure-record statuses). Hash is
+// computed by the tooling (contenthash), never supplied by the agent.
 type FileEntry struct {
 	Path   string       `json:"path"`
 	Hash   string       `json:"hash,omitempty"`
 	Checks []CheckEntry `json:"checks,omitempty"`
-	// Chunker identifies the chunking algorithm that produced Chunks; a
-	// mismatch invalidates the entry (chunk sequences are only comparable
-	// across the same chunker).
-	Chunker string `json:"chunker,omitempty"`
-	// Chunks is the ordered content-defined chunk sequence of the file at
-	// write time, with line positions. It is the baseline side of the delta
-	// change diff (contenthash.DiffChunks) — the reviewer's "what changed"
-	// report. It never decides skip scope.
-	Chunks []contenthash.ChunkRecord `json:"chunks,omitempty"`
 }
 
 // CheckEntry is one per-check marker inside a files entry: the check key, its
@@ -615,8 +595,7 @@ type CheckEntry struct {
 
 // CacheWrite is the internal gate-finalize rendering bundle. gate-finalize
 // derives the judgment fields from accepted session artifacts and computes the
-// whole-file hash and ordered chunk sequence recorded for each Entries file
-// from the run's input surface.
+// whole-file hash recorded for each Entries file from the run's input surface.
 type CacheWrite struct {
 	Command  string
 	Unit     string
@@ -924,15 +903,6 @@ func renderCacheFrontmatter(w CacheWrite, targetName string) (string, error) {
 		if e.Hash != "" {
 			fmt.Fprintf(&b, "    hash: sha256:%s\n", normalizeHash(e.Hash))
 		}
-		if e.Chunker != "" {
-			fmt.Fprintf(&b, "    chunker: %s\n", e.Chunker)
-			b.WriteString("    chunks:\n")
-			for _, c := range e.Chunks {
-				fmt.Fprintf(&b, "      - cid: %s\n", c.CID)
-				fmt.Fprintf(&b, "        start: %d\n", c.StartLine)
-				fmt.Fprintf(&b, "        end: %d\n", c.EndLine)
-			}
-		}
 		if len(e.Checks) > 0 {
 			b.WriteString("    checks:\n")
 			for _, c := range e.Checks {
@@ -1193,8 +1163,8 @@ func rewriteInvalidatedChecks(content string, keys []string) (string, error) {
 	return strings.Join(out, "\n"), nil
 }
 
-// RefreshEvidence reads the entry's current content and replaces its hash and
-// chunk evidence, resolving the entry's declared path (physical or logical).
+// RefreshEvidence reads the entry's current content and replaces its hash,
+// resolving the entry's declared path (physical or logical).
 func RefreshEvidence(repoRoot string, entry *FileEntry) error {
 	abs := resolveEntryPath(repoRoot, entry.Path)
 	if abs == "" {
@@ -1206,16 +1176,14 @@ func RefreshEvidence(repoRoot string, entry *FileEntry) error {
 	}
 	text := specpaths.NormalizeText(string(data))
 	entry.Hash = contenthash.FileHashText(text)
-	entry.Chunker = contenthash.ChunkerVersion
-	entry.Chunks = contenthash.ChunkRecords(text)
 	return nil
 }
 
 // BuildEvidenceEntry assembles one cache entry from current bytes: resolves
 // declared (a physical path or a logical repository reference), then records
-// the whole-file hash and ordered chunk sequence. A logical reference that
-// resolves to no applicable file — or a file that does not exist — yields
-// (nil, nil); the caller binds existing entries to the plan-time snapshot.
+// the whole-file hash. A logical reference that resolves to no applicable
+// file — or a file that does not exist — yields (nil, nil); the caller binds
+// existing entries to the plan-time snapshot.
 func BuildEvidenceEntry(repoRoot, declared string) (*FileEntry, error) {
 	abs := resolveEntryPath(repoRoot, declared)
 	if abs == "" {
@@ -1858,7 +1826,6 @@ func parseCache(data []byte) (*cacheFile, error) {
 	var currentCheck *checkEntry
 	inFilesBlock := false
 	inChecksBlock := false
-	inChunksBlock := false
 	inInvalidatedChecks := false
 	invalidatedChecksSeen := false
 	inPromisePins := false
@@ -1946,7 +1913,6 @@ func parseCache(data []byte) (*cacheFile, error) {
 		if trimmed == "files:" {
 			inFilesBlock = true
 			inChecksBlock = false
-			inChunksBlock = false
 			continue
 		}
 
@@ -1954,59 +1920,10 @@ func parseCache(data []byte) (*cacheFile, error) {
 			if strings.HasPrefix(trimmed, "- path:") {
 				// New entry
 				inChecksBlock = false
-				inChunksBlock = false
 				currentCheck = nil
 				path := unquoteScalar(strings.TrimPrefix(trimmed, "- path:"))
 				currentEntry = &cacheFileEntry{Path: path}
 				cache.Files = append(cache.Files, *currentEntry)
-				continue
-			}
-			if inChunksBlock {
-				if strings.HasPrefix(trimmed, "- cid:") {
-					cid := unquoteScalar(strings.TrimPrefix(trimmed, "- cid:"))
-					if cid == "" {
-						return nil, fmt.Errorf("cache file has an empty chunk `cid`")
-					}
-					currentEntry.Chunks = append(currentEntry.Chunks, contenthash.ChunkRecord{CID: cid})
-					cache.Files[len(cache.Files)-1] = *currentEntry
-					continue
-				}
-				if strings.HasPrefix(trimmed, "start:") {
-					start, err := strconv.Atoi(unquoteScalar(strings.TrimPrefix(trimmed, "start:")))
-					if err != nil {
-						return nil, fmt.Errorf("cache file has invalid chunk `start` value %q", trimmed)
-					}
-					if len(currentEntry.Chunks) > 0 {
-						currentEntry.Chunks[len(currentEntry.Chunks)-1].StartLine = start
-					}
-					cache.Files[len(cache.Files)-1] = *currentEntry
-					continue
-				}
-				if strings.HasPrefix(trimmed, "end:") {
-					end, err := strconv.Atoi(unquoteScalar(strings.TrimPrefix(trimmed, "end:")))
-					if err != nil {
-						return nil, fmt.Errorf("cache file has invalid chunk `end` value %q", trimmed)
-					}
-					if len(currentEntry.Chunks) > 0 {
-						currentEntry.Chunks[len(currentEntry.Chunks)-1].EndLine = end
-					}
-					cache.Files[len(cache.Files)-1] = *currentEntry
-					continue
-				}
-				inChunksBlock = false
-			}
-			if trimmed == "chunks:" {
-				inChunksBlock = true
-				inChecksBlock = false
-				if currentEntry != nil {
-					currentEntry.chunkEvidenceSeen = true
-					cache.Files[len(cache.Files)-1] = *currentEntry
-				}
-				continue
-			}
-			if strings.HasPrefix(trimmed, "chunker:") && currentEntry != nil {
-				currentEntry.Chunker = unquoteScalar(strings.TrimPrefix(trimmed, "chunker:"))
-				cache.Files[len(cache.Files)-1] = *currentEntry
 				continue
 			}
 			if inChecksBlock && strings.HasPrefix(trimmed, "- check:") {
@@ -2147,24 +2064,6 @@ func parseCache(data []byte) (*cacheFile, error) {
 			if i > 0 && cache.InvalidatedChecks[i-1] >= key {
 				return nil, fmt.Errorf("cache file `invalidated_checks` must be sorted and duplicate-free")
 			}
-		}
-	}
-
-	// A cache is usable only when it carries the evidence the current format
-	// is built on: every `files` entry records the chunk sequence
-	// (`chunker` + `chunks`) computed at write time. This is a required part
-	// of the format, not optional decoration: without it the entry cannot
-	// participate in the current freshness and delta contract. The
-	// chunker intentionally produces no chunk for content that normalizes to
-	// nothing (an empty or newline-only file), so a recorded block whose list
-	// is empty is valid evidence — the requirement is the recorded block, not
-	// a non-empty list. A cache missing the block — a partial write,
-	// corruption — lacks required recorded evidence. Callers that read an
-	// existing cache treat this as "no usable cache" and fall back to the full
-	// command; callers that validate a freshly rendered candidate fail hard.
-	for _, e := range cache.Files {
-		if e.Chunker != contenthash.ChunkerVersion || !e.chunkEvidenceSeen {
-			return nil, fmt.Errorf("cache entry %q carries no comparable chunk evidence", e.Path)
 		}
 	}
 
@@ -2372,7 +2271,7 @@ func projectRuleConfirmation(content string, cache *cacheFile, ruleID string) (s
 	add := func(source cacheFileEntry, path string) {
 		e := byPath[path]
 		if e == nil {
-			e = &FileEntry{Path: path, Hash: source.Hash, Chunker: source.Chunker, Chunks: append([]contenthash.ChunkRecord(nil), source.Chunks...)}
+			e = &FileEntry{Path: path, Hash: source.Hash}
 			byPath[path] = e
 			order = append(order, path)
 		}
@@ -2669,7 +2568,7 @@ func ReadGateBaseline(repoRoot, targetKind, targetName, command string) (*GateBa
 	baseline.Judgments = extractJudgments(string(data))
 	seen := map[string]bool{}
 	for _, e := range cache.Files {
-		entry := FileEntry{Path: e.Path, Hash: e.Hash, Chunker: e.Chunker, Chunks: append([]contenthash.ChunkRecord(nil), e.Chunks...)}
+		entry := FileEntry{Path: e.Path, Hash: e.Hash}
 		for _, c := range e.Checks {
 			entry.Checks = append(entry.Checks, CheckEntry{Check: c.Check, Status: c.Status, Lens: c.Lens})
 			baseline.HasChecks = true

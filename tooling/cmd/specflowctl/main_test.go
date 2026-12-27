@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/contenthash"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validatekeys"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validationcache"
 )
@@ -83,22 +82,12 @@ func writePromoteVerifyCache(t *testing.T, repoRoot, unit, specRel, codeRel, res
 
 }
 
-// cacheDeps renders the recorded chunk evidence block for a cache file entry.
+// cacheDeps renders the per-entry evidence block for a cache file entry. The
+// current cache format records only the whole-file hash line, so this is
+// empty.
 func cacheDeps(t *testing.T, path string) string {
 	t.Helper()
-	text, err := contenthash.FileText(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	records := contenthash.ChunkRecords(text)
-	var b strings.Builder
-	if len(records) > 0 {
-		b.WriteString("    chunker: " + contenthash.ChunkerVersion + "\n    chunks:\n")
-	}
-	for _, c := range records {
-		fmt.Fprintf(&b, "      - cid: %q\n        start: %d\n        end: %d\n", c.CID, c.StartLine, c.EndLine)
-	}
-	return b.String()
+	return ""
 }
 
 func TestNextCLI(t *testing.T) {

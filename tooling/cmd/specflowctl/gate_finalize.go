@@ -19,6 +19,7 @@ import (
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/judgments"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/specpaths"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/specvalidation"
+	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validatekeys"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validationcache"
 )
 
@@ -313,6 +314,7 @@ func finalizeGateRun(absRoot, runID, now string, stdout io.Writer) error {
 		LogicalStatus:        outcome.EffectiveStatus,
 		Findings:             outcome.Findings,
 		ValidateObjects:      run.ValidateObjects,
+		ReadDigests:          validateReadDigests(absRoot, run),
 		FilePresence:         validateFilePresence(absRoot, run),
 		SynthesisDigest:      outcome.SynthesisDigest,
 		SynthesisEvidence:    synthesisPins,
@@ -919,6 +921,75 @@ func validateConsumedDigests(absRoot string, run *gaterun.Run, spec *gaterun.Ses
 	return nil
 }
 
+// validateReadDigests records the content identity of every named structural
+// read ref the unit validate catalog uses (sections, acceptance items,
+// promises, evidence-record sections), computed from the bytes the run judged.
+// A read region that cannot be bound to the plan-time snapshot — the file
+// drifted mid-run, disappeared, or does not parse — is left out of the map;
+// the next delta planner treats a missing identity as changed and re-runs its
+// objects (fail closed). The map only carries refs the current catalog reads.
+func validateReadDigests(absRoot string, run *gaterun.Run) map[string]string {
+	if run.Gate != gaterun.GateValidate || run.TargetKind != gaterun.TargetKindUnit || len(run.OwnSpecFiles) == 0 {
+		return nil
+	}
+	allowed := map[string]bool{}
+	for _, object := range run.ValidateObjects {
+		for _, read := range object.Reads {
+			allowed[read] = true
+		}
+	}
+	mainPath := run.OwnSpecFiles[0]
+	mainData, err := os.ReadFile(filepath.Join(absRoot, filepath.FromSlash(mainPath)))
+	if err != nil || !snapshotHashMatches(run, absRoot, mainPath, mainData) {
+		return nil
+	}
+	graph, err := validatekeys.Parse(run.TargetName, specpaths.NormalizeText(string(mainData)))
+	if err != nil {
+		return nil
+	}
+	var evidenceText string
+	var evidenceSections []validatekeys.EvidenceSection
+	for _, path := range run.OwnSpecFiles[1:] {
+		clean := filepath.ToSlash(path)
+		if !strings.Contains(clean, "/evidence/") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(absRoot, filepath.FromSlash(path)))
+		if err != nil || !snapshotHashMatches(run, absRoot, path, data) {
+			continue
+		}
+		base := strings.TrimSuffix(filepath.Base(clean), ".md")
+		sections, err := validatekeys.ParseEvidenceRecord(base, specpaths.NormalizeText(string(data)), graph)
+		if err != nil {
+			continue
+		}
+		evidenceText = specpaths.NormalizeText(string(data))
+		evidenceSections = sections
+		break
+	}
+	digests := validatekeys.RegionReadDigests(string(mainData), graph, evidenceText, evidenceSections)
+	out := map[string]string{}
+	for ref, cid := range digests {
+		if allowed[ref] {
+			out[ref] = cid
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// snapshotHashMatches reports whether the file's current bytes still carry the
+// plan-time snapshot hash for the declared path.
+func snapshotHashMatches(run *gaterun.Run, absRoot, declared string, data []byte) bool {
+	hash, ok := run.SnapshotHash(absRoot, declared)
+	if !ok || hash == "" {
+		return false
+	}
+	return strings.TrimPrefix(hash, "sha256:") == strings.TrimPrefix(specpaths.HashText(data), "sha256:")
+}
+
 // validateFilePresence records, for every `file:` ref the validate catalog
 // declares, whether the path existed at finalize. Check 6 and Check 9 read
 // file existence; a later add/remove must invalidate those objects even when
@@ -1433,10 +1504,9 @@ func (s *runSalvage) invalidatedChecks(absRoot string, run *gaterun.Run) []strin
 // bind re-binds every drifted evidence entry to its plan-time snapshot hash.
 // The judgments were made against the snapshot bytes, so the cache records
 // exactly what was judged; the whole-file freshness comparison then reports
-// the drifted files stale until repair rewrites the evidence. The chunk
-// sequence is recorded empty (a valid recorded block): the plan-time chunking
-// is gone with the bytes, so the change cannot be localized — the next change
-// report shows the file as changed without a line-level diff.
+// the drifted files stale until repair rewrites the evidence. The next change
+// report shows the file as changed; the salvage invalidations force every
+// judgment that read it to re-run.
 func (s *runSalvage) bind(absRoot string, run *gaterun.Run, entries []validationcache.FileEntry) error {
 	for i := range entries {
 		if !s.drift[gaterun.CanonicalDeclPath(absRoot, entries[i].Path)] {
@@ -1453,7 +1523,6 @@ func (s *runSalvage) bind(absRoot string, run *gaterun.Run, entries []validation
 			return fmt.Errorf("salvage: drifted evidence %s has no plan-time snapshot hash", entries[i].Path)
 		}
 		entries[i].Hash = hash
-		entries[i].Chunks = nil
 	}
 	return nil
 }
@@ -1469,14 +1538,13 @@ func evidenceDriftPath(divergence string) (string, bool) {
 }
 
 // assembleEntries builds the cache files list from the run's input surface.
-// Every entry records the whole-file hash and the ordered chunk sequence of
-// one surface file, computed from current bytes and bound to the plan-time
-// snapshot by the caller. Checks are markers attached to the file that owns
-// them — validate/verify judgment keys on the target's own main file, code
-// checks on their file, carried checks on the target's own main file — with
-// the lens tag and, for failure records, the status. There is no per-check
-// dependency attribution: the entry set IS the input surface
-// (framework/validation_cache.md §Format).
+// Every entry records the whole-file hash of one surface file, computed from
+// current bytes and bound to the plan-time snapshot by the caller. Checks are
+// markers attached to the file that owns them — validate/verify judgment keys
+// on the target's own main file, code checks on their file, carried checks on
+// the target's own main file — with the lens tag and, for failure records, the
+// status. There is no per-check dependency attribution: the entry set IS the
+// input surface (framework/validation_cache.md §Format).
 func assembleEntries(absRoot string, run *gaterun.Run) ([]validationcache.FileEntry, error) {
 	surface := append([]string{gaterun.TargetMainFile(run)}, run.OwnSpecFiles...)
 	surface = append(surface, gaterun.InputSurface(absRoot, run)...)
@@ -1504,15 +1572,14 @@ func assembleEntries(absRoot string, run *gaterun.Run) ([]validationcache.FileEn
 			}
 			// The declaration's file is gone (a mid-run removal). The cache's
 			// files list is the plan-time input surface, so the entry keeps
-			// its plan-time identity with an empty chunk sequence: the change
-			// cannot be localized, and the salvage invalidations force every
+			// its plan-time identity: the salvage invalidations force every
 			// judgment that read the file to re-run. A declaration outside the
 			// snapshot still fails closed.
 			hash, ok := run.SnapshotHash(absRoot, ref)
 			if !ok || hash == "" {
 				return nil, fmt.Errorf("no evidence record for %q — the path is not in the plan-time input surface", ref)
 			}
-			entry = &validationcache.FileEntry{Path: ref, Hash: hash, Chunker: contenthash.ChunkerVersion}
+			entry = &validationcache.FileEntry{Path: ref, Hash: hash}
 		}
 		a := &agg{entry: *entry}
 		aggByAbs[abs] = a
@@ -1732,8 +1799,8 @@ func writeGateFinalizeUsage(w io.Writer) {
 	fmt.Fprintln(w, "(the input surface itself changed) discards the run. A run that requires a final synthesis")
 	fmt.Fprintln(w, "(assigned relationships, blocking P0/P1 findings, or a moved synthesis standard)")
 	fmt.Fprintln(w, "must carry its accepted `cross` session; any other run finalizes directly. The tooling assembles one")
-	fmt.Fprintln(w, "files entry per run input-surface file (whole-file hash + ordered chunk")
-	fmt.Fprintln(w, "sequence), attaches each check's lens and failure status, derives the")
+	fmt.Fprintln(w, "files entry per run input-surface file (whole-file hash), attaches each")
+	fmt.Fprintln(w, "check's lens and failure status, derives the")
 	fmt.Fprintln(w, "failure-record status map mechanically, then re-reads and runs the gate's own")
 	fmt.Fprintln(w, "freshness chain (pass → FRESH, failure record → BLOCKED, salvage → STALE;")
 	fmt.Fprintln(w, "validate@ additionally checks evidence coverage). Result, blocking, severity")

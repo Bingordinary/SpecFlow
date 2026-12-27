@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/clauses"
-	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/contenthash"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/judgments"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/specpaths"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/specvalidation"
@@ -87,9 +86,9 @@ func TestCheckVerifyIgnoresInputOnlyFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	cacheContent := "---\ncommand: verify\nunit: test\nmode: full\nresult: pass\ntarget: candidate\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n" +
-		"  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n    checks:\n      - check: \"" + key + "\"\n        lens: alignment\n" +
-		"  - path: src/dep.go\n    hash: sha256:" + depHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" +
-		"  - path: src/input_only.go\n    hash: sha256:" + inputHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" +
+		"  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n    checks:\n      - check: \"" + key + "\"\n        lens: alignment\n" +
+		"  - path: src/dep.go\n    hash: sha256:" + depHash + "\n" +
+		"  - path: src/input_only.go\n    hash: sha256:" + inputHash + "\n" +
 		"---\nAll items aligned.\n" +
 		"<!-- GATE_JUDGMENTS_BEGIN\n" + string(state) + "\nGATE_JUDGMENTS_END -->\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "verify_result.md"), []byte(cacheContent), 0644); err != nil {
@@ -189,9 +188,9 @@ func TestUncoveredChangedFilesReportsChangedUnpinnedEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	cacheContent := "---\ncommand: verify\nunit: test\nmode: full\nresult: pass\ntarget: candidate\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n" +
-		"  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n    checks:\n      - check: \"" + key + "\"\n        lens: alignment\n" +
-		"  - path: src/dep.go\n    hash: sha256:" + depHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" +
-		"  - path: src/input_only.go\n    hash: sha256:" + inputHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" +
+		"  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n    checks:\n      - check: \"" + key + "\"\n        lens: alignment\n" +
+		"  - path: src/dep.go\n    hash: sha256:" + depHash + "\n" +
+		"  - path: src/input_only.go\n    hash: sha256:" + inputHash + "\n" +
 		"---\nAll items aligned.\n" +
 		"<!-- GATE_JUDGMENTS_BEGIN\n" + string(state) + "\nGATE_JUDGMENTS_END -->\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "verify_result.md"), []byte(cacheContent), 0644); err != nil {
@@ -291,9 +290,9 @@ func TestUncoveredChangedFilesExcludesSynthesisEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	cacheContent := "---\ncommand: verify\nunit: test\nmode: full\nresult: pass\ntarget: candidate\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n" +
-		"  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n    checks:\n      - check: \"" + key + "\"\n        lens: alignment\n" +
-		"  - path: src/dep.go\n    hash: sha256:" + depHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" +
-		"  - path: src/input_only.go\n    hash: sha256:" + evidenceHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" +
+		"  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n    checks:\n      - check: \"" + key + "\"\n        lens: alignment\n" +
+		"  - path: src/dep.go\n    hash: sha256:" + depHash + "\n" +
+		"  - path: src/input_only.go\n    hash: sha256:" + evidenceHash + "\n" +
 		"---\nAll items aligned.\n" +
 		"<!-- GATE_JUDGMENTS_BEGIN\n" + string(state) + "\nGATE_JUDGMENTS_END -->\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "verify_result.md"), []byte(cacheContent), 0644); err != nil {
@@ -337,7 +336,7 @@ func TestCheckValidate(t *testing.T) {
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/test")
 	os.MkdirAll(cacheDir, 0755)
 
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "---\nAll checks passed.\n"
+	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n" + "---\nAll checks passed.\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -401,7 +400,7 @@ func TestCheckValidateStalesOnNewEvidenceRecord(t *testing.T) {
 	}
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/test")
 	os.MkdirAll(cacheDir, 0755)
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n---\nAll checks passed.\n"
+	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n---\nAll checks passed.\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -605,7 +604,7 @@ func TestCheckValidateStalesOnNewGlobalRule(t *testing.T) {
 	}
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/test")
 	os.MkdirAll(cacheDir, 0755)
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n---\nAll checks passed.\n"
+	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n---\nAll checks passed.\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -642,7 +641,7 @@ func TestCheckValidateStale(t *testing.T) {
 	os.MkdirAll(cacheDir, 0755)
 
 	// Write cache with WRONG dependency CID (deliberately stale)
-	staleCache := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:0000000000000000000000000000000000000000000000000000000000000000\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "---\n"
+	staleCache := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:0000000000000000000000000000000000000000000000000000000000000000\n" + "---\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(staleCache), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -932,55 +931,15 @@ func TestCheckValidateFailureRecordWithPinsStaysBlocked(t *testing.T) {
 	}
 }
 
-// TestCheckValidateRejectsCacheWithoutChunkEvidence pins that a cache without
-// the required chunk evidence is rejected by the freshness chain that `fresh`
-// and `promote` use, so only a full run rebuilds it. Unknown fields such as the
-// `deps:` lines are ignored; the missing chunk evidence is what makes the cache
-// unusable as a baseline.
-func TestCheckValidateRejectsCacheWithoutChunkEvidence(t *testing.T) {
-	repoRoot := t.TempDir()
-
-	candidateDir := filepath.Join(repoRoot, "docs/specs/units/candidate")
-	os.MkdirAll(candidateDir, 0755)
-
-	specPath := filepath.Join(candidateDir, "unit_test.md")
-	if err := writeCacheFixtureFile(t, specPath, []byte("---\nid: test\nrule_refs: none\n---\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	specHash, err := fileHash(specPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/test")
-	os.MkdirAll(cacheDir, 0755)
-
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n    deps:\n      - region:legacy\n---\nAll checks passed.\n"
-	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	result, err := CheckValidate(repoRoot, "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Fresh || result.Category != CategoryStale {
-		t.Fatalf("expected the cache without chunk evidence to fail closed as STALE, got fresh=%t category=%s", result.Fresh, result.Category)
-	}
-	if !strings.Contains(result.Reason, "chunk evidence") {
-		t.Fatalf("expected the missing-chunk-evidence reason, got: %s", result.Reason)
-	}
-}
-
-// TestReadGateBaselineTreatsUnusableCacheAsAbsent pins that an existing cache
-// without the required chunk evidence is not returned as a baseline: it
-// degrades to Exists=false with a reason, so every reader falls back to the
-// full command instead of aborting.
+// TestReadGateBaselineTreatsUnusableCacheAsAbsent pins that an existing but
+// unreadable cache is not returned as a baseline: it degrades to Exists=false
+// with a reason, so every reader falls back to the full command instead of
+// aborting.
 func TestReadGateBaselineTreatsUnusableCacheAsAbsent(t *testing.T) {
 	repoRoot := t.TempDir()
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/test")
 	os.MkdirAll(cacheDir, 0755)
-	unusable := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:abc\n---\n"
+	unusable := "---\ncommand: validate\nunit: test\n"
 	writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(unusable), 0644)
 
 	baseline, err := ReadGateBaseline(repoRoot, "unit", "test", "validate")
@@ -990,51 +949,8 @@ func TestReadGateBaselineTreatsUnusableCacheAsAbsent(t *testing.T) {
 	if baseline.Exists {
 		t.Fatal("an unusable cache must not be returned as an existing baseline")
 	}
-	if !strings.Contains(baseline.UnusableReason, "chunk evidence") {
+	if !strings.Contains(baseline.UnusableReason, "cannot be read as a baseline") {
 		t.Fatalf("expected the unusable reason, got %q", baseline.UnusableReason)
-	}
-}
-
-// TestDeriveChangeReportReportsContradictoryEvidence pins that a cache whose
-// recorded whole-file hash disagrees with its own (matching) chunk sequence is
-// reported as inconsistent rather than localized: the entry's evidence
-// contradicts itself, so a delta/repair run must refuse it and a full run must
-// not carry the standing conclusions mechanically. Chunk evidence is required
-// in every entry, so this is the only remaining unlocalizable state.
-func TestDeriveChangeReportReportsContradictoryEvidence(t *testing.T) {
-	repoRoot := t.TempDir()
-	specRel := "docs/specs/units/candidate/unit_test.md"
-	specPath := filepath.Join(repoRoot, filepath.FromSlash(specRel))
-	if err := os.MkdirAll(filepath.Dir(specPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(specPath, []byte("---\nid: test\n---\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	entry, err := BuildEvidenceEntry(repoRoot, specRel)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Corrupt only the whole-file hash; the chunk sequence still matches the
-	// current content, so the recorded evidence contradicts itself.
-	entry.Hash = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-	if _, err := WriteCache(repoRoot, "unit", "test", CacheWrite{
-		Command:   "validate",
-		Unit:      "test",
-		Mode:      "full",
-		Result:    "pass",
-		Timestamp: "2026-06-30T10:00:00Z",
-		Entries:   []FileEntry{*entry},
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	report, err := DeriveChangeReport(repoRoot, "unit", "test", "validate")
-	if err != nil {
-		t.Fatalf("derivation must not error: %v", err)
-	}
-	if got := report.Inconsistent(); len(got) != 1 || got[0] != specRel {
-		t.Fatalf("expected the contradictory entry reported inconsistent, got %v (%+v)", got, report.Entries)
 	}
 }
 
@@ -1106,8 +1022,8 @@ func TestDeriveChangeReportAddsNewRequiredInputs(t *testing.T) {
 // them are retained rather than silently dropped.
 func TestParseCacheIgnoresExtrasInPlace(t *testing.T) {
 	content := "---\ncommand: validate\nunit: test\nmode: full\nresult: pass\nfiles:\n" +
-		"  - path: a.md\n    hash: sha256:aaa\n    deps:\n      - region:legacy\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:c1\n        start: 1\n        end: 2\n" +
-		"  - path: b.md\n    hash: sha256:bbb\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:c2\n        start: 1\n        end: 2\n" +
+		"  - path: a.md\n    hash: sha256:aaa\n    deps:\n      - region:legacy\n    unknown_field: keep\n" +
+		"  - path: b.md\n    hash: sha256:bbb\n    another_extra: ok\n" +
 		"---\n"
 	cache, err := parseCache([]byte(content))
 	if err != nil {
@@ -1141,7 +1057,7 @@ func TestCheckValidateDeltaBasis(t *testing.T) {
 	// A delta-basis cache carries no review record: its carried conclusions are
 	// justified by the recorded content, and the mechanical plan produces this
 	// basis only when that content was unchanged.
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\nbasis: delta\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "---\nAll checks passed (incremental re-run).\n"
+	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\nbasis: delta\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n" + "---\nAll checks passed (incremental re-run).\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -1254,7 +1170,7 @@ func TestCheckVerify(t *testing.T) {
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/test")
 	os.MkdirAll(cacheDir, 0755)
 
-	cacheContent := "---\ncommand: verify\nunit: test\nmode: full\nresult: pass\ntarget: candidate\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "  - path: src/handler.go\n    hash: sha256:" + srcHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "---\nAll items aligned.\n"
+	cacheContent := "---\ncommand: verify\nunit: test\nmode: full\nresult: pass\ntarget: candidate\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n" + "  - path: src/handler.go\n    hash: sha256:" + srcHash + "\n" + "---\nAll items aligned.\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "verify_result.md"), []byte(cacheContent), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -1286,7 +1202,7 @@ func TestCheckValidateMissingMode(t *testing.T) {
 	os.MkdirAll(cacheDir, 0755)
 
 	// Validate cache with no mode field: cannot prove a full run, must fail closed
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n---\nCheck passed.\n"
+	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n---\nCheck passed.\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -1327,7 +1243,7 @@ func TestCheckVerifyInvalidMode(t *testing.T) {
 	os.MkdirAll(cacheDir, 0755)
 
 	// Verify cache with an invalid mode value: must fail closed
-	cacheContent := "---\ncommand: verify\nunit: test\nmode: partial\nresult: pass\ntarget: candidate\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n  - path: src/handler.go\n    hash: sha256:" + srcHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n---\nPartial run.\n"
+	cacheContent := "---\ncommand: verify\nunit: test\nmode: partial\nresult: pass\ntarget: candidate\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n  - path: src/handler.go\n    hash: sha256:" + srcHash + "\n---\nPartial run.\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "verify_result.md"), []byte(cacheContent), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -1368,7 +1284,7 @@ func TestCheckVerifyNonBlockingFindings(t *testing.T) {
 	os.MkdirAll(cacheDir, 0755)
 
 	// Full-mode verify cache with only P2/P3 findings: non-blocking, must pass
-	cacheContent := "---\ncommand: verify\nunit: test\nmode: full\nresult: pass\ntarget: candidate\nblocking: false\np2_count: 1\np3_count: 2\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "  - path: src/handler.go\n    hash: sha256:" + srcHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "---\nNon-blocking findings found.\n"
+	cacheContent := "---\ncommand: verify\nunit: test\nmode: full\nresult: pass\ntarget: candidate\nblocking: false\np2_count: 1\np3_count: 2\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n" + "  - path: src/handler.go\n    hash: sha256:" + srcHash + "\n" + "---\nNon-blocking findings found.\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "verify_result.md"), []byte(cacheContent), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -1413,7 +1329,7 @@ func TestCheckVerifyFailResultRejected(t *testing.T) {
 	// failure-recovery design. It must declare
 	// its blocking status: `result: fail` + `blocking: true` classifies as
 	// CategoryBlocked (promote rejected, fresh reports BLOCKED).
-	cacheContent := "---\ncommand: verify\nunit: test\nmode: full\nresult: fail\ntarget: candidate\nblocking: true\np0_count: 1\np2_count: 1\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "  - path: src/handler.go\n    hash: sha256:" + srcHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "---\nBlocking findings found.\n"
+	cacheContent := "---\ncommand: verify\nunit: test\nmode: full\nresult: fail\ntarget: candidate\nblocking: true\np0_count: 1\np2_count: 1\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n" + "  - path: src/handler.go\n    hash: sha256:" + srcHash + "\n" + "---\nBlocking findings found.\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "verify_result.md"), []byte(cacheContent), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -1458,7 +1374,7 @@ func TestCheckVerifyFailRecordMissingBlocking(t *testing.T) {
 
 	// A fail result without an explicit `blocking` declaration fails closed —
 	// the gate cannot determine the blocking status.
-	cacheContent := "---\ncommand: verify\nunit: test\nmode: full\nresult: fail\ntarget: candidate\np0_count: 1\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "  - path: src/handler.go\n    hash: sha256:" + srcHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "---\nBlocking findings found.\n"
+	cacheContent := "---\ncommand: verify\nunit: test\nmode: full\nresult: fail\ntarget: candidate\np0_count: 1\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n" + "  - path: src/handler.go\n    hash: sha256:" + srcHash + "\n" + "---\nBlocking findings found.\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "verify_result.md"), []byte(cacheContent), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -1503,7 +1419,7 @@ func TestCheckVerifyFailRecordConflictingBlocking(t *testing.T) {
 
 	// `result: fail` with `blocking: false` is a conflicting declaration —
 	// the cache was written incorrectly and cannot be trusted.
-	cacheContent := "---\ncommand: verify\nunit: test\nmode: full\nresult: fail\ntarget: candidate\nblocking: false\np0_count: 1\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "  - path: src/handler.go\n    hash: sha256:" + srcHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "---\nBlocking findings found.\n"
+	cacheContent := "---\ncommand: verify\nunit: test\nmode: full\nresult: fail\ntarget: candidate\nblocking: false\np0_count: 1\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n" + "  - path: src/handler.go\n    hash: sha256:" + srcHash + "\n" + "---\nBlocking findings found.\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "verify_result.md"), []byte(cacheContent), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -1548,7 +1464,7 @@ func TestCheckVerifyInvalidBlockingValue(t *testing.T) {
 
 	// Verify cache with a malformed blocking value: readCache parsing fails
 	// and the gate cannot read the cache.
-	cacheContent := "---\ncommand: verify\nunit: test\nmode: full\nresult: pass\ntarget: candidate\nblocking: truee\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n  - path: src/handler.go\n    hash: sha256:" + srcHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n---\nVerified.\n"
+	cacheContent := "---\ncommand: verify\nunit: test\nmode: full\nresult: pass\ntarget: candidate\nblocking: truee\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n  - path: src/handler.go\n    hash: sha256:" + srcHash + "\n---\nVerified.\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "verify_result.md"), []byte(cacheContent), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -1604,7 +1520,7 @@ func TestCheckRuleValidate(t *testing.T) {
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/rule/b_rule_test")
 	os.MkdirAll(cacheDir, 0755)
 
-	cacheContent := "---\ncommand: validate\nstandard: " + fixtureStandardFor(t, repoRoot, "rule") + "\nunit: b_rule_test\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/rules/candidate/b_rule_test.md\n    hash: sha256:" + ruleHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "---\nAll checks passed.\n"
+	cacheContent := "---\ncommand: validate\nstandard: " + fixtureStandardFor(t, repoRoot, "rule") + "\nunit: b_rule_test\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/rules/candidate/b_rule_test.md\n    hash: sha256:" + ruleHash + "\n" + "---\nAll checks passed.\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -1634,7 +1550,7 @@ func TestCheckRuleValidateStale(t *testing.T) {
 	os.MkdirAll(cacheDir, 0755)
 
 	// Write cache with WRONG dependency CID (deliberately stale)
-	staleCache := "---\ncommand: validate\nstandard: " + fixtureStandardFor(t, repoRoot, "rule") + "\nunit: b_rule_test\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/rules/candidate/b_rule_test.md\n    hash: sha256:0000000000000000000000000000000000000000000000000000000000000000\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "---\n"
+	staleCache := "---\ncommand: validate\nstandard: " + fixtureStandardFor(t, repoRoot, "rule") + "\nunit: b_rule_test\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/rules/candidate/b_rule_test.md\n    hash: sha256:0000000000000000000000000000000000000000000000000000000000000000\n" + "---\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(staleCache), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -1675,8 +1591,8 @@ func TestCheckEvidenceInCache_AllInCachePass(t *testing.T) {
 	os.MkdirAll(cacheDir, 0755)
 
 	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n" +
-		"  - path: docs/specs/units/candidate/evidence/unit_test.md\n    hash: sha256:" + recordHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" +
-		"  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:0000000000000000000000000000000000000000000000000000000000000000\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n---\nAll checks passed.\n"
+		"  - path: docs/specs/units/candidate/evidence/unit_test.md\n    hash: sha256:" + recordHash + "\n" +
+		"  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:0000000000000000000000000000000000000000000000000000000000000000\n---\nAll checks passed.\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -1715,7 +1631,7 @@ func TestCheckEvidenceInCache_MissingRecordFails(t *testing.T) {
 	os.MkdirAll(cacheDir, 0755)
 
 	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n" +
-		"  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:0000000000000000000000000000000000000000000000000000000000000000\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n---\nAll checks passed.\n"
+		"  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:0000000000000000000000000000000000000000000000000000000000000000\n---\nAll checks passed.\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -2241,7 +2157,7 @@ func TestCheckValidateMissingMainSpecFails(t *testing.T) {
 	os.MkdirAll(cacheDir, 0755)
 
 	// Cache lists an evidence-record path but NOT the main spec
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/evidence/unit_test.md\n    hash: sha256:abc\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n---\n"
+	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/evidence/unit_test.md\n    hash: sha256:abc\n---\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -2304,7 +2220,7 @@ func TestCheckVerifyMissingMainSpecFails(t *testing.T) {
 	os.MkdirAll(cacheDir, 0755)
 
 	// Verify cache lists only a source file, not the main spec
-	cacheContent := "---\ncommand: verify\nunit: test\nmode: full\nresult: pass\ntarget: candidate\nblocking: false\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: src/handler.go\n    hash: sha256:abc\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n---\n"
+	cacheContent := "---\ncommand: verify\nunit: test\nmode: full\nresult: pass\ntarget: candidate\nblocking: false\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: src/handler.go\n    hash: sha256:abc\n---\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "verify_result.md"), []byte(cacheContent), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -2334,7 +2250,7 @@ func TestCheckRuleValidateMissingMainRuleFails(t *testing.T) {
 	os.MkdirAll(cacheDir, 0755)
 
 	// Cache with a files list that omits the main rule file
-	cacheContent := "---\ncommand: validate\nstandard: " + fixtureStandardFor(t, repoRoot, "rule") + "\nunit: b_rule_test\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/rules/candidate/other_rule.md\n    hash: sha256:abc\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n---\n"
+	cacheContent := "---\ncommand: validate\nstandard: " + fixtureStandardFor(t, repoRoot, "rule") + "\nunit: b_rule_test\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/rules/candidate/other_rule.md\n    hash: sha256:abc\n---\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -2424,7 +2340,7 @@ func TestCheckVerifyStable(t *testing.T) {
 	os.MkdirAll(cacheDir, 0755)
 
 	// verify@stable records the STABLE spec path in its files list.
-	cacheContent := "---\ncommand: verify\nunit: test\nmode: full\nresult: pass\ntarget: stable\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: docs/specs/units/stable/unit_test.md\n    hash: sha256:" + specHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "  - path: src/handler.go\n    hash: sha256:" + srcHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "---\nAll items aligned.\n"
+	cacheContent := "---\ncommand: verify\nunit: test\nmode: full\nresult: pass\ntarget: stable\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: docs/specs/units/stable/unit_test.md\n    hash: sha256:" + specHash + "\n" + "  - path: src/handler.go\n    hash: sha256:" + srcHash + "\n" + "---\nAll items aligned.\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "verify_result.md"), []byte(cacheContent), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -2467,10 +2383,10 @@ func TestCheckVerifyStable_CodeChanged(t *testing.T) {
 
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/test")
 	os.MkdirAll(cacheDir, 0755)
-	cacheContent := "---\ncommand: verify\nunit: test\nmode: full\nresult: pass\ntarget: stable\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: docs/specs/units/stable/unit_test.md\n    hash: sha256:" + specHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "  - path: src/handler.go\n    hash: sha256:" + srcHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "---\n"
+	cacheContent := "---\ncommand: verify\nunit: test\nmode: full\nresult: pass\ntarget: stable\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: docs/specs/units/stable/unit_test.md\n    hash: sha256:" + specHash + "\n" + "  - path: src/handler.go\n    hash: sha256:" + srcHash + "\n" + "---\n"
 	writeCacheFixtureFile(t, filepath.Join(cacheDir, "verify_result.md"), []byte(cacheContent), 0644)
 
-	// Code changes after the stable verify -> the dependency chunks change,
+	// Code changes after the stable verify -> the dependency hashes change,
 	// so the silence no longer applies and baseline drift shows.
 	writeCacheFixtureFile(t, srcPath, []byte("package main\nfunc main() { println(\"changed\") }\n"), 0644)
 
@@ -2506,7 +2422,7 @@ func TestCheckValidateStable(t *testing.T) {
 	os.MkdirAll(cacheDir, 0755)
 
 	// validate@stable records the STABLE spec path and its rule dependency.
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\ntarget: stable\nresult: pass\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: docs/specs/units/stable/unit_test.md\n    hash: sha256:" + specHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "  - path: docs/specs/rules/stable/g_rule_http.md\n    hash: sha256:" + ruleHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "---\nAll checks passed.\n"
+	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\ntarget: stable\nresult: pass\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: docs/specs/units/stable/unit_test.md\n    hash: sha256:" + specHash + "\n" + "  - path: docs/specs/rules/stable/g_rule_http.md\n    hash: sha256:" + ruleHash + "\n" + "---\nAll checks passed.\n"
 	writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644)
 
 	result, err := CheckValidateStable(repoRoot, "test")
@@ -2546,7 +2462,7 @@ func TestCheckValidateStable_RuleChanged(t *testing.T) {
 
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/test")
 	os.MkdirAll(cacheDir, 0755)
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\ntarget: stable\nresult: pass\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: docs/specs/units/stable/unit_test.md\n    hash: sha256:" + specHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "  - path: docs/specs/rules/stable/g_rule_http.md\n    hash: sha256:" + ruleHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "---\n"
+	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\ntarget: stable\nresult: pass\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: docs/specs/units/stable/unit_test.md\n    hash: sha256:" + specHash + "\n" + "  - path: docs/specs/rules/stable/g_rule_http.md\n    hash: sha256:" + ruleHash + "\n" + "---\n"
 	writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644)
 
 	// The rule changes after the stable validate -> the confirmation goes stale.
@@ -2584,7 +2500,7 @@ func TestCheckRuleValidateStable(t *testing.T) {
 	os.MkdirAll(cacheDir, 0755)
 
 	// validate@stable on a rule records the STABLE rule path only.
-	cacheContent := "---\ncommand: validate\nstandard: " + fixtureStandardFor(t, repoRoot, "rule") + "\nunit: g_rule_http\nmode: full\ntarget: stable\nresult: pass\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: docs/specs/rules/stable/g_rule_http.md\n    hash: sha256:" + ruleHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "---\nAll checks passed.\n"
+	cacheContent := "---\ncommand: validate\nstandard: " + fixtureStandardFor(t, repoRoot, "rule") + "\nunit: g_rule_http\nmode: full\ntarget: stable\nresult: pass\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: docs/specs/rules/stable/g_rule_http.md\n    hash: sha256:" + ruleHash + "\n" + "---\nAll checks passed.\n"
 	writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644)
 
 	result, err := CheckRuleValidateStable(repoRoot, "g_rule_http")
@@ -2629,7 +2545,7 @@ func TestCheckRuleValidateStable_IgnoresConsumerUnits(t *testing.T) {
 
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/rule/g_rule_http")
 	os.MkdirAll(cacheDir, 0755)
-	cacheContent := "---\ncommand: validate\nstandard: " + fixtureStandardFor(t, repoRoot, "rule") + "\nunit: g_rule_http\nmode: full\ntarget: stable\nresult: pass\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: docs/specs/rules/stable/g_rule_http.md\n    hash: sha256:" + ruleHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "---\n"
+	cacheContent := "---\ncommand: validate\nstandard: " + fixtureStandardFor(t, repoRoot, "rule") + "\nunit: g_rule_http\nmode: full\ntarget: stable\nresult: pass\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n  - path: docs/specs/rules/stable/g_rule_http.md\n    hash: sha256:" + ruleHash + "\n" + "---\n"
 	writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644)
 
 	// The consumer changes its rule_refs -> the rule confirmation stays fresh.
@@ -2689,8 +2605,8 @@ func TestCheckVerifyAnyRecordedChangeStales(t *testing.T) {
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/test")
 	os.MkdirAll(cacheDir, 0755)
 	cacheContent := "---\ncommand: verify\nunit: test\nmode: full\nresult: pass\ntarget: candidate\ntimestamp: \"2026-06-30T11:00:00Z\"\nfiles:\n" +
-		"  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + mustHash(t, specPath) + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" +
-		"  - path: src/shared.go\n    hash: sha256:" + mustHash(t, sharedPath) + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" +
+		"  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + mustHash(t, specPath) + "\n" +
+		"  - path: src/shared.go\n    hash: sha256:" + mustHash(t, sharedPath) + "\n" +
 		"---\nAll items aligned.\n"
 	writeCacheFixtureFile(t, filepath.Join(cacheDir, "verify_result.md"), []byte(cacheContent), 0644)
 
@@ -2721,11 +2637,10 @@ func TestCheckVerifyAnyRecordedChangeStales(t *testing.T) {
 // TestCheckHashOnlyFreshness: the whole-file hash is the freshness evidence —
 // an entry with no dependency declarations is fresh while its hash matches,
 // and stales as soon as the content changes.
-// TestCheckRejectsHashOnlyCache pins that a cache without the required chunk
-// evidence is not a usable current-format cache even when its whole-file hash
-// matches: chunk evidence is a required part of the format, so `fresh` fails
-// it closed and only a full run rebuilds it.
-func TestCheckRejectsHashOnlyCache(t *testing.T) {
+// TestCheckAcceptsHashOnlyCache pins that a cache carrying only whole-file
+// hashes is current-format evidence: it is fresh while the hashes match and
+// stales as soon as the content changes.
+func TestCheckAcceptsHashOnlyCache(t *testing.T) {
 	repoRoot := t.TempDir()
 	candidateDir := filepath.Join(repoRoot, "docs/specs/units/candidate")
 	os.MkdirAll(candidateDir, 0755)
@@ -2734,46 +2649,12 @@ func TestCheckRejectsHashOnlyCache(t *testing.T) {
 	specContent := "---\nid: test\nrule_refs: none\n---\n"
 	writeCacheFixtureFile(t, specPath, []byte(specContent), 0644)
 
-	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/test")
-	os.MkdirAll(cacheDir, 0755)
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + mustHash(t, specPath) + "\n---\n"
-	writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644)
-
-	result, err := CheckValidate(repoRoot, "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Fresh || result.Category != CategoryStale {
-		t.Fatalf("expected a hash-only cache without chunk evidence to be rejected, got fresh=%t category=%s", result.Fresh, result.Category)
-	}
-	if !strings.Contains(result.Reason, "chunk evidence") {
-		t.Fatalf("expected the missing-chunk-evidence reason, got: %s", result.Reason)
-	}
-}
-
-// TestCheckEmptyFileFreshWithNormalizedHash: an empty file's cache records
-// the hash of its normalized content ("\n") plus the chunk evidence the
-// chunker produces for that content — the chunker version with an empty chunk
-// list, because the normalized content chunks to nothing — and stays fresh
-// while unchanged. The entry is built through the tooling path, so the test
-// pins the form gate-finalize actually writes.
-func TestCheckEmptyFileFreshWithNormalizedHash(t *testing.T) {
-	repoRoot := t.TempDir()
-	candidateDir := filepath.Join(repoRoot, "docs/specs/units/candidate")
-	os.MkdirAll(candidateDir, 0755)
-
-	specPath := filepath.Join(candidateDir, "unit_test.md")
-	writeCacheFixtureFile(t, specPath, []byte(""), 0644)
-
 	entry, err := BuildEvidenceEntry(repoRoot, "docs/specs/units/candidate/unit_test.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if entry == nil {
-		t.Fatal("expected an evidence entry for the empty spec")
-	}
-	if entry.Chunker != contenthash.ChunkerVersion || len(entry.Chunks) != 0 {
-		t.Fatalf("expected zero-chunk evidence for empty content, got chunker=%q chunks=%d", entry.Chunker, len(entry.Chunks))
+	if entry == nil || strings.TrimSpace(entry.Hash) == "" {
+		t.Fatal("expected a whole-file hash entry")
 	}
 	if _, err := WriteCache(repoRoot, "unit", "test", CacheWrite{
 		Command:   "validate",
@@ -2794,7 +2675,60 @@ func TestCheckEmptyFileFreshWithNormalizedHash(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !result.Fresh {
-		t.Fatalf("expected an empty-file cache with zero-chunk evidence to be fresh, got: %s", result.Reason)
+		t.Fatalf("expected a hash-only cache to be fresh, got: %s", result.Reason)
+	}
+	writeCacheFixtureFile(t, specPath, []byte(specContent+"\nchanged\n"), 0644)
+	result, err = CheckValidate(repoRoot, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Fresh {
+		t.Fatal("expected the hash-only cache to go stale after content changed")
+	}
+}
+
+// TestCheckEmptyFileFreshWithNormalizedHash: an empty file's cache records
+// the hash of its normalized content ("\n") and stays fresh while unchanged.
+// The entry is built through the tooling path, so the test pins the form
+// gate-finalize actually writes.
+func TestCheckEmptyFileFreshWithNormalizedHash(t *testing.T) {
+	repoRoot := t.TempDir()
+	candidateDir := filepath.Join(repoRoot, "docs/specs/units/candidate")
+	os.MkdirAll(candidateDir, 0755)
+
+	specPath := filepath.Join(candidateDir, "unit_test.md")
+	writeCacheFixtureFile(t, specPath, []byte(""), 0644)
+
+	entry, err := BuildEvidenceEntry(repoRoot, "docs/specs/units/candidate/unit_test.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry == nil {
+		t.Fatal("expected an evidence entry for the empty spec")
+	}
+	if strings.TrimSpace(entry.Hash) == "" {
+		t.Fatal("expected a recorded whole-file hash for empty content")
+	}
+	if _, err := WriteCache(repoRoot, "unit", "test", CacheWrite{
+		Command:   "validate",
+		Unit:      "test",
+		Mode:      "full",
+		Result:    "pass",
+		Target:    "candidate",
+		Standards: fixtureStandards(t, repoRoot),
+		Timestamp: "2026-06-30T10:00:00Z",
+		Judgments: validateCatalogJudgments(t, repoRoot, "test"),
+		Entries:   []FileEntry{*entry},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := CheckValidate(repoRoot, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Fresh {
+		t.Fatalf("expected an empty-file cache to be fresh, got: %s", result.Reason)
 	}
 }
 
@@ -2838,7 +2772,7 @@ func TestCheckValidateLogicalRef(t *testing.T) {
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/self")
 	os.MkdirAll(cacheDir, 0755)
 
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: self\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_self.md\n    hash: sha256:" + selfHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "  - path: unit:dep\n    hash: sha256:" + depHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "---\nAll checks passed.\n"
+	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: self\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_self.md\n    hash: sha256:" + selfHash + "\n" + "  - path: unit:dep\n    hash: sha256:" + depHash + "\n" + "---\nAll checks passed.\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -2884,7 +2818,7 @@ func TestGlobalRuleLogicalRefUsesStableOnly(t *testing.T) {
 	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: self\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_self.md\n    hash: sha256:" + selfHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "  - path: rule:g_rule_http\n    hash: sha256:" + stableRuleHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "---\n"
+	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: self\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_self.md\n    hash: sha256:" + selfHash + "\n" + "  - path: rule:g_rule_http\n    hash: sha256:" + stableRuleHash + "\n" + "---\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -2945,7 +2879,7 @@ func TestGlobalRuleLogicalRefRejectsCandidateOnly(t *testing.T) {
 	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: self\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_self.md\n    hash: sha256:" + selfHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "  - path: rule:g_rule_draft\n    hash: sha256:" + candidateRuleHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "---\n"
+	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: self\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_self.md\n    hash: sha256:" + selfHash + "\n" + "  - path: rule:g_rule_draft\n    hash: sha256:" + candidateRuleHash + "\n" + "---\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -2983,7 +2917,7 @@ func TestLogicalRefSurvivesPromote(t *testing.T) {
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/self")
 	os.MkdirAll(cacheDir, 0755)
 	selfHash, _ := fileHash(selfPath)
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: self\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_self.md\n    hash: sha256:" + selfHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "  - path: unit:dep\n    hash: sha256:" + depHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "---\n"
+	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: self\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_self.md\n    hash: sha256:" + selfHash + "\n" + "  - path: unit:dep\n    hash: sha256:" + depHash + "\n" + "---\n"
 	writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644)
 
 	// Simulate promote of the dependency unit: content copied verbatim to
@@ -3022,7 +2956,7 @@ func TestPhysicalRefStalesAfterPromote(t *testing.T) {
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/self")
 	os.MkdirAll(cacheDir, 0755)
 	// Physical path entry — the pre-logical-reference cache form.
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: self\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_self.md\n    hash: sha256:" + selfHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "  - path: docs/specs/units/candidate/unit_dep.md\n    hash: sha256:" + depHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "---\n"
+	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: self\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_self.md\n    hash: sha256:" + selfHash + "\n" + "  - path: docs/specs/units/candidate/unit_dep.md\n    hash: sha256:" + depHash + "\n" + "---\n"
 	writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644)
 
 	// Simulate promote of the dependency unit.
@@ -3056,7 +2990,7 @@ func TestLogicalRefUnresolvedFailsClosed(t *testing.T) {
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/self")
 	os.MkdirAll(cacheDir, 0755)
 	// Logical ref with no candidate or stable file.
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: self\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_self.md\n    hash: sha256:" + selfHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "  - path: unit:dep\n    hash: sha256:0000000000000000000000000000000000000000000000000000000000000000\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "---\n"
+	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: self\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_self.md\n    hash: sha256:" + selfHash + "\n" + "  - path: unit:dep\n    hash: sha256:0000000000000000000000000000000000000000000000000000000000000000\n" + "---\n"
 	writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644)
 
 	result, err := CheckValidate(repoRoot, "self")
@@ -3098,7 +3032,7 @@ func TestEvidenceLogicalRefSurvivesPromote(t *testing.T) {
 
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/self")
 	os.MkdirAll(cacheDir, 0755)
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: self\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_self.md\n    hash: sha256:" + selfHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "  - path: unit:dep\n    hash: sha256:" + depHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "  - path: unit:dep:evidence\n    hash: sha256:" + evidenceHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "---\n"
+	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: self\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_self.md\n    hash: sha256:" + selfHash + "\n" + "  - path: unit:dep\n    hash: sha256:" + depHash + "\n" + "  - path: unit:dep:evidence\n    hash: sha256:" + evidenceHash + "\n" + "---\n"
 	writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644)
 
 	// Fresh before promote.
@@ -3146,7 +3080,7 @@ func TestEvidenceLogicalRefStalesAfterContentChange(t *testing.T) {
 
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/self")
 	os.MkdirAll(cacheDir, 0755)
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: self\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_self.md\n    hash: sha256:" + selfHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "  - path: unit:dep:evidence\n    hash: sha256:" + evidenceHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "---\n"
+	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: self\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_self.md\n    hash: sha256:" + selfHash + "\n" + "  - path: unit:dep:evidence\n    hash: sha256:" + evidenceHash + "\n" + "---\n"
 	writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644)
 
 	// The dependency evidence content changes — the dependency changed and
@@ -3176,7 +3110,7 @@ func TestEvidenceLogicalRefUnresolvedFailsClosed(t *testing.T) {
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/self")
 	os.MkdirAll(cacheDir, 0755)
 	// The evidence record exists in no layer (candidate or stable).
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: self\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_self.md\n    hash: sha256:" + selfHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "  - path: unit:dep:evidence\n    hash: sha256:0000000000000000000000000000000000000000000000000000000000000000\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "---\n"
+	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: self\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_self.md\n    hash: sha256:" + selfHash + "\n" + "  - path: unit:dep:evidence\n    hash: sha256:0000000000000000000000000000000000000000000000000000000000000000\n" + "---\n"
 	writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644)
 
 	result, err := CheckValidate(repoRoot, "self")
@@ -3209,7 +3143,7 @@ func TestWholeFileFreshnessFlagsProseEdit(t *testing.T) {
 
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/self")
 	os.MkdirAll(cacheDir, 0755)
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: self\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_self.md\n    hash: sha256:" + selfHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n  - path: unit:dep\n    hash: sha256:" + depHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n---\n"
+	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: self\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_self.md\n    hash: sha256:" + selfHash + "\n  - path: unit:dep\n    hash: sha256:" + depHash + "\n---\n"
 	writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644)
 
 	// Any prose edit is a whole-file content change: the cache goes stale,
@@ -3326,7 +3260,7 @@ func writeRuleCache(t *testing.T, repoRoot string, ruleHash string, rulePath str
 	consumerHash, _ := fileHash(consumerPath)
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/rule/g_rule_test")
 	os.MkdirAll(cacheDir, 0755)
-	cacheContent := "---\ncommand: validate\nstandard: " + fixtureStandardFor(t, repoRoot, "rule") + "\nunit: g_rule_test\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/rules/candidate/g_rule_test.md\n    hash: sha256:" + ruleHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "  - path: unit:consumer\n    hash: sha256:" + consumerHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" + "---\n"
+	cacheContent := "---\ncommand: validate\nstandard: " + fixtureStandardFor(t, repoRoot, "rule") + "\nunit: g_rule_test\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/rules/candidate/g_rule_test.md\n    hash: sha256:" + ruleHash + "\n" + "  - path: unit:consumer\n    hash: sha256:" + consumerHash + "\n" + "---\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -3346,11 +3280,11 @@ func TestRuleFailureRecordStatusMap(t *testing.T) {
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/rule/g_rule_test")
 	os.MkdirAll(cacheDir, 0755)
 	cacheContent := "---\ncommand: validate\nstandard: " + fixtureStandardFor(t, repoRoot, "rule") + "\nunit: g_rule_test\nmode: full\nbasis: delta\nresult: fail\nblocking: true\np0_count: 1\np1_count: 0\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n" +
-		"  - path: docs/specs/rules/candidate/g_rule_test.md\n    hash: sha256:" + ruleHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" +
+		"  - path: docs/specs/rules/candidate/g_rule_test.md\n    hash: sha256:" + ruleHash + "\n" +
 		"    checks:\n" +
 		"      - check: \"1\"\n        status: pass\n" +
 		"      - check: \"5\"\n        status: fail\n" +
-		"  - path: unit:consumer\n    hash: sha256:" + consumerHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" +
+		"  - path: unit:consumer\n    hash: sha256:" + consumerHash + "\n" +
 		"    checks:\n" +
 		"      - check: \"5\"\n        status: fail\n" +
 		"---\nCheck 5 found P0: consumer drift.\n"
@@ -3389,7 +3323,7 @@ func TestRuleFailureRecordStatusMap(t *testing.T) {
 }
 
 func TestRewriteCacheLayer(t *testing.T) {
-	input := "---\ncommand: validate\nunit: test\nmode: full\nresult: pass\ntarget: stable\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/stable/unit_test.md\n    hash: sha256:abc\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n  - path: docs/specs/units/stable/evidence/unit_test.md\n    hash: sha256:def\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n  - path: unit:dep\n    hash: sha256:ghi\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n  - path: src/a.go\n    hash: sha256:jkl\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n---\n## Findings\n- P2: something\ntarget: stable is body text, not frontmatter\n"
+	input := "---\ncommand: validate\nunit: test\nmode: full\nresult: pass\ntarget: stable\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/stable/unit_test.md\n    hash: sha256:abc\n  - path: docs/specs/units/stable/evidence/unit_test.md\n    hash: sha256:def\n  - path: unit:dep\n    hash: sha256:ghi\n  - path: src/a.go\n    hash: sha256:jkl\n---\n## Findings\n- P2: something\ntarget: stable is body text, not frontmatter\n"
 
 	out, changed := rewriteCacheLayer(input, []string{"docs/specs/units/stable/evidence/unit_test.md"})
 	if !changed {
@@ -3419,7 +3353,7 @@ func TestRewriteCacheLayer(t *testing.T) {
 }
 
 func TestRewriteCacheLayerNoChange(t *testing.T) {
-	input := "---\ncommand: validate\nunit: test\nmode: full\nresult: pass\ntarget: candidate\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:abc\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n---\nok\n"
+	input := "---\ncommand: validate\nunit: test\nmode: full\nresult: pass\ntarget: candidate\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:abc\n---\nok\n"
 	out, changed := rewriteCacheLayer(input, nil)
 	if changed {
 		t.Fatal("a candidate-layer cache must not be rewritten")
@@ -3440,32 +3374,12 @@ timestamp: "2026-06-30T10:00:00Z"
 files:
   - path: docs/specs/units/candidate/unit_test_unit.md
     hash: sha256:abc123
-    chunker: buzhash-v1
-    chunks:
-      - cid: sha256:fixture
-        start: 1
-        end: 1
   - path: docs/specs/units/candidate/evidence/unit_test_unit.md
     hash: sha256:def456
-    chunker: buzhash-v1
-    chunks:
-      - cid: sha256:fixture
-        start: 1
-        end: 1
   - path: unit:dep
     hash: sha256:ghi789
-    chunker: buzhash-v1
-    chunks:
-      - cid: sha256:fixture
-        start: 1
-        end: 1
   - path: src/a.go
     hash: sha256:jkl012
-    chunker: buzhash-v1
-    chunks:
-      - cid: sha256:fixture
-        start: 1
-        end: 1
 ---
 ## Findings
 - P2: cosmetic issue
@@ -3517,11 +3431,6 @@ timestamp: "2026-06-30T10:00:00Z"
 files:
   - path: docs/specs/units/candidate/unit_test_unit.md
     hash: sha256:abc123
-    chunker: buzhash-v1
-    chunks:
-      - cid: sha256:fixture
-        start: 1
-        end: 1
 ---
 Validate passed.
 `
@@ -3549,11 +3458,6 @@ timestamp: "2026-06-30T10:00:00Z"
 files:
   - path: docs/specs/units/stable/unit_test_unit.md
     hash: sha256:abc123
-    chunker: buzhash-v1
-    chunks:
-      - cid: sha256:fixture
-        start: 1
-        end: 1
 ---
 `
 	out, changed := rewriteCacheLayerToStable(input, nil)
@@ -3576,18 +3480,8 @@ timestamp: "2026-06-30T10:00:00Z"
 files:
   - path: docs/specs/rules/candidate/b_rule_test.md
     hash: sha256:abc
-    chunker: buzhash-v1
-    chunks:
-      - cid: sha256:fixture
-        start: 1
-        end: 1
   - path: unit:consumer
     hash: sha256:def
-    chunker: buzhash-v1
-    chunks:
-      - cid: sha256:fixture
-        start: 1
-        end: 1
 ---
 `
 	out, changed := rewriteCacheLayerToStable(input, nil)
@@ -3624,7 +3518,7 @@ func TestRewriteCachesToStablePromotedCachesPassStableChecks(t *testing.T) {
 	os.MkdirAll(cacheDir, 0755)
 
 	// Candidate-layer validate cache (no target field — defaults to candidate).
-	validateCache := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\nresult: pass\nblocking: false\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n  - path: docs/specs/units/candidate/evidence/unit_test.md\n    hash: sha256:" + evidenceHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n---\nAll checks passed.\n"
+	validateCache := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\nresult: pass\nblocking: false\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n  - path: docs/specs/units/candidate/evidence/unit_test.md\n    hash: sha256:" + evidenceHash + "\n---\nAll checks passed.\n"
 	writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(validateCache), 0644)
 
 	// Candidate-layer verify cache.
@@ -3728,7 +3622,7 @@ func TestReadGateBaselineCanonicalizesQuotedScalars(t *testing.T) {
 		"timestamp: 2026-01-01T00:00:00Z\n" +
 		"files:\n" +
 		"  - path: \" src/auth/login.go \"\n" +
-		"    hash: sha256:1111\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n" +
+		"    hash: sha256:1111\n" +
 		"    checks:\n" +
 		"      - check: \" 5 \"\n" +
 		"        status: \" fail \"\n" +

@@ -32,7 +32,7 @@ func writeValidateBaselineWithRelationships(t *testing.T, repoRoot string, entri
 		entries[0].Checks = append(entries[0].Checks, validationcache.CheckEntry{Check: RelationshipKey(name), Status: "pass"})
 	}
 	catalog := validateObjectBaseline(t, repoRoot, "auth")
-	judgments, err := json.Marshal(JudgmentBaseline{SchemaVersion: validationcache.RecordStateSchemaValidate, LogicalStatus: statuses, Relationships: relationships, SynthesisDigest: "sha256:test", ValidateObjects: catalog, FilePresence: filePresenceForKeys(t, repoRoot, catalog)})
+	judgments, err := json.Marshal(JudgmentBaseline{SchemaVersion: validationcache.RecordStateSchemaValidate, LogicalStatus: statuses, Relationships: relationships, SynthesisDigest: "sha256:test", ValidateObjects: catalog, ReadDigests: readDigestsForKeys(t, repoRoot, "auth", catalog), FilePresence: filePresenceForKeys(t, repoRoot, catalog)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,14 +93,89 @@ func appendToAuthSpec(t *testing.T, repoRoot, extra string) {
 	}
 }
 
-// validateDeltaBaseline writes a pass validate baseline for unit auth whose
-// entry carries real chunk evidence, and returns the entry.
+// validateDeltaBaseline writes a pass validate baseline for unit auth with
+// recorded region identities, and returns the entries' spec entry.
 func validateDeltaBaseline(t *testing.T, repoRoot string) validationcache.FileEntry {
 	t.Helper()
 	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
 	entry := evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/unit_auth.md", mainCheckMarkers())
 	writeValidateBaseline(t, repoRoot, []validationcache.FileEntry{entry}, "pass", false, "full")
 	return entry
+}
+
+// stripReadDigestsFromValidateBaseline rewrites a fixture validate cache's
+// judgment state without its recorded region identities, simulating a baseline
+// that cannot prove any named region unchanged.
+func stripReadDigestsFromValidateBaseline(t *testing.T, repoRoot, unit string) {
+	t.Helper()
+	path := filepath.Join(repoRoot, "docs/specs/meta/validation/unit", unit, "validate_result.md")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const begin = "<!-- GATE_JUDGMENTS_BEGIN\n"
+	const end = "\nGATE_JUDGMENTS_END -->"
+	start := strings.Index(string(data), begin)
+	if start < 0 {
+		t.Fatal("fixture cache has no judgment block")
+	}
+	jsonStart := start + len(begin)
+	endIdx := strings.Index(string(data[jsonStart:]), end)
+	if endIdx < 0 {
+		t.Fatal("fixture cache has no judgment block end")
+	}
+	var state JudgmentBaseline
+	if err := json.Unmarshal(data[jsonStart:jsonStart+endIdx], &state); err != nil {
+		t.Fatal(err)
+	}
+	state.ReadDigests = nil
+	encoded, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := string(data[:jsonStart]) + string(encoded) + string(data[jsonStart+endIdx:])
+	if err := os.WriteFile(path, []byte(updated), 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestDeltaPlanItemEditCarriesUnchangedSibling pins the region-identity scope:
+// editing one acceptance item re-runs the objects reading that item and leaves
+// the objects reading its unchanged sibling item carried.
+func TestDeltaPlanItemEditCarriesUnchangedSibling(t *testing.T) {
+	repoRoot := newValidateRepo(t)
+	writeUnitItemsSpec(t, repoRoot, "auth.item01", "auth.item02")
+	entry := evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/unit_auth.md", mainCheckMarkers())
+	writeValidateBaseline(t, repoRoot, []validationcache.FileEntry{entry}, "pass", false, "full")
+
+	specPath := filepath.Join(repoRoot, "docs/specs/units/candidate/unit_auth.md")
+	data, err := os.ReadFile(specPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := strings.Replace(string(data),
+		"Then it satisfies auth.item02.",
+		"Then it satisfies the edited auth.item02 contract.", 1)
+	if updated == string(data) {
+		t.Fatal("item edit did not apply")
+	}
+	if err := os.WriteFile(specPath, []byte(updated), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	run, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeDelta, nil, nil, nil, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Mode != ModeDelta {
+		t.Fatalf("a single-item edit must keep the object delta, got %q (%v)", run.Mode, run.Notices)
+	}
+	if !containsRerunObject(run, "item:auth.item02:substance") {
+		t.Fatalf("the edited item's object must re-run, got %v", run.RerunObjects)
+	}
+	if containsRerunObject(run, "item:auth.item01:substance") {
+		t.Fatalf("the unchanged sibling item's object must carry, got %v", run.RerunObjects)
+	}
 }
 
 // TestDeltaPlanWholeFileChangeCoversFullScope pins the coarse-change path: the
@@ -357,28 +432,27 @@ func TestDeltaPlanFreshRefuses(t *testing.T) {
 	}
 }
 
-// TestDeltaPlanUnusableBaselineCoversFullScope pins the fail-safe direction: a
-// baseline without the required chunk evidence cannot localize anything, so
-// revalidate covers the full scope instead of refusing.
-func TestDeltaPlanUnusableBaselineCoversFullScope(t *testing.T) {
+// TestDeltaPlanMissingReadDigestsRerunsNamedReaders pins the fail-safe
+// direction: a baseline that records no region identities for named reads
+// cannot prove those regions unchanged, so every object reading them re-runs
+// instead of being carried.
+func TestDeltaPlanMissingReadDigestsRerunsNamedReaders(t *testing.T) {
 	repoRoot := newValidateRepo(t)
-	entry := validateDeltaBaseline(t, repoRoot)
-	entry.Chunks = nil
-	entry.Chunker = ""
-	writeValidateBaseline(t, repoRoot, []validationcache.FileEntry{entry}, "pass", false, "full")
+	validateDeltaBaseline(t, repoRoot)
+	stripReadDigestsFromValidateBaseline(t, repoRoot, "auth")
 
 	run, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeDelta, nil, nil, nil, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if run.Mode != ModeFull {
-		t.Fatalf("an unusable baseline must upgrade to full, got %q", run.Mode)
+	rerun := map[string]bool{}
+	for _, id := range run.RerunObjects {
+		rerun[id] = true
 	}
-	if len(run.Coverage) != 4 {
-		t.Fatalf("expected the four coverage groups, got %v", coverageKeysOf(run))
-	}
-	if !strings.Contains(strings.Join(run.Notices, " "), "unusable") {
-		t.Fatalf("expected the unusable-baseline notice, got %v", run.Notices)
+	for _, want := range []string{"item:auth.core:substance", "promise:auth.core:coverage"} {
+		if !rerun[want] {
+			t.Fatalf("a missing region identity must re-run %s, got %v", want, run.RerunObjects)
+		}
 	}
 }
 
@@ -415,27 +489,6 @@ func TestDeltaPlanInvalidBaselineCoversFullScope(t *testing.T) {
 	}
 }
 
-// TestDeltaPlanContradictoryEvidenceCoversFullScope pins that recorded evidence
-// that contradicts itself (the whole-file hash disagrees with its own matching
-// chunk sequence) cannot localize a change, so the plan covers the full scope.
-func TestDeltaPlanContradictoryEvidenceCoversFullScope(t *testing.T) {
-	repoRoot := newValidateRepo(t)
-	entry := validateDeltaBaseline(t, repoRoot)
-	entry.Hash = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-	writeValidateBaseline(t, repoRoot, []validationcache.FileEntry{entry}, "pass", false, "full")
-
-	run, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeDelta, nil, nil, nil, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if run.Mode != ModeFull {
-		t.Fatalf("contradictory evidence must upgrade to full, got %q", run.Mode)
-	}
-	if !strings.Contains(strings.Join(run.Notices, " "), "contradicts itself") {
-		t.Fatalf("expected the contradictory-evidence notice, got %v", run.Notices)
-	}
-}
-
 // TestRuleDeltaRejected pins that a rule target has no partial run: its only
 // external input is the global rule set, and its own file changing is own
 // content, so recovery is always the full confirmation run.
@@ -458,10 +511,11 @@ func TestRepairIsNotAnEntryMode(t *testing.T) {
 	}
 }
 
-// writeLargeNarrativeSpec writes a multi-chunk unit spec whose narrative block
-// is sourced by the promise and acceptance item. The varied lines keep the
-// content-defined chunk sequence localizable, so a one-line edit produces a
-// subset delta instead of a whole-file coarse change.
+// writeLargeNarrativeSpec writes a large unit spec whose narrative block is
+// sourced by the promise and acceptance item. The varied lines keep the
+// narrative block's region identity distinct from the surrounding sections, so
+// a one-line edit produces a subset delta instead of a whole-file coarse
+// change.
 func writeLargeNarrativeSpec(t *testing.T, repoRoot string) string {
 	t.Helper()
 	writeFile(t, repoRoot, "src/main.go", "package main\n")
@@ -550,6 +604,7 @@ func TestDeltaPlanDesignChangeRerunsRuleObject(t *testing.T) {
 		LogicalStatus:   statuses,
 		SynthesisDigest: "sha256:test",
 		ValidateObjects: full.ValidateObjects,
+		ReadDigests:     readDigestsForKeys(t, repoRoot, "auth", full.ValidateObjects),
 		FilePresence:    filePresenceForKeys(t, repoRoot, full.ValidateObjects),
 	})
 	if err != nil {

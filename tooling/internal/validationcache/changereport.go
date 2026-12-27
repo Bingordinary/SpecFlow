@@ -14,9 +14,8 @@ import (
 // ChangeReportEntry is one cache input file's state relative to the accepted
 // cache snapshot, or one provider promise whose contract moved.
 type ChangeReportEntry struct {
-	Path    string                    `json:"path"`
-	Kind    string                    `json:"kind"` // changed | removed | added | inconsistent | promise
-	Changes []contenthash.ChangeEntry `json:"changes,omitempty"`
+	Path string `json:"path"`
+	Kind string `json:"kind"` // changed | removed | added | promise
 	// Promise names the provider promise for a "promise" entry. The entry says
 	// the contract moved; the provider spec is shown for the reviewer's
 	// cross-unit read, not because its whole file is the consumer's contract.
@@ -25,31 +24,16 @@ type ChangeReportEntry struct {
 }
 
 // ChangeReport is the mechanically detected change set of one gate cache's
-// recorded input surface: what changed, disappeared, or was recorded with
-// evidence that contradicts itself since the cache was written. It is the sole
-// input to the validate delta plan's classification; it decides nothing itself.
+// recorded input surface: which recorded files changed, disappeared, or were
+// added since the cache was written. It is whole-file evidence only; validate
+// delta scope comes from recorded region content identities, not from this
+// report.
 type ChangeReport struct {
 	Entries []ChangeReportEntry `json:"entries"`
 }
 
 // Empty reports whether nothing in the recorded surface changed.
 func (r *ChangeReport) Empty() bool { return r == nil || len(r.Entries) == 0 }
-
-// Inconsistent lists recorded files whose entries contradict themselves: the
-// whole-file hash says the content changed, yet the entry's own chunk sequence
-// still matches the current content exactly, so the change cannot be
-// localized. The entry's recorded evidence cannot be trusted as a change
-// baseline, so a delta/repair run must refuse it and a full run must not carry
-// the standing conclusions mechanically.
-func (r *ChangeReport) Inconsistent() []string {
-	var out []string
-	for _, e := range r.Entries {
-		if e.Kind == "inconsistent" {
-			out = append(out, e.Path)
-		}
-	}
-	return out
-}
 
 // promiseEntryPath names the provider spec in repo-relative form for the
 // change report. It falls back to the layer ref when the file cannot be
@@ -65,14 +49,9 @@ func promiseEntryPath(repoRoot, target, provider string) string {
 	return providerSpecRef(target, provider)
 }
 
-// DeriveChangeReport compares one gate cache's recorded file evidence against
-// current content. A file whose whole-file hash still matches is unchanged.
-// Chunk evidence is required in every entry (the cache format), so a changed
-// entry always has comparable evidence and is diffed (ordered, bidirectional).
-// An entry whose hash says the content changed while its own chunk sequence
-// still matches the current content has recorded evidence that contradicts
-// itself: the change cannot be localized, so it is reported inconsistent and
-// the caller falls back to the full command. A recorded path that no longer
+// DeriveChangeReport compares one gate cache's recorded whole-file hashes
+// against current content. A file whose hash still matches is unchanged; a
+// changed file is reported as changed, and a recorded path that no longer
 // resolves or exists is reported removed.
 func DeriveChangeReport(repoRoot, targetKind, targetName, command string) (*ChangeReport, error) {
 	cachePath, err := cacheFilePath(repoRoot, targetKind, targetName, command+"_result.md")
@@ -142,17 +121,7 @@ func DeriveChangeReport(repoRoot, targetKind, targetName, command string) (*Chan
 		if entry.Hash != "" && normalizeHash(entry.Hash) == normalizeHash(contenthash.FileHashText(text)) {
 			continue
 		}
-		changes := contenthash.DiffChunks(entry.Chunks, text)
-		if len(changes) == 0 {
-			// The hash says the content changed, yet the entry's own chunk
-			// sequence matches the current content exactly. A content-defined
-			// chunker is a deterministic function of content, so this can only
-			// mean the recorded evidence contradicts itself: the change is
-			// known but not localizable. Never claim it is localized.
-			report.Entries = append(report.Entries, ChangeReportEntry{Path: entry.Path, Kind: "inconsistent"})
-			continue
-		}
-		report.Entries = append(report.Entries, ChangeReportEntry{Path: entry.Path, Kind: "changed", Changes: changes})
+		report.Entries = append(report.Entries, ChangeReportEntry{Path: entry.Path, Kind: "changed"})
 	}
 	// A validate cache's current required inputs are discovered from current
 	// repository state, not from the recorded cache: a new own evidence record

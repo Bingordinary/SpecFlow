@@ -363,6 +363,13 @@ type JudgmentBaseline struct {
 	// verdict covers its assigned objects. ObjectStatus narrows repairs when
 	// the reviewer can attribute failures to specific objects.
 	ValidateObjects []validatekeys.Key `json:"validate_objects,omitempty"`
+	// ReadDigests records the content identity (RegionCID of the normalized
+	// region text) of each named structural read ref — section, acceptance
+	// item, promise, and evidence-record section — at the time the baseline
+	// was judged. The delta planner compares current identities against this
+	// map to decide which objects re-run. A ref absent from the map (or from
+	// current content) is treated as changed (fail closed).
+	ReadDigests map[string]string `json:"read_digests,omitempty"`
 	// FilePresence records whether every declared `affects.files` path and
 	// every cited `affects.evidence_files` path existed when the baseline was
 	// judged. Check 6 and Check 9 read file existence, so an add/remove must
