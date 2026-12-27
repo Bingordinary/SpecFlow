@@ -727,7 +727,7 @@ func writeUnitStableFreshDetail(stdout io.Writer, absRoot, unitName string) erro
 	case baseline.StatusChanged:
 		fmt.Fprintln(stdout, "Drift: possible — code changed since promote. Run verify against stable to confirm.")
 	default:
-		fmt.Fprintln(stdout, "No baseline recorded for this stable unit (promoted before baseline support).")
+		fmt.Fprintln(stdout, "No baseline recorded for this stable unit in this working tree — promote records the baseline; track docs/specs/meta/ in version control to reuse it across clones.")
 	}
 
 	writeChangeReportSections(stdout, absRoot, "unit", unitName, map[string]gateStatus{
@@ -789,7 +789,7 @@ func writeRuleStableFreshDetail(stdout io.Writer, absRoot, ruleID string) error 
 	case baseline.StatusChanged:
 		fmt.Fprintln(stdout, "Drift: possible — rule file changed since promote.")
 	default:
-		fmt.Fprintln(stdout, "No baseline recorded for this stable rule (promoted before baseline support).")
+		fmt.Fprintln(stdout, "No baseline recorded for this stable rule in this working tree — promote records the baseline; track docs/specs/meta/ in version control to reuse it across clones.")
 	}
 
 	writeChangeReportSections(stdout, absRoot, "rule", ruleID, map[string]gateStatus{

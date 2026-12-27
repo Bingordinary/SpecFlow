@@ -7,7 +7,7 @@ $ErrorActionPreference = "Stop"
 
 $RepoUrl = "https://github.com/Bingordinary/SpecFlow.git"
 $TargetDir = "specflow"
-$IgnoreEntries = @("specflow/", ".tmp/", "/meta/", ".claude-plugin/", ".opencode/", ".agents/", ".codex/hooks.json", "hooks/hooks.json")
+$IgnoreEntries = @("specflow/", ".tmp/", "/meta/", "docs/specs/meta/", ".claude-plugin/", ".opencode/", ".agents/", ".codex/hooks.json", "hooks/hooks.json")
 
 function Show-Usage {
     [Console]::Error.WriteLine(@"
@@ -16,7 +16,7 @@ Usage: install.ps1
 Run from the root of the repository that should adopt specFlow.
 The installer clones SpecFlow into ./specflow with a partial, sparse checkout
 (runtime directories only), adds ignore entries
-(specflow/, build caches, tool configs) to .gitignore,
+(specflow/, docs/specs/meta/, build caches, tool configs) to .gitignore,
 installs the current platform's local binaries, and runs specflowctl init.
 "@)
 }

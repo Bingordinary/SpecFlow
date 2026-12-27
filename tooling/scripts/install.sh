@@ -3,7 +3,7 @@ set -euo pipefail
 
 REPO_URL="https://github.com/Bingordinary/SpecFlow.git"
 TARGET_DIR="specflow"
-IGNORE_ENTRIES=("specflow/" ".tmp/" "/meta/" ".claude-plugin/" ".opencode/" ".agents/" ".codex/hooks.json" "hooks/hooks.json")
+IGNORE_ENTRIES=("specflow/" ".tmp/" "/meta/" "docs/specs/meta/" ".claude-plugin/" ".opencode/" ".agents/" ".codex/hooks.json" "hooks/hooks.json")
 
 usage() {
   cat >&2 <<'USAGE'
@@ -12,7 +12,7 @@ Usage: install.sh
 Run from the root of the repository that should adopt specFlow.
 The installer clones SpecFlow into ./specflow with a partial, sparse checkout
 (runtime directories only), adds ignore entries
-(specflow/, build caches, tool configs) to .gitignore,
+(specflow/, docs/specs/meta/, build caches, tool configs) to .gitignore,
 installs the current platform's local binaries, and runs specflowctl init.
 USAGE
 }

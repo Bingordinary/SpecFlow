@@ -328,7 +328,7 @@ func checkBaseline(repoRoot, kind, name string) CheckResult {
 	b, err := readBaseline(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return CheckResult{Status: StatusMissing, Details: "no baseline recorded (promoted before baseline support)"}
+			return CheckResult{Status: StatusMissing, Details: "no baseline recorded in this working tree"}
 		}
 		return CheckResult{Status: StatusChanged, Details: fmt.Sprintf("cannot read baseline: %v", err)}
 	}

@@ -88,6 +88,35 @@ func TestDoctorFailsForMissingLauncher(t *testing.T) {
 	}
 }
 
+func TestInstallScriptsIgnoreLocalGateState(t *testing.T) {
+	repoRoot := filepath.Join("..", "..", "..")
+	for _, tc := range []struct {
+		path        string
+		declaration string
+	}{
+		{"tooling/scripts/install.sh", "IGNORE_ENTRIES=("},
+		{"tooling/scripts/install.ps1", "$IgnoreEntries = @("},
+	} {
+		content, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(tc.path)))
+		if err != nil {
+			t.Fatalf("read %s: %v", tc.path, err)
+		}
+		line := ""
+		for _, candidate := range strings.Split(string(content), "\n") {
+			if strings.HasPrefix(strings.TrimSpace(candidate), tc.declaration) {
+				line = candidate
+				break
+			}
+		}
+		if line == "" {
+			t.Fatalf("%s is missing its ignore-entry declaration %q", tc.path, tc.declaration)
+		}
+		if !strings.Contains(line, `"docs/specs/meta/"`) {
+			t.Fatalf("%s ignore entries must include docs/specs/meta/: %s", tc.path, line)
+		}
+	}
+}
+
 func TestInstallHooksCreatesCodexHooks(t *testing.T) {
 	repoRoot := t.TempDir()
 	setupCodexHookRepo(t, repoRoot)

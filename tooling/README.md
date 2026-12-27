@@ -88,7 +88,7 @@ The tooling layer must not:
 5. become a second semantic source of truth
 6. write reader-derived conclusions back into project files
 
-A mechanical record such as the promise state under `docs/specs/meta/validation/` is not a reader-derived conclusion; it is durable gate state governed by the write rules in `framework/validation_cache.md`.
+A mechanical record such as the promise state under `docs/specs/meta/validation/` is not a reader-derived conclusion; it is durable local gate state governed by the write rules in `framework/validation_cache.md`.
 
 ### Governed write zones (`validate write`)
 
@@ -309,7 +309,7 @@ The snapshot is recorded by the tooling version that opened the operation. A sta
     - exits 0 on a single classification; exits 1 on `ambiguous` (matches listed — ask the user to choose) and on `not_found`
 ## Local State Lifecycle
 
-`meta/` is the framework-owned disposable tree for machine-local state. It holds only work in progress: every state ends when the command that concluded it runs, and the sweep reclaims crash leftovers, unconsumed scratch, and undeclared entries. `docs/specs/meta/` (validation caches, baselines, judgment records, and promise state) is durable, version-controlled project state: the sweep reclaims a target's per-target records (validation caches, promise state, and baseline) only once its spec files are gone from both layers, and never touches shared judgment records.
+`meta/` is the framework-owned disposable tree for machine-local state. It holds only work in progress: every state ends when the command that concluded it runs, and the sweep reclaims crash leftovers, unconsumed scratch, and undeclared entries. `docs/specs/meta/` (validation caches, baselines, judgment records, and promise state) is durable local derived state: the installer ignores it in `.gitignore`, so gate runs do not dirty the working tree; a new clone starts with its gate caches, judgment records, and promise state `MISSING` until the full gates run again, and with no drift baseline until `promote` records one. A project that wants cross-clone, CI, or multi-workspace reuse tracks it in version control explicitly (see `framework/validation_cache.md` §File Locations). The sweep reclaims a target's per-target records (validation caches, promise state, and baseline) only once its spec files are gone from both layers, and never touches shared judgment records.
 
 Promise state lives at `docs/specs/meta/validation/unit/<unit>/promise_state_<layer>.yaml`. `verify` finalize writes it, `promote` stages the stable record in its publication transaction, and `fork` copies it to candidate; `fresh --unit` is the only read view. See `framework/validation_cache.md` §Promise State Records.
 

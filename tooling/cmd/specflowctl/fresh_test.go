@@ -1312,7 +1312,7 @@ func TestFreshStableScope_RuleValidate(t *testing.T) {
 }
 
 // TestFreshStableUnitDetail verifies --unit on a stable-only unit reports the
-// drift detail.
+// drift detail with the current local-state MISSING meaning.
 func TestFreshStableUnitDetail(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
 	writeStableUnitSpec(t, repoRoot, "settled")
@@ -1324,8 +1324,45 @@ func TestFreshStableUnitDetail(t *testing.T) {
 	if !strings.Contains(out, "(unit, stable)") {
 		t.Fatalf("expected stable detail header, got:\n%s", out)
 	}
-	if !strings.Contains(out, "MISSING") {
-		t.Fatalf("expected MISSING baseline state, got:\n%s", out)
+	for _, want := range []string{
+		"MISSING",
+		"no baseline recorded in this working tree",
+		"No baseline recorded for this stable unit in this working tree",
+		"promote records the baseline",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected %q in stable unit detail, got:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "promoted before baseline support") {
+		t.Fatalf("stable unit detail still reports the retired pre-baseline cause:\n%s", out)
+	}
+}
+
+// TestFreshStableRuleDetailNoBaseline verifies --rule on a stable-only rule
+// reports the current local-state MISSING meaning rather than the retired
+// pre-baseline cause.
+func TestFreshStableRuleDetailNoBaseline(t *testing.T) {
+	repoRoot := createCLITestRepo(t)
+	writeStableRuleSpec(t, repoRoot, "g_rule_demo")
+
+	out, err := freshRun(t, repoRoot, "--rule", "g_rule_demo")
+	if err != nil {
+		t.Fatalf("fresh --rule g_rule_demo: %v", err)
+	}
+	for _, want := range []string{
+		"(rule, stable)",
+		"MISSING",
+		"no baseline recorded in this working tree",
+		"No baseline recorded for this stable rule in this working tree",
+		"promote records the baseline",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected %q in stable rule detail, got:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "promoted before baseline support") {
+		t.Fatalf("stable rule detail still reports the retired pre-baseline cause:\n%s", out)
 	}
 }
 
