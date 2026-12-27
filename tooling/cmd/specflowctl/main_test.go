@@ -66,10 +66,9 @@ func withValidateCatalog(t *testing.T, repoRoot, unit, cache string) string {
 	return cache + "\n<!-- GATE_JUDGMENTS_BEGIN\n" + string(block) + "\nGATE_JUDGMENTS_END -->\n"
 }
 
-// writeMergedVerifyCache writes a merged verify cache for the promote
-// fixtures: an alignment check on the main spec file and a quality check on
-// the declared code file. Both lens sections must be present for promote.
-func writeMergedVerifyCache(t *testing.T, repoRoot, unit, specRel, codeRel, result string, blocking bool, counts [4]int) {
+// writePromoteVerifyCache writes a current verify cache for the promote
+// fixtures by running the complete verify gate to acceptance and finalize.
+func writePromoteVerifyCache(t *testing.T, repoRoot, unit, specRel, codeRel, result string, blocking bool, counts [4]int) {
 	t.Helper()
 	codePath := filepath.Join(repoRoot, filepath.FromSlash(codeRel))
 	if err := os.MkdirAll(filepath.Dir(codePath), 0755); err != nil {
@@ -290,8 +289,8 @@ Validate passed.
 		t.Fatal(err)
 	}
 
-	// Create the merged verify cache (alignment + quality).
-	writeMergedVerifyCache(t, repoRoot, "test_unit", "docs/specs/units/candidate/unit_test_unit.md", "internal/demo.go", "pass", false, [4]int{})
+	// Create the current verify cache.
+	writePromoteVerifyCache(t, repoRoot, "test_unit", "docs/specs/units/candidate/unit_test_unit.md", "internal/demo.go", "pass", false, [4]int{})
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
@@ -607,9 +606,9 @@ Validate passed.
 		t.Fatal(err)
 	}
 
-	// Create the merged verify cache with only P2/P3 findings: non-blocking,
-	// promote allowed (both lenses present).
-	writeMergedVerifyCache(t, repoRoot, "test_unit", "docs/specs/units/candidate/unit_test_unit.md", "internal/demo.go", "pass", false, [4]int{0, 0, 1, 2})
+	// Create the verify cache with only P2/P3 findings: non-blocking,
+	// promote allowed.
+	writePromoteVerifyCache(t, repoRoot, "test_unit", "docs/specs/units/candidate/unit_test_unit.md", "internal/demo.go", "pass", false, [4]int{0, 0, 1, 2})
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
@@ -720,9 +719,9 @@ Validate passed.
 		t.Fatal(err)
 	}
 
-	// Create the merged verify cache with result: fail (a failure record —
+	// Create the verify cache with result: fail (a failure record —
 	// promote must reject it as blocking).
-	writeMergedVerifyCache(t, repoRoot, "test_unit", "docs/specs/units/candidate/unit_test_unit.md", "internal/demo.go", "fail", true, [4]int{1, 0, 0, 0})
+	writePromoteVerifyCache(t, repoRoot, "test_unit", "docs/specs/units/candidate/unit_test_unit.md", "internal/demo.go", "fail", true, [4]int{1, 0, 0, 0})
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
@@ -913,89 +912,4 @@ func computeHash(path string) string {
 	}
 	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:])
-}
-
-// TestPromoteRejectsSingleLensVerifyCache verifies the merged-cache promote
-// requirement: a verify cache that covers only the alignment lens (no quality
-// section) cannot promote.
-func TestPromoteRejectsSingleLensVerifyCache(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
-
-	candidateDir := filepath.Join(repoRoot, "docs/specs/units/candidate")
-	os.MkdirAll(candidateDir, 0755)
-	specContent := `---
-id: test_unit
-rule_refs: none
----
-
-## Design Narrative
-### Narrative
-
-Test unit for promote testing.
-
-## Promises
-
-promises:
-  - id: test_unit.core
-    summary: Core contract.
-    source: [Narrative]
-    contract: {invariants: [core]}
-
-## Acceptance Items
-
-acceptance_item_set:
-  - id: test.check
-    promise: test_unit.core
-    source: [Narrative]
-    description: Given a check, When it runs, Then it passes.
-    verification_type: testable
-    verification_surface: internal
-    implementation_surface: internal/demo.go
-    verification_method: test
-    pass_condition: passes
-    runnable: yes
-`
-	specPath := filepath.Join(candidateDir, "unit_test_unit.md")
-	if err := os.WriteFile(specPath, []byte(specContent), 0644); err != nil {
-		t.Fatal(err)
-	}
-	os.MkdirAll(filepath.Join(repoRoot, "internal"), 0755)
-	if err := os.WriteFile(filepath.Join(repoRoot, "internal", "demo.go"), []byte("package demo\n\nfunc Demo() int { return 1 }\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/test_unit")
-	os.MkdirAll(cacheDir, 0755)
-	specHash := computeHash(specPath)
-	validateCache := fmt.Sprintf("---\ncommand: validate\nunit: test_unit\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\n%s\npin_format: promise-v1\npromise_pins: []\nfiles:\n  - path: docs/specs/units/candidate/unit_test_unit.md\n    hash: sha256:%s\n%s---\n", fixtureStandardsBlock(t, repoRoot), specHash, cacheDeps(t, specPath))
-	validateCache = withValidateCatalog(t, repoRoot, "test_unit", validateCache)
-	if err := os.WriteFile(filepath.Join(cacheDir, "validate_result.md"), []byte(validateCache), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	// Verify cache with only the alignment check — no quality section.
-	specEntry, err := validationcache.BuildEvidenceEntry(repoRoot, "docs/specs/units/candidate/unit_test_unit.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	specEntry.Checks = []validationcache.CheckEntry{{Check: "test.check", Lens: "alignment"}}
-	if _, err := validationcache.WriteCache(repoRoot, "unit", "test_unit", withPromiseFormat(t, repoRoot, "test_unit", "candidate", validationcache.CacheWrite{
-		Command:   "verify",
-		Unit:      "test_unit",
-		Mode:      "full",
-		Result:    "pass",
-		Target:    "candidate",
-		Timestamp: "2026-06-30T11:00:00Z",
-		Entries:   []validationcache.FileEntry{*specEntry},
-	})); err != nil {
-		t.Fatal(err)
-	}
-
-	var stdout, stderr bytes.Buffer
-	if err := runPromote([]string{"--unit", "test_unit", "--repo-root", repoRoot}, &stdout, &stderr); err == nil {
-		t.Fatalf("expected promote to reject a single-lens verify cache, stdout:\n%s", stdout.String())
-	}
-	if !strings.Contains(stdout.String(), "does not carry the current review protocol") {
-		t.Fatalf("expected the lens-coverage rejection, got:\n%s", stdout.String())
-	}
 }

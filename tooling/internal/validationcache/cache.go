@@ -111,8 +111,7 @@ type cacheFile struct {
 	P2Count      int    `yaml:"p2_count"`
 	P3Count      int    `yaml:"p3_count"`
 	// ActionableCount and NeedsDecisionCount partition the retained
-	// non-deferred findings by their report resolution label; deferred
-	// findings are excluded from both counts.
+	// findings by their report resolution label.
 	ActionableCount    int    `yaml:"actionable_count"`
 	NeedsDecisionCount int    `yaml:"needs_decision_count"`
 	Timestamp          string `yaml:"timestamp"`
@@ -162,7 +161,7 @@ type cacheFile struct {
 // cacheFileEntry is one file in a cache's files list: its whole-file hash and
 // ordered chunk sequence with line positions (the baseline side of the change
 // diff), plus its per-check markers. Checks lists the judgment keys attached
-// to this entry (lens coverage and failure-record statuses).
+// to this entry (alignment lens coverage and failure-record statuses).
 type cacheFileEntry struct {
 	Path    string                    `yaml:"path"`
 	Hash    string                    `yaml:"hash"`
@@ -178,8 +177,8 @@ type cacheFileEntry struct {
 	chunkEvidenceSeen bool `yaml:"-"`
 }
 
-// checkEntry is one check marker inside a files entry: the check key, its lens
-// tag (merged verify caches), and the judgment outcome in a failure-record
+// checkEntry is one check marker inside a files entry: the check key, its
+// alignment lens tag on verify caches, and the judgment outcome in a failure-record
 // cache (a fail/blocking cache — delta FAIL records, candidate full-run FAIL
 // records, stable-only confirmation FAIL records): pass (judgment ran and
 // passed), fail (judgment ran and retained at least one finding of any
@@ -193,7 +192,7 @@ type cacheFileEntry struct {
 type checkEntry struct {
 	Check  string `yaml:"check"`
 	Status string `yaml:"status,omitempty"` // pass | fail | carried (required on fail/blocking caches)
-	Lens   string `yaml:"lens,omitempty"`   // alignment | quality (merged verify cache only)
+	Lens   string `yaml:"lens,omitempty"`   // alignment (verify cache only)
 }
 
 // CheckValidate reads and validates the validate cache for the given unit.
@@ -370,8 +369,8 @@ func CheckRuleValidateStable(repoRoot, ruleID string) (CheckResult, error) {
 	return checkCache(repoRoot, "rule", ruleID, "validate", "validate_result.md", []string{"pass", "fail"}, fmt.Sprintf("docs/specs/rules/stable/%s.md", ruleID))
 }
 
-// ExpectedCheck is one required lens-tagged coverage key of the merged verify
-// cache: the key and the lens section it must be recorded under.
+// ExpectedCheck is one required alignment-tagged coverage key of the verify
+// cache: the key and the lens tag it must be recorded under.
 type ExpectedCheck struct {
 	Inputs  []string
 	Unit    string
@@ -382,22 +381,20 @@ type ExpectedCheck struct {
 	Lens    string
 }
 
-// CheckVerifyMerged validates the merged verify cache for promote: the base
-// verify chain (existence, full mode, dependency freshness, non-blocking), and
-// that the cache records an alignment or quality check for every expected
-// key. A cache that covers only one lens cannot prove the merged gate ran.
-// A cache without per-check evidence fails closed: the merged cache format
-// requires per-check lens declarations, and there is no compatibility shim.
-// requireBothLenses additionally requires at least one check
-// of each lens section even when expected names no key (the coverage
-// derivation failed): an existing cache must still prove both lenses ran.
+// CheckVerifyCoverage validates the verify cache for promote: the base verify
+// chain (existence, full mode, dependency freshness, non-blocking), and that
+// the cache records an alignment check for every expected key. A cache without
+// per-check evidence fails closed: the verify cache format requires per-check
+// alignment declarations, and there is no compatibility shim. requireAlignment
+// keeps the alignment-presence requirement when expected names no key (the
+// coverage derivation failed).
 //
 // The expected set is derived lazily through expected, and only after the
 // cache is classified: a missing, unusable, or stale base cache returns before
 // derivation, so a read-only freshness report pays no evidence-discovery work
 // for those outcomes. A nil provider skips key checks entirely. A derivation
 // failure fails closed as STALE with the provider's error as the reason.
-func CheckVerifyMerged(repoRoot, unitName, target string, expected func() ([]ExpectedCheck, error), requireBothLenses bool) (CheckResult, error) {
+func CheckVerifyCoverage(repoRoot, unitName, target string, expected func() ([]ExpectedCheck, error), requireAlignment bool) (CheckResult, error) {
 	var (
 		base CheckResult
 		err  error
@@ -431,10 +428,10 @@ func CheckVerifyMerged(repoRoot, unitName, target string, expected func() ([]Exp
 		}
 	}
 	if len(got) == 0 {
-		// No compatibility shim: a merged verify cache must carry per-check
-		// lens evidence. A cache without it cannot prove either lens ran and
-		// cannot be checked against the current coverage set, so both fresh
-		// and promote fail it closed — re-run `verify@{unit}`.
+		// No compatibility shim: a verify cache must carry per-check alignment
+		// evidence. A cache without it cannot be checked against the current
+		// coverage set, so both fresh and promote fail it closed — re-run
+		// `verify@{unit}`.
 		return CheckResult{
 			Fresh:    false,
 			Category: CategoryStale,
@@ -455,23 +452,20 @@ func CheckVerifyMerged(repoRoot, unitName, target string, expected func() ([]Exp
 		}
 		wants = derived
 	}
-	needAlignment, needQuality := false, false
+	needAlignment := requireAlignment
 	for _, want := range wants {
-		switch want.Lens {
-		case "alignment":
+		if want.Lens == "alignment" {
 			needAlignment = true
-		case "quality":
-			needQuality = true
 		}
 	}
-	if requireBothLenses {
-		// The cache carries per-check evidence, so it must prove both lens
-		// sections ran.
+	if requireAlignment {
 		needAlignment = true
-		needQuality = true
 	}
 	var missingKeys, missingLenses []string
 	for _, want := range wants {
+		if want.Lens != "alignment" {
+			continue
+		}
 		if err := checkExpectedRecord(repoRoot, cache, want); err != nil {
 			return CheckResult{Fresh: false, Category: CategoryStale, Reason: err.Error()}, nil
 		}
@@ -481,9 +475,6 @@ func CheckVerifyMerged(repoRoot, unitName, target string, expected func() ([]Exp
 	}
 	if needAlignment && !hasLens(got, "alignment") {
 		missingLenses = append(missingLenses, "alignment")
-	}
-	if needQuality && !hasLens(got, "quality") {
-		missingLenses = append(missingLenses, "quality")
 	}
 	if len(missingKeys) > 0 || len(missingLenses) > 0 {
 		var parts []string
@@ -496,7 +487,7 @@ func CheckVerifyMerged(repoRoot, unitName, target string, expected func() ([]Exp
 		return CheckResult{
 			Fresh:    false,
 			Category: CategoryStale,
-			Reason:   fmt.Sprintf("verify cache does not cover both lenses — missing %s. Run `verify@%s` again.", strings.Join(parts, ", "), unitName),
+			Reason:   fmt.Sprintf("verify cache does not cover the alignment checks — missing %s. Run `verify@%s` again.", strings.Join(parts, ", "), unitName),
 		}, nil
 	}
 	return base, nil
@@ -613,13 +604,13 @@ type FileEntry struct {
 }
 
 // CheckEntry is one per-check marker inside a files entry: the check key, its
-// lens tag (merged verify caches), and the judgment outcome in a failure
+// lens tag (verify caches), and the judgment outcome in a failure
 // record. The entry a check is attached to is bookkeeping only — evidence is
 // the whole input surface, not a per-check dependency.
 type CheckEntry struct {
 	Check  string `json:"check"`
 	Status string `json:"status,omitempty"` // pass | fail | carried (required on fail/blocking caches)
-	Lens   string `json:"lens,omitempty"`   // alignment | quality (merged verify cache only)
+	Lens   string `json:"lens,omitempty"`   // alignment (verify cache only)
 }
 
 // CacheWrite is the internal gate-finalize rendering bundle. gate-finalize
@@ -639,7 +630,7 @@ type CacheWrite struct {
 	P2Count  int
 	P3Count  int
 	// ActionableCount and NeedsDecisionCount partition the retained
-	// non-deferred findings by their resolution label.
+	// findings by their resolution label.
 	ActionableCount    int
 	NeedsDecisionCount int
 	Timestamp          string
@@ -974,7 +965,7 @@ type CacheSummary struct {
 	P2Count  int
 	P3Count  int
 	// ActionableCount and NeedsDecisionCount partition the retained
-	// non-deferred findings by their resolution label.
+	// findings by their resolution label.
 	ActionableCount    int
 	NeedsDecisionCount int
 	Timestamp          string

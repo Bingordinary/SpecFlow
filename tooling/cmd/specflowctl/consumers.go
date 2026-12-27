@@ -101,9 +101,9 @@ func runConsumers(args []string, stdout, stderr io.Writer) error {
 					var check validationcache.CheckResult
 					if gate == "verify" {
 						if stable {
-							check, err = checkStableUnitVerifyMerged(derivation, absRoot, unit)
+							check, err = checkStableUnitVerifyCoverage(derivation, absRoot, unit)
 						} else {
-							check, err = checkUnitVerifyMerged(derivation, absRoot, unit, "candidate")
+							check, err = checkUnitVerifyCoverage(derivation, absRoot, unit, "candidate")
 						}
 					} else if stable {
 						check, err = validationcache.CheckValidateStable(absRoot, unit)

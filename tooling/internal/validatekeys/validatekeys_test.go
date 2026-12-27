@@ -117,19 +117,16 @@ func TestCatalogKeysAndReads(t *testing.T) {
 		"item:AUTH-AC-001:source",
 		"item:AUTH-AC-001:affects",
 		"item:AUTH-AC-002:substance",
-		"promise:auth.login_api:contract",
-		"promise:auth.login_api:source",
 		"promise:auth.login_api:coverage",
 		"section:Authentication model:design",
-		"section:Authentication model:clarity",
+		"section:Authentication model:consistency",
 		"section:Authentication model:structure",
 		"rule:b_rule_x:section:Authentication model",
 		"file:src/auth/login.go",
 		"global:graph",
 		"global:scope",
-		"global:goal-means",
-		"global:narrative-coherence",
-		"global:cross-behavior-interactions",
+		"global:design-executability",
+		"global:narrative-consistency",
 	}
 	for _, id := range want {
 		if _, ok := byID[id]; !ok {
@@ -311,7 +308,7 @@ func TestCatalogWholeUnitJudgmentsReadEvidence(t *testing.T) {
 	for _, key := range catalog.Keys {
 		byID[key.ID] = key
 	}
-	for _, id := range []string{"global:goal-means", "global:cross-behavior-interactions", "global:scope", "global:acceptance-coverage"} {
+	for _, id := range []string{"global:design-executability", "global:scope", "global:acceptance-coverage"} {
 		key, ok := byID[id]
 		if !ok {
 			t.Fatalf("missing key %q", id)

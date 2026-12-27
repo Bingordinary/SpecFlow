@@ -47,7 +47,7 @@ func TestValidateSuppressionEvidenceControlsFreshnessAndPromote(t *testing.T) {
 	id := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--inputs-file", grInputsManifest(t, proof))
 	desc := main + ": Description"
 	accept := main + ": Testability / Acceptance Criteria"
-	grSubmitOK(t, root, id, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{"1": {main + ": frontmatter", desc}, "3": {accept}, "6": {accept}}))
+	grSubmitOK(t, root, id, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{"1": {main + ": frontmatter", desc}, "3": {accept}, "6": {accept}}))
 	grSubmitOK(t, root, id, "design", "2. Design soundness: FAIL — apparent contradiction\n3. Scope integrity: PASS — checked\n4. Evidence-driven consistency: PASS — checked\n[P1] design — apparent contradiction (actionable)\n  problem: two design statements appear to disagree\n  evidence: both design statements\n  impact: implementation direction is unclear\n  fix: resolve the apparent contradiction\ncheck-2: "+desc+"\ncheck-4: "+desc+"\nFinding affects: "+grRunFindingID(id, "design", 1)+" = 2\n")
 	grSubmitOK(t, root, id, "acceptance", grValidateReport([]string{"5"}, map[string][]string{"5": {accept}}))
 	grSubmitOK(t, root, id, "external", grDependenciesReport(map[string][]string{"7": {desc}, "8": {desc}}))
@@ -122,7 +122,7 @@ func TestVerifySuppressionExtendsCarriedItemEvidence(t *testing.T) {
 	if err := judgments.Check(root, binding.Reference, binding.Layer); err != nil {
 		t.Fatalf("the item record's own object is unchanged; it must stay valid: %v", err)
 	}
-	check, err := checkUnitVerifyMerged(freshDerivation(t, root), root, "auth", "candidate")
+	check, err := checkUnitVerifyCoverage(freshDerivation(t, root), root, "auth", "candidate")
 	if err != nil || check.Fresh {
 		t.Fatalf("changed synthesis evidence left verify fresh: %+v %v", check, err)
 	}

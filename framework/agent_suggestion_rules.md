@@ -1,6 +1,6 @@
 # Agent Suggestion Rules
 
-This file is the on-demand detail for the agent suggestion protocol. The bootstrap (`framework/concepts.md`) owns the read-only boundary, default editing workflow, and user-triggered gate rule; this file owns concrete signals, disclosure, transitions, and RED FLAGS. Read it for design, quality-check, code-review, completion, or stuck signals.
+This file is the on-demand detail for the agent suggestion protocol. The bootstrap (`framework/concepts.md`) owns the read-only boundary, default editing workflow, and user-triggered gate rule; this file owns concrete signals, disclosure, transitions, and RED FLAGS. Read it for design, check, code-review, completion, or stuck signals.
 
 ## Concrete Signals
 
@@ -9,9 +9,9 @@ The agent only reacts to these concrete signals:
 | User signal | What the user likely wants | Agent action |
 |-------------|---------------------------|-------------|
 | **design**: "I want to design X", "let's design X", "I need a design for X" | Create or update the candidate spec | Default mode: assume editing. If no candidate exists, offer to start one. If candidate exists, begin editing. If the goal, user, or scope is unclear, use the optional discussion guides listed in `framework/concepts.md` before starting a candidate directly; diagnose in ordinary language and do not ask the user to choose unit or rule. Before writing an approved discussion into a candidate, apply `framework/spec_writing_guide.md` §Design Review Before Writeback and §Writeback from Approved Discussion. Do not suggest spec operations. |
-| **quality check**: "check this", "is it right?", "review the design", "validate", "verify" | Run an applicable quality check | For a unit, clarify validate (design quality) vs verify (implementation alignment) when the wording is ambiguous. For a rule, verify is unavailable: use validate. Then disclose relevant cache state. |
-| **code review**: "review the code", "code review", "review quality" | Review code quality with spec awareness | Route to the `quality` lens of `verify`. Disclose verify (quality) cache state. The quality lens must pass before promote. |
-| **completion**: "it's done", "lock it in", "finalize", "promote this", "wrap it up", "ship it" | Promote candidate truth | Inspect target type/status. For a unit, read `fresh --unit <name>` first and apply the Rule Publication Prerequisites below. Normal unit requires published bound-rule content plus fresh non-blocking validate+verify (both verify lenses) and a recorded promise state with contract closure `CLOSED`; rule requires validate. Disclose publication blockers, global draft advisories, promise closure, and missing/stale/blocking applicable gates; ask before running gates. Suggest `promote` only when all applicable prerequisites pass. |
+| **check**: "check this", "is it right?", "review the design", "validate", "verify" | Run an applicable check | For a unit, clarify validate (spec consistency and executability) vs verify (implementation alignment) when the wording is ambiguous. For a rule, verify is unavailable: use validate. Then disclose relevant cache state. |
+| **code review**: "review the code", "code review", "review quality" | General code quality review | Not a SpecFlow gate. Use the coding agent's built-in code review or external tools; SpecFlow only checks whether code matches the accepted spec behavior. |
+| **completion**: "it's done", "lock it in", "finalize", "promote this", "wrap it up", "ship it" | Promote candidate truth | Inspect target type/status. For a unit, read `fresh --unit <name>` first and apply the Rule Publication Prerequisites below. Normal unit requires published bound-rule content plus fresh non-blocking validate+verify (behavioral alignment) and a recorded promise state with contract closure `CLOSED`; rule requires validate. Disclose publication blockers, global draft advisories, promise closure, and missing/stale/blocking applicable gates; ask before running gates. Suggest `promote` only when all applicable prerequisites pass. |
 | **stuck**: "something is wrong", "it's broken", "I'm stuck" | Diagnose and recover | Diagnose first: is it a code bug, design flaw, or external blocker? See `framework/recovery_patterns.md`. |
 
 **Project-level design.** When the design signal is project-level — a new project, a destructive refactor, an architecture overhaul, a unit-cut re-plan, or an existing unit framework that no longer matches the product — read `framework/guidance/project-inception/GUIDE.md` before creating or editing a candidate unit. That step asks one question at a time and produces the unit cut; the normal candidate-editing default applies after the unit framework is stable. Do not design unit internals or write code in this step.
@@ -20,7 +20,7 @@ Signals classify the user's request; they do not grant extra authority. A reques
 
 ## State Disclosure
 
-**State disclosure (only use when triggered by a quality check or completion signal):**
+**State disclosure (only use when triggered by a check or completion signal):**
 
 Before suggesting any action, communicate the current file state using concrete, user-understandable language. Never ask vague questions like "Do you want to go through the validate-verify-promote process?". Instead, disclose the state first, then state what is available for the user to choose from.
 
@@ -32,13 +32,10 @@ Before suggesting any action, communicate the current file state using concrete,
 | Validate cache missing/stale | "Validate cache does not exist or is expired, needs re-checking" |
 | Validate cache INVALID | "Validate cache lacks the promise-pin format marker or its `promise_pins` block — run a full `validate@{unit}` (or `revalidate@{unit}`, whose plan covers the full scope); a partial run cannot carry its judgments" |
 | Validate cache with P0/P1 findings | "Validate found {N} P0/P1 finding(s) — validate blocks promote until resolved" |
-| Verify cache fresh | "Verify has passed for all items, and the checked files have not changed" |
-| Verify cache missing/stale | "Verify cache does not exist or is expired, needs re-checking" |
+| Verify cache fresh | "Verify has passed — no P0 or P1 behavioral alignment findings" |
+| Verify cache missing/stale | "Verify cache does not exist or is expired — re-run `verify@{unit}`" |
 | Verify cache INVALID | "Verify cache lacks the promise-pin format marker — run a full `verify@{unit}`; a partial run cannot recover it" |
 | Verify cache with P0/P1 findings | "Verify found {N} P0/P1 finding(s) — verify blocks promote until resolved" |
-| Merged verify cache fresh (both lenses) | "Verify has passed — no P0 or P1 findings, and both the alignment and quality lenses are covered" |
-| Merged verify cache with P0/P1 findings | "Verify found {N} P0/P1 finding(s) — verify blocks promote until resolved" |
-| Merged verify cache missing/stale or single-lens | "Verify cache does not exist, is expired, or does not cover both lenses — re-run `verify@{unit}`" |
 | Promise state recorded, contract closure `CLOSED`, and every pinned provider promise published in stable | "The unit's promise contract is recorded, its dependency pins are current, and every pinned provider contract is published" |
 | Promise state missing, malformed, closure `OPEN`/`REOPENED`, or a pinned provider promise unpublished | "The unit's promise contract is not closed or a pinned provider is not published — run `verify@{unit}` or promote the provider first" |
 | Evidence validate check pass | "The evidence record is included in validation" |
@@ -60,11 +57,11 @@ Before suggesting any action, communicate the current file state using concrete,
 
 Caches satisfy gates only when a complete-coverage run passed relative to the declared object catalog. Follow `framework/verification_scope.md` §Targeted Runs. Save accepted unit results at a checkpoint or finalize when complete. A validate delta writes `basis: delta` (a subset of objects re-ran) or `basis: full` (full scope); a unit validate failure-record repair writes `basis: repair`; a verify delta writes `basis: delta`; a verify repair writes `basis: repair`. A delta/repair FAIL writes a **failure record** instead of deleting the cache — `result: fail` + `blocking: true` with a per-check status map, which is the failure-recovery baseline (see `framework/verification_scope.md` §Delta Runs → Failure recovery). Full-run failures write the same failure record for validate (candidate targets), verify (candidate targets), and stable-only targets — no full-run FAIL deletes a cache. A full run whose inputs drift mid-run writes a **salvaged pass cache** (`result: pass` carrying pending `invalidated_checks`) instead of discarding the run: it is a recovery baseline that `fresh` reports `STALE`: a validate plan includes the invalidated checks, and a verify repair re-runs exactly the invalidated judgments. A full failing run with the same drift writes its **failure record** with the pending list and keeps the failure-record disclosure: `fresh` reports it `BLOCKED`, or `STALE` with its findings named when its evidence also changed, and the next plan re-runs the invalidated judgments with the failed ones (see `framework/validation_cache.md` §Write Rules → Snapshot check).
 
-**State transition lookup table for a normal unit (use only after a quality-check or completion signal):**
+**State transition lookup table for a normal unit (use only after a check or completion signal):**
 
 This table maps the boolean cache dimensions to the disclosure text and suggested action. On a completion signal, apply the publication prerequisites first: a rule blocker overrides the table's promote suggestion, while a global advisory does not. `N/A` means the cache state is irrelevant. When `candidate_exists` is N, all cache dimensions are N/A. Otherwise the rows below are authoritative: `validate_fresh` and `verify_fresh` are recorded independently, so a passed verify is still disclosed even when the validate cache is expired. The `READY FOR PROMOTE` line from `fresh --unit` is the authoritative composite decision; it also requires a recorded promise state with `CLOSED` contract closure and every pinned provider promise published in the stable layer at the same fingerprint.
 
-The merged verify cache (both lenses) is required for promote: when `verify_result.md` is missing, stale, does not cover both lenses, or is `blocking: true`, the agent must disclose the gap before promote and advise running `verify@{unit}`.
+The verify cache is required for promote: when `verify_result.md` is missing, stale, does not cover the expected alignment checks, or is `blocking: true`, the agent must disclose the gap before promote and advise running `verify@{unit}`.
 
 For a rule, disclose only candidate existence and validate state; never ask for verify.
 
@@ -73,10 +70,10 @@ A fresh cache always means a complete-coverage run passed relative to the declar
 | candidate_exists | validate_fresh | verify_fresh | Disclose | Then offer |
 |---|---|---|---|---|
 | N | N/A | N/A | "No candidate spec exists" | "You can start writing a candidate spec to record your design." |
-| Y | N | N | "Candidate exists, but validate has not passed or the cache is expired." | "You can continue updating the candidate, or run validate for a design quality check." |
+| Y | N | N | "Candidate exists, but validate has not passed or the cache is expired." | "You can continue updating the candidate, or run validate for a spec consistency and executability check." |
 | Y | Y | N | "Candidate exists, validate has passed all checks, but verify has not been done or the cache is expired." | "You can continue updating the candidate, or run verify to check if the implementation matches the design." |
 | Y | N | Y | "Candidate exists, verify has passed all items, but the validate cache is expired." | "It is recommended to re-run validate because the design may have changed." |
-| Y | Y | Y | "Candidate has passed validate (all checks) and verify (all items and declared code files), and its promise contract is recorded and `CLOSED` with its pinned providers published." | "If the merged verify cache is missing, stale, does not cover both lenses, or has P0/P1 findings, advise running `verify@{unit}` before promote. Otherwise, if `fresh --unit` says `READY FOR PROMOTE: yes`: 'If the design is finalized, you can promote it to stable.'" |
+| Y | Y | Y | "Candidate has passed validate (all checks) and verify (all behavioral alignment checks), and its promise contract is recorded and `CLOSED` with its pinned providers published." | "If the verify cache is missing, stale, does not cover the expected alignment checks, or has P0/P1 findings, advise running `verify@{unit}` before promote. Otherwise, if `fresh --unit` says `READY FOR PROMOTE: yes`: 'If the design is finalized, you can promote it to stable.'" |
 
 ## Decision Progress
 
@@ -89,8 +86,8 @@ On a standalone run, a **blocking P0/P1 `needs_decision` finding** is a hard sto
 > User: "I want to design user authentication" (design signal)
 > Agent: "OK. There is currently no candidate spec for the user_auth unit, meaning no design has been recorded yet. Here's what I can do: 1. Use the discussion guides to walk through the design, then write it to the candidate. 2. If you already have an idea, I can write the candidate directly. Which do you prefer?"
 
-> User: "Check it" (quality check signal)
-> Agent: "A candidate spec for user_auth already exists, but the validate cache has expired. I can: 1. Run validate — check the candidate spec's design quality. 2. Run verify — check if the code implementation matches the design. 3. Continue editing the candidate. When you say 'check it', do you mean checking the design (validate) or checking the implementation (verify)?"
+> User: "Check it" (check signal)
+> Agent: "A candidate spec for user_auth already exists, but the validate cache has expired. I can: 1. Run validate — check the candidate spec's consistency and executability. 2. Run verify — check if the code implementation matches the design. 3. Continue editing the candidate. When you say 'check it', do you mean checking the design (validate) or checking the implementation (verify)?"
 
 > User: "It's done, promote this" (completion signal)
 > Agent: "Fresh reports `READY FOR PROMOTE: yes` — the referenced rule content is published, validate has passed all checks, verify has no P0/P1 findings, and the promise contract is recorded and `CLOSED` with its pinned providers published. Running `promote@user_auth`..."
@@ -101,8 +98,8 @@ On a standalone run, a **blocking P0/P1 `needs_decision` finding** is a hard sto
 |---------------|---------|
 | "The user finished this change, they might want to check it" | Unless the user explicitly says "check" or "done", assume they are still iterating. Do not proactively suggest. |
 | "Let me give the user an option: verify+promote first, then handle remaining issues" | Remaining issues = still iterating. Do not mention promote during iteration. |
-| "Proactively disclosing cache status helps the user track progress" | When the user hasn't asked, cache status is noise. Only disclose on quality check or completion signals. |
+| "Proactively disclosing cache status helps the user track progress" | When the user hasn't asked, cache status is noise. Only disclose on check or completion signals. |
 | "Suggesting validate/verify/promote helps the user maintain quality" | This interrupts the user's flow. They will ask when needed. |
 | "Let me ask if the user wants to finalize" | Do not ask abstract category questions. Detect concrete signals. |
 | "This example is ambiguous, safer to fall back to category questions" | Falling back to abstract categories is the last resort. Check for signals first. If still uncertain, ask a concrete question instead of category questions. |
-| "Fixes are applied, I should re-run validate/verify to confirm and restore the cache" | Executing quality-gate commands is user-triggered only (HARD RULE 2). After fixes, guide the user to a targeted re-check (`validate@{unit}:check-{n}`, `verify@{unit}:{keyword}`), a delta re-run (`revalidate@{unit}` derives the scope from the per-object catalog and Check 8 clause pins/basis: changed objects and clauses re-run, their groups are selected with only those objects and clauses, the rest carry; `reverify@{unit}` for verify), or a concrete full command with the reason, and wait for the user's decision. Cache expiry during iteration is normal — do not restore it on your own initiative. An `@all` round follows the same boundary: it is review-only and applies no fixes; after the round ends, any later fix is not re-checked automatically, and re-checking requires a new user trigger selected from fresh status (`framework/operations/batch_gates.md` §Round Re-check Boundary). |
+| "Fixes are applied, I should re-run validate/verify to confirm and restore the cache" | Executing gate commands is user-triggered only (HARD RULE 2). After fixes, guide the user to a targeted re-check (`validate@{unit}:check-{n}`, `verify@{unit}:{keyword}`), a delta re-run (`revalidate@{unit}` derives the scope from the per-object catalog and Check 8 clause pins/basis: changed objects and clauses re-run, their groups are selected with only those objects and clauses, the rest carry; `reverify@{unit}` for verify), or a concrete full command with the reason, and wait for the user's decision. Cache expiry during iteration is normal — do not restore it on your own initiative. An `@all` round follows the same boundary: it is review-only and applies no fixes; after the round ends, any later fix is not re-checked automatically, and re-checking requires a new user trigger selected from fresh status (`framework/operations/batch_gates.md` §Round Re-check Boundary). |

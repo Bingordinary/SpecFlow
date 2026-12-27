@@ -9,7 +9,7 @@ import (
 )
 
 // TestCrossNewFindingCarriesResolutionLabel pins that a new cross finding is
-// a normal gate-driving finding and carries the same (actionable|needs_decision)
+// a normal blocking finding and carries the same (actionable|needs_decision)
 // label. Without the label a user-decision finding would lose its classification
 // before recovery can re-judge and re-report it.
 func TestCrossNewFindingCarriesResolutionLabel(t *testing.T) {
@@ -21,9 +21,9 @@ func TestCrossNewFindingCarriesResolutionLabel(t *testing.T) {
 	front := main + ": frontmatter"
 
 	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--relationships", "cross_unit_cohesion")
-	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1":                  {front, desc},
-		gaterun.ClarityCheck: {main + ": all"},
+		gaterun.ConsistencyCheck: {main + ": all"},
 	}))
 	grSubmitOK(t, root, runID, "design", grValidateReport([]string{"2", "3", "4"}, map[string][]string{
 		"2": {desc},

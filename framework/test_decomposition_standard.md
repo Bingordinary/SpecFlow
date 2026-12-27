@@ -93,7 +93,7 @@ If the acceptance item's `description` already contains Gherkin-style scenarios,
 
 ### Verify checking test design
 
-The verify step evaluates **coverage completeness** (are tests missing?) — defined in `framework/unit_verify_checklist.md` Step 2's Test Design Sub-check. The meaningfulness of the unit's own test files is owned by the verify `quality` lens (see `framework/unit_verify_checklist.md` §The quality lens → Test Quality).
+The verify step uses tests as behavioral evidence for acceptance items. Test quality is not graded by SpecFlow; use the coding agent's own review tools.
 
 #### Coverage completeness (missing test detection)
 

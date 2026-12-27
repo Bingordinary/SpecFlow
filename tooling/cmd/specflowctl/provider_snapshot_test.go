@@ -38,7 +38,7 @@ func editProviderSpec(t *testing.T, root, old, new string) {
 
 func submitValidateAllSessions(t *testing.T, root, runID, main string) {
 	t.Helper()
-	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1": {main + ": Narrative"},
 	}))
 	grSubmitOK(t, root, runID, "design", grValidateReport([]string{"2", "3", "4"}, map[string][]string{
@@ -147,12 +147,14 @@ func submitVerifyAllSessions(t *testing.T, root, runID, main string) {
 	t.Helper()
 	run := mustLoadRun(t, root, runID)
 	for _, ck := range run.Coverage {
-		report := grDefaultQualityReport(run, ck)
-		if ck.Kind == gaterun.SessionKindUnit {
+		var report string
+		switch {
+		case ck.Kind == gaterun.SessionKindUnit:
 			report = grVerifyUnitScanReport(t, root, run, ck.Key)
-		}
-		if gaterun.IsItemKind(ck.Kind) {
+		case gaterun.IsItemKind(ck.Kind):
 			report = grVerifyItemReport(ck.Key, main, "src/web.go")
+		default:
+			t.Fatalf("unexpected coverage kind %q", ck.Kind)
 		}
 		path := filepath.Join(t.TempDir(), "report.md")
 		if err := os.WriteFile(path, []byte(report), 0644); err != nil {
@@ -285,7 +287,7 @@ func TestValidatePendingImportSurvivesProviderNarrativeEdit(t *testing.T) {
 	main := "docs/specs/units/candidate/unit_web.md"
 	runID := grPlan(t, root, "--gate", "validate", "--unit", "web", "--target", "candidate")
 	editProviderSpec(t, root, "Narrative.", "Narrative rewritten.")
-	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1": {main + ": Narrative"},
 	}))
 	grSubmitOK(t, root, runID, "design", grValidateReport([]string{"2", "3", "4"}, map[string][]string{

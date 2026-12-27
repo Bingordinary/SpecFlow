@@ -127,9 +127,6 @@ func TestGateMissionPlanStatusAndPrompt(t *testing.T) {
 	if len(planned.Coverage) != 4 || planned.Coverage[0].CoveredBy != "" {
 		t.Fatalf("wrong planned coverage detail: %+v", planned.Coverage)
 	}
-	if len(planned.DeferredFindings) != 0 || !strings.Contains(out.String(), `"deferred_findings": []`) {
-		t.Fatalf("plan must show an empty deferred findings array: %s", out.String())
-	}
 	var status bytes.Buffer
 	if err := runGateStatus([]string{"--repo-root", root, "--run", planned.RunID, "--format", "json"}, &status, &errOut); err != nil {
 		t.Fatal(err)
@@ -140,9 +137,6 @@ func TestGateMissionPlanStatusAndPrompt(t *testing.T) {
 	}
 	if current.RunID != planned.RunID || len(current.UncoveredKeys) != 4 {
 		t.Fatalf("wrong status: %+v", current)
-	}
-	if len(current.DeferredFindings) != 0 || !strings.Contains(status.String(), `"deferred_findings": []`) {
-		t.Fatalf("status must show an empty deferred findings array: %s", status.String())
 	}
 	var jsonOut, prompt bytes.Buffer
 	args := []string{"--repo-root", root, "--run", planned.RunID, "--keys", "document"}
@@ -170,7 +164,7 @@ func TestGateMissionPlanStatusAndPrompt(t *testing.T) {
 	report := mission.Sessions[0].ReportContract.Template
 	for _, pair := range [][2]string{
 		{"1. <check name>: <PASS|WARNING|FAIL> — <reason>", "1. Structural integrity: PASS — checked"},
-		{"10. <check name>: <PASS|WARNING|FAIL> — <reason>", "10. Clarity: PASS — checked"},
+		{"10. <check name>: <PASS|WARNING|FAIL> — <reason>", "10. Internal consistency: PASS — checked"},
 	} {
 		report = strings.Replace(report, pair[0], pair[1], 1)
 	}
@@ -182,7 +176,7 @@ func TestGateMissionPlanStatusAndPrompt(t *testing.T) {
 	if strings.Contains(report, "<") {
 		t.Fatalf("unfilled report template:\n%s", report)
 	}
-	invalid := strings.Replace(report, "10. Clarity: PASS — checked\n", "", 1)
+	invalid := strings.Replace(report, "10. Internal consistency: PASS — checked\n", "", 1)
 	if _, err := grSubmit(t, root, planned.RunID, "document", invalid); err == nil || !strings.Contains(err.Error(), "check \"10\" has no verdict") {
 		t.Fatalf("missing template field was not rejected: %v", err)
 	}
@@ -287,7 +281,7 @@ func TestGateMissionPromptInlinesProtocol(t *testing.T) {
 		"----- Inlined protocol from framework/unit_validate_checklist.md",
 		"## Target-layer applicability",
 		"## Check 1 — Structural integrity",
-		"## Check 10 — Clarity",
+		"## Check 10 — Internal consistency",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("prompt lacks expected standard text %q:\n%s", want, prompt)
@@ -337,7 +331,7 @@ func TestGateMissionValidateFinalSynthesis(t *testing.T) {
 	grWriteSpec(t, root, "auth")
 	main := "docs/specs/units/candidate/unit_auth.md"
 	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
-	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1": {main + ": Description"},
 		"3": {main + ": Testability / Acceptance Criteria"},
 		"6": {main + ": Testability / Acceptance Criteria"},
@@ -358,8 +352,6 @@ func TestGateMissionValidateFinalSynthesis(t *testing.T) {
 		"----- Inlined protocol from framework/verification_scope.md (Final synthesis)",
 		"----- Inlined protocol from framework/severity_policy.md (4. Severity Levels)",
 		"----- Inlined protocol from framework/severity_policy.md (9. Severity Consistency Check)",
-		"----- Inlined protocol from framework/unit_validate_checklist.md (Extraction re-verification (Check 2 Step 1, Check 5))",
-		"----- Inlined protocol from framework/spec_writing_guide.md (15.2 Externally observable only)",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("prompt lacks inlined protocol %q:\n%s", want, prompt)
@@ -454,7 +446,7 @@ func TestGateMissionsCoverRuleVerifyAndCross(t *testing.T) {
 	grWriteFile(t, root, "src/auth.go", "package auth\n")
 	verifyRun := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate")
 	item := missionJSON(t, root, verifyRun, "auth.core")
-	if item.Sessions[0].ProtocolScope != "Target-layer applicability and Steps 2, 3, 4, 6, 7 for acceptance item(s) item:auth:auth.core" || !strings.Contains(item.Sessions[0].ReportContract.Template, "Part A:") || strings.Contains(item.Sessions[0].ReportContract.Template, "Part B:") || !strings.Contains(item.Sessions[0].ReportContract.Template, "Severity:") {
+	if item.Sessions[0].ProtocolScope != "Target-layer applicability and Steps 2, 7 for acceptance item(s) item:auth:auth.core" || !strings.Contains(item.Sessions[0].ReportContract.Template, "Part A:") || strings.Contains(item.Sessions[0].ReportContract.Template, "Part B:") || !strings.Contains(item.Sessions[0].ReportContract.Template, "Severity:") {
 		t.Fatalf("wrong verify item mission: %+v", item.Sessions[0])
 	}
 	if !strings.Contains(strings.Join(item.Constraints, "\n"), "missing read ref: <repo-relative path>") {
@@ -462,29 +454,9 @@ func TestGateMissionsCoverRuleVerifyAndCross(t *testing.T) {
 	}
 	grSubmitOK(t, root, verifyRun, "auth.core", grVerifyItemBody("auth.core", "MISMATCH (acceptance)", "broken at src/auth.go:1")+grVerifyAnalysisFields("auth.core")+"auth.core: "+main+": acceptance_item:auth.core\nauth.core: src/auth.go: all\n")
 
-	code := missionJSON(t, root, verifyRun, "code:src/auth.go")
-	if !strings.Contains(code.Sessions[0].ReportContract.Template, "conclusion: FACTS") ||
-		strings.Contains(code.Sessions[0].ReportContract.Template, "Dependency scope:") {
-		t.Fatalf("public code mission template must carry facts only, got:\n%s", code.Sessions[0].ReportContract.Template)
-	}
-	for _, req := range code.Sessions[0].ReportContract.Requirements {
-		if strings.Contains(req.Description, "Dependency scope") {
-			t.Fatalf("public code mission must not carry a dependency-scope requirement, got %+v", req)
-		}
-	}
-	if !strings.Contains(strings.Join(code.Constraints, "\n"), "missing read ref: <repo-relative path>") {
-		t.Fatalf("public code mission lacks the missing-read-ref constraint: %v", code.Constraints)
-	}
-
-	grPreparePublic(t, root, mustLoadRun(t, root, verifyRun), []string{"design:auth:src/auth.go"})
-	file := missionJSON(t, root, verifyRun, "src/auth.go")
-	if file.Sessions[0].ProtocolRef != "framework/unit_verify_checklist.md" || !strings.Contains(file.Sessions[0].ReportContract.Template, "spec_requirements:") {
-		t.Fatalf("wrong quality file mission: %+v", file.Sessions[0])
-	}
-	grSubmitOK(t, root, verifyRun, "src/auth.go", grQualityReport("src/auth.go", main))
 	grAutoSubmitRemaining(t, root, verifyRun)
 	cross := missionJSON(t, root, verifyRun, "cross")
-	if len(cross.Sessions[0].Dependencies) != 5 || cross.Sessions[0].Dependencies[0].Digest == "" || len(cross.Sessions[0].Dependencies[0].Verdicts) == 0 ||
+	if len(cross.Sessions[0].Dependencies) != 2 || cross.Sessions[0].Dependencies[0].Digest == "" || len(cross.Sessions[0].Dependencies[0].Verdicts) == 0 ||
 		len(cross.Sessions[0].ProtocolInline) == 0 || !strings.Contains(cross.Sessions[0].ReportContract.Template, "Finding disposition:") || strings.Contains(cross.Sessions[0].ReportContract.Template, "Effective status:") {
 		t.Fatalf("wrong cross mission: %+v", cross.Sessions[0])
 	}
@@ -519,9 +491,9 @@ func TestGateMissionGrantsReadOnlyFrameworkInspection(t *testing.T) {
 	}
 
 	verifyRun := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate")
-	codeMission := missionJSON(t, root, verifyRun, "code:src/auth.go")
-	if !strings.Contains(strings.Join(codeMission.Constraints, "\n"), grant) {
-		t.Fatalf("verify code mission does not grant the read-only framework inspection subcommands: %v", codeMission.Constraints)
+	itemMission := missionJSON(t, root, verifyRun, "auth.core")
+	if !strings.Contains(strings.Join(itemMission.Constraints, "\n"), grant) {
+		t.Fatalf("verify item mission does not grant the read-only framework inspection subcommands: %v", itemMission.Constraints)
 	}
 }
 
@@ -576,120 +548,6 @@ func TestGateMissionSelfSubmissionContract(t *testing.T) {
 	}
 }
 
-// TestGateMissionCoBatchedContractFollowsEachKind pins the co-batched
-// code+design session's report contract: each block follows its own coverage
-// kind — the code block carries the facts form with no scope lines, and the
-// design block carries the design template with its scope example.
-func TestGateMissionCoBatchedContractFollowsEachKind(t *testing.T) {
-	root := createCLITestRepo(t)
-	grEnableMissionLayout(t, root)
-	grWriteSpec(t, root, "auth")
-	grWriteFile(t, root, "src/auth.go", "package auth\n")
-	runID := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate")
-
-	var out, errOut bytes.Buffer
-	keys := "code:src/auth.go,design:auth:src/auth.go"
-	if err := runGateMission([]string{"--repo-root", root, "--run", runID, "--keys", keys, "--format", "json"}, &out, &errOut); err != nil {
-		t.Fatal(err)
-	}
-	var mission gateMission
-	if err := json.Unmarshal(out.Bytes(), &mission); err != nil {
-		t.Fatal(err)
-	}
-	template := mission.Sessions[0].ReportContract.Template
-	if !strings.Contains(template, "File: code:src/auth.go\nconclusion: FACTS\nfacts:") {
-		t.Fatalf("co-batched template must carry the code block's facts form, got:\n%s", template)
-	}
-	if strings.Contains(template, "File: code:src/auth.go\nconclusion: <acceptable") {
-		t.Fatalf("co-batched template must not ask the code block for a design conclusion:\n%s", template)
-	}
-	if !strings.Contains(template, "File: design:auth:src/auth.go\nconclusion: <acceptable|needs_attention|unacceptable>") {
-		t.Fatalf("co-batched template must carry the design block's conclusion form, got:\n%s", template)
-	}
-	// The report contract must state the two rules the validator enforces and
-	// the short template form omitted: where a public finding block goes, and
-	// the exact gate_findings grammar.
-	if !strings.Contains(template, "a public potential finding is a finding block written inside this code block") {
-		t.Fatalf("co-batched template must place public finding blocks inside the code block, got:\n%s", template)
-	}
-	if !strings.Contains(template, "gate_findings: none | [P0|P1] {finding};") {
-		t.Fatalf("co-batched template must state the gate_findings grammar, got:\n%s", template)
-	}
-	requirementIDs := map[string]bool{}
-	var specBasisRequirement string
-	for _, rule := range mission.Sessions[0].ReportContract.Requirements {
-		requirementIDs[rule.ID] = true
-		if rule.ID == "quality-spec-basis" {
-			specBasisRequirement = rule.Description
-		}
-	}
-	for _, id := range []string{"public-finding-placement", "quality-finding-id-order"} {
-		if !requirementIDs[id] {
-			t.Fatalf("co-batched report contract is missing requirement %q", id)
-		}
-	}
-	// The contract defines the anchor syntax in both places a reviewer reads:
-	// the template's Spec basis form and the printed requirement. A heading
-	// anchor is the heading text, never the heading line with its '#' markers.
-	if !strings.Contains(template, "without its leading '#' markers") {
-		t.Fatalf("co-batched template must state the heading-text spelling of Spec basis anchors, got:\n%s", template)
-	}
-	if !strings.Contains(specBasisRequirement, "without its leading '#' markers") {
-		t.Fatalf("quality-spec-basis must state the heading-text spelling, got %q", specBasisRequirement)
-	}
-
-	// The printed submission command must be self-consistent: its --keys list
-	// is exactly the batch its session id is derived from, so following the
-	// printed command submits successfully.
-	batch := []string{"code:src/auth.go", "design:auth:src/auth.go"}
-	wantSession := gaterun.SessionID(batch)
-	if mission.Sessions[0].SessionID != wantSession {
-		t.Fatalf("session id = %q, want %q", mission.Sessions[0].SessionID, wantSession)
-	}
-	wantSubmission := "tooling/bin/specflowctl gate-submit --run " + runID + " --session " + wantSession + " --keys code:src/auth.go,design:auth:src/auth.go --report " + mission.Sessions[0].ReportPath
-	if mission.Submission != wantSubmission {
-		t.Fatalf("submission command = %q, want %q", mission.Submission, wantSubmission)
-	}
-}
-
-// TestGateMissionCoBatchedPrintedSubmissionSubmits follows the mission's
-// printed submission command verbatim (its session id and --keys list) and
-// confirms gate-submit accepts it — the exact path that failed before the fix,
-// when the printed --keys dropped the code key and no longer derived the
-// printed session id.
-func TestGateMissionCoBatchedPrintedSubmissionSubmits(t *testing.T) {
-	root := createCLITestRepo(t)
-	grEnableMissionLayout(t, root)
-	grWriteSpec(t, root, "auth")
-	main := "docs/specs/units/candidate/unit_auth.md"
-	grWriteFile(t, root, "src/auth.go", "package auth\n")
-	runID := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate")
-	grSubmitOK(t, root, runID, "auth.core", grVerifyItemReport("auth.core", main, "src/auth.go"))
-
-	var out, errOut bytes.Buffer
-	if err := runGateMission([]string{"--repo-root", root, "--run", runID, "--keys", "code:src/auth.go,design:auth:src/auth.go", "--format", "json"}, &out, &errOut); err != nil {
-		t.Fatal(err)
-	}
-	var mission gateMission
-	if err := json.Unmarshal(out.Bytes(), &mission); err != nil {
-		t.Fatal(err)
-	}
-	// Read the --keys value out of the printed command, exactly as the
-	// coordinator would.
-	prefix := "tooling/bin/specflowctl gate-submit --run " + runID + " --session " + mission.Sessions[0].SessionID + " --keys "
-	printedKeys := strings.TrimSuffix(strings.TrimPrefix(mission.Submission, prefix), " --report "+mission.Sessions[0].ReportPath)
-	if printedKeys != "code:src/auth.go,design:auth:src/auth.go" {
-		t.Fatalf("printed --keys = %q, want the full assigned batch", printedKeys)
-	}
-	if err := grSubmitPrinted(t, root, runID, mission.Sessions[0].SessionID, printedKeys, grCoBatchedPairedReport()); err != nil {
-		t.Fatalf("following the printed submission command failed: %v", err)
-	}
-}
-
-// TestGateMissionReportLineFormsMatchValidator pins the prompt's "Required
-// report lines and values" section to the line prefixes the validator parses:
-// the logical check key is not itself a report line for checks, file, and
-// cross sessions.
 func TestGateMissionReportLineFormsMatchValidator(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -702,7 +560,6 @@ func TestGateMissionReportLineFormsMatchValidator(t *testing.T) {
 	}{
 		{"checks", gaterun.GateValidate, gaterun.SessionKindChecks, "1", "1. <check name>", "1. Structural integrity: PASS — checked", "PASS"},
 		{"item", gaterun.GateVerify, gaterun.SessionKindItem, "auth.core", "auth.core", "auth.core: MISMATCH (acceptance) — src/auth.go:1", "MISMATCH"},
-		{"file", gaterun.GateVerify, gaterun.SessionKindDesign, "src/auth.go", "conclusion", "conclusion: acceptable — ok", "acceptable"},
 		{"cross", gaterun.GateVerify, gaterun.SessionKindCross, "cross", "Cross-check", "Cross-check: 5/5 PASS — ok", "PASS"},
 	}
 	for _, tc := range cases {
@@ -747,100 +604,6 @@ func renderMissionPrompt(t *testing.T, run *gaterun.Run, session *gaterun.Sessio
 	var buf bytes.Buffer
 	writeGatePrompt(&buf, mission)
 	return buf.String()
-}
-
-// TestFinalSynthesisMissionExcludesPublicObservations pins the consumer-scoped
-// mission projection: per-file public observations are design input only, so
-// the final synthesis carries the findings it must dispose — with their detail
-// blocks — but not the observation transcript the findings already summarize.
-func TestFinalSynthesisMissionExcludesPublicObservations(t *testing.T) {
-	root := createCLITestRepo(t)
-	grEnableMissionLayout(t, root)
-	main := grWriteSpec(t, root, "auth")
-	grWriteFile(t, root, "src/auth.go", "package auth\n")
-
-	id := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate")
-	run := mustLoadRun(t, root, id)
-
-	codeKey := "code:src/auth.go"
-	public := grDefaultQualityReport(run, *run.CoverageByKey(codeKey))
-	public += "[P2] src/auth.go:1 — responsibility is unclear (actionable)\n  problem: responsibility is unclear\n  evidence: package auth\n  impact: maintenance is harder\n  fix: clarify the boundary\n"
-	if err := sharedSubmit(t, root, id, codeKey, public); err != nil {
-		t.Fatalf("public code session: %v", err)
-	}
-
-	// The design mission consumes the public record and must dispose it.
-	var missionOut, missionErr bytes.Buffer
-	if err := runGateMission([]string{"--repo-root", root, "--run", id, "--keys", "design:auth:src/auth.go", "--format", "json"}, &missionOut, &missionErr); err != nil {
-		t.Fatalf("design mission: %v (%s)", err, missionErr.String())
-	}
-	var designMission gateMission
-	if err := json.Unmarshal(missionOut.Bytes(), &designMission); err != nil {
-		t.Fatal(err)
-	}
-	design := designMission.Sessions[0]
-	if len(design.Dependencies) != 1 || len(design.Dependencies[0].Observations) != 1 {
-		t.Fatalf("design mission lost the public record it must dispose: %+v", design.Dependencies)
-	}
-	observation := design.Dependencies[0].Observations[0]
-	designReport := grDefaultQualityReport(run, *run.CoverageByKey("design:auth:src/auth.go")) +
-		"Observation disposition: " + observation.ID + " = retained — the file's responsibility belongs to the unit\n"
-	if err := sharedSubmit(t, root, id, "design:auth:src/auth.go", designReport); err != nil {
-		t.Fatalf("design session: %v", err)
-	}
-	designState, err := gaterun.LoadSessionState(root, run, "design:auth:src/auth.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(designState.Result.Findings) != 1 {
-		t.Fatalf("retained observation did not become one unit finding: %+v", designState.Result.Findings)
-	}
-	finding := designState.Result.Findings[0]
-
-	grSubmitOK(t, root, id, "auth.core", grVerifyItemReport("auth.core", main, "src/auth.go"))
-	grAutoSubmitRemaining(t, root, id)
-
-	var crossOut, crossErr bytes.Buffer
-	if err := runGateMission([]string{"--repo-root", root, "--run", id, "--final", "--format", "json"}, &crossOut, &crossErr); err != nil {
-		t.Fatalf("final mission: %v (%s)", err, crossErr.String())
-	}
-	var crossMission gateMission
-	if err := json.Unmarshal(crossOut.Bytes(), &crossMission); err != nil {
-		t.Fatal(err)
-	}
-	cross := crossMission.Sessions[0]
-	var carried *gaterun.Finding
-	for _, dependency := range cross.Dependencies {
-		if len(dependency.Observations) != 0 {
-			t.Fatalf("final synthesis received public observations it does not dispose: %+v", dependency.Observations)
-		}
-		for i := range dependency.Findings {
-			if dependency.Findings[i].ID == finding.ID {
-				carried = &dependency.Findings[i]
-			}
-		}
-	}
-	if carried == nil {
-		t.Fatalf("final synthesis lost the finding it must dispose: %s", finding.ID)
-	}
-	if !strings.Contains(carried.Detail, "Public observation: "+observation.ID) {
-		t.Fatalf("the finding no longer carries its observation evidence: %s", carried.Detail)
-	}
-
-	var promptOut, promptErr bytes.Buffer
-	if err := runGateMission([]string{"--repo-root", root, "--run", id, "--final", "--format", "prompt"}, &promptOut, &promptErr); err != nil {
-		t.Fatalf("final prompt: %v (%s)", err, promptErr.String())
-	}
-	prompt := promptOut.String()
-	if strings.Contains(prompt, "  Observation ") {
-		t.Fatalf("final synthesis prompt still inlines public observations:\n%s", prompt)
-	}
-	if !strings.Contains(prompt, "Dependency judgments (accepted results this session consumes):") || !strings.Contains(prompt, finding.ID) {
-		t.Fatalf("final synthesis prompt lost its judgment records:\n%s", prompt)
-	}
-
-	grSubmitOK(t, root, id, "cross", grCrossReport(main, "Description"))
-	grFinalizeOK(t, root, id)
 }
 
 func TestValidateVerdictsMatchChecklists(t *testing.T) {

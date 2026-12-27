@@ -62,7 +62,7 @@ Project entry instructions, not this router, own meta-governance commands.
 
 | Guide | What it does; read it when |
 |---|---|
-| `framework/agent_suggestion_rules.md` | design/quality/code-review/completion response rules |
+| `framework/agent_suggestion_rules.md` | design/check/completion response rules |
 | `framework/recovery_patterns.md` | stuck diagnosis and recovery |
 | `framework/guidance/project-framing/GUIDE.md` | clarify unclear goal/user/success |
 | `framework/guidance/project-inception/GUIDE.md` | cut a project into units; new projects, destructive refactors, or a mismatched unit framework |
@@ -73,7 +73,7 @@ Project entry instructions, not this router, own meta-governance commands.
 
 **1. Read specs before discussing/changing a unit or rule.** Read its stable and candidate files and name the quoted layer. If neither exists for a read-only request, say so and use code. If the spec does not cover the topic, say so before new work. Create or update the candidate spec only for requested design changes.
 
-**2. Gates are user-triggered; promote checks applicable gates.** Never promote without confirmation. Unit: validate+verify (the verify gate carries the alignment and quality lenses). Rule: validate. P0/P1 blocks promote (`framework/agent_suggestion_rules.md`, `framework/validation_cache.md`).
+**2. Gates are user-triggered; promote checks applicable gates.** Never promote without confirmation. Unit: validate+verify (verify checks behavioral alignment with the spec). Rule: validate. P0/P1 blocks promote (`framework/agent_suggestion_rules.md`, `framework/validation_cache.md`).
 
 **3. Gates do not edit truth.** `validate`/`verify` write cache only. Normal stable changes use promote, a mirror publication. `spec_flow_update` owns its documented update exception. `next`, `deps`, `doctor`, and `init` are not gates.
 

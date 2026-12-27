@@ -46,11 +46,6 @@ type PendingRecord struct {
 	SessionID        string           `json:"session_id"`
 	SessionKeys      []string         `json:"session_keys"`
 	Record           judgments.Record `json:"record"`
-	// PublicBinding is the canonical store binding a public code judgment was
-	// accepted under. Import verifies that record before reusing it, so an
-	// explicitly invalidated public judgment never returns through the pending
-	// store. It is nil for every non-public key.
-	PublicBinding *judgments.Binding `json:"public_binding,omitempty"`
 	// ObjectKeys are the validate object ids the session was assigned for this
 	// check group. A check-group verdict is holistic over its assigned object
 	// batch, so the import must prove the pending session judged every object
@@ -107,13 +102,6 @@ func buildPendingRecord(repoRoot string, run *Run, spec *SessionSpec, ck Coverag
 			return PendingRecord{}, err
 		}
 		pending.ReviewedBaseline = blockingBaselineDigest(b)
-	}
-	if ck.Kind == SessionKindCode {
-		binding, ok := run.Records[ck.Key]
-		if !ok {
-			return PendingRecord{}, fmt.Errorf("public judgment %s carries no canonical store binding", ck.Key)
-		}
-		pending.PublicBinding = &binding
 	}
 	if ck.Kind == SessionKindChecks && run.Gate == GateValidate && run.TargetKind == TargetKindUnit {
 		objects := pendingAssignedObjects(ck, spec.ValidateObjects)
@@ -262,27 +250,12 @@ func ImportPending(repoRoot string, run *Run) ([]*SessionState, []string, error)
 		byKey[record.Key] = record
 	}
 
-	// Code keys publish the canonical public record a design key consumes. They
-	// are imported first so a design import can prove its public dependency.
-	order := make([]CoverageKey, 0, len(run.Coverage))
-	for _, ck := range run.Coverage {
-		if ck.Kind == SessionKindCode {
-			order = append(order, ck)
-		}
-	}
-	for _, ck := range run.Coverage {
-		if ck.Kind != SessionKindCode {
-			order = append(order, ck)
-		}
-	}
-
 	imported := map[string]*SessionState{}
 	var states []*SessionState
-	codeRefs := map[string]judgments.Reference{}
 	skipped := 0
 	skipReasons := map[string]int{}
 	var forced []string
-	for _, ck := range order {
+	for _, ck := range run.Coverage {
 		if stringInSlice(run.CarriedKeys, ck.Key) {
 			continue
 		}
@@ -299,12 +272,12 @@ func ImportPending(repoRoot string, run *Run) ([]*SessionState, []string, error)
 			skipReasons["the failure baseline requires this judgment to execute"]++
 			continue
 		}
-		if err := pendingImportable(repoRoot, run, ck, record, imported, codeRefs); err != nil {
+		if err := pendingImportable(repoRoot, run, ck, record); err != nil {
 			skipped++
 			skipReasons[err.Error()]++
 			continue
 		}
-		state, err := pendingSessionState(run, ck, record, imported)
+		state, err := pendingSessionState(run, ck, record)
 		if err != nil {
 			skipped++
 			skipReasons[err.Error()]++
@@ -312,14 +285,6 @@ func ImportPending(repoRoot string, run *Run) ([]*SessionState, []string, error)
 		}
 		imported[ck.Key] = state
 		states = append(states, state)
-		if ck.Kind == SessionKindCode {
-			ref, err := judgments.Save(repoRoot, record.Record)
-			if err != nil {
-				return nil, nil, fmt.Errorf("publish imported public judgment %s: %w", ck.Key, err)
-			}
-			codeRefs[ck.Key] = ref
-			run.Records[ck.Key] = judgments.Binding{Reference: ref, Layer: run.Target, Source: "imported"}
-		}
 	}
 	bySource := map[string][]string{}
 	for _, state := range states {
@@ -707,7 +672,7 @@ func sortedStrings(set map[string]bool) []string {
 	return out
 }
 
-func pendingImportable(repoRoot string, run *Run, ck CoverageKey, pending *PendingRecord, imported map[string]*SessionState, codeRefs map[string]judgments.Reference) error {
+func pendingImportable(repoRoot string, run *Run, ck CoverageKey, pending *PendingRecord) error {
 	if ck.Kind == SessionKindUnit || ck.Kind == SessionKindChecks && ck.Key == "external" {
 		var result SessionResult
 		if err := json.Unmarshal(pending.Record.Result, &result); err != nil {
@@ -743,17 +708,6 @@ func pendingImportable(repoRoot string, run *Run, ck CoverageKey, pending *Pendi
 	}
 	if len(pending.Record.Coverage) != 1 || pending.Record.Coverage[0] != ck.Key {
 		return fmt.Errorf("pending record covers a different key")
-	}
-	if ck.Kind == SessionKindCode {
-		// A public judgment is a canonical store record. Reuse it only while
-		// that record still verifies: an explicit gate-invalidate --judgment
-		// marker must not be bypassed by a pending copy.
-		if pending.PublicBinding == nil {
-			return fmt.Errorf("public judgment carries no canonical store binding")
-		}
-		if err := judgments.Verify(repoRoot, &pending.Record, pending.PublicBinding.Reference, run.Target); err != nil {
-			return fmt.Errorf("public judgment is no longer reusable: %w", err)
-		}
 	}
 	if ck.Kind == SessionKindChecks {
 		// A validate check-group coverage key is a whole-group judgment. A
@@ -878,18 +832,6 @@ func pendingImportable(repoRoot string, run *Run, ck CoverageKey, pending *Pendi
 			return err
 		}
 	}
-	if ck.Kind == SessionKindDesign {
-		publicKey := DesignPublicKey(ck)
-		if _, ok := imported[publicKey]; !ok {
-			return fmt.Errorf("public code judgment %s is not importable", publicKey)
-		}
-		for _, ref := range pending.Record.References {
-			canonical, ok := codeRefs[publicKey]
-			if !ok || canonical.ID != ref.Reference.ID {
-				return fmt.Errorf("public code judgment changed")
-			}
-		}
-	}
 	return nil
 }
 
@@ -906,7 +848,7 @@ func pendingRequiredInputs(repoRoot string, run *Run, ck CoverageKey) []string {
 	return coverageReadRefsFor(repoRoot, run, ck, false)
 }
 
-func pendingSessionState(run *Run, ck CoverageKey, pending *PendingRecord, imported map[string]*SessionState) (*SessionState, error) {
+func pendingSessionState(run *Run, ck CoverageKey, pending *PendingRecord) (*SessionState, error) {
 	var result SessionResult
 	if err := json.Unmarshal(pending.Record.Result, &result); err != nil {
 		return nil, fmt.Errorf("decode pending result: %w", err)
@@ -941,19 +883,6 @@ func pendingSessionState(run *Run, ck CoverageKey, pending *PendingRecord, impor
 			Status:       SessionAccepted,
 			ResultDigest: pending.Record.ReportDigest,
 		}},
-	}
-	if ck.Kind == SessionKindDesign {
-		publicKey := DesignPublicKey(ck)
-		if public, ok := imported[publicKey]; ok {
-			if public.Result == nil {
-				return nil, fmt.Errorf("public code judgment %s has no result", publicKey)
-			}
-			// The design session consumes the public session's report digest:
-			// finalize re-derives exactly this value from the dependency
-			// state's Result.ReportDigest (gate_submit.go
-			// consumedResultDigests), never its semantic digest.
-			state.ConsumedResultDigests = map[string]string{publicKey: public.Result.ReportDigest}
-		}
 	}
 	return state, nil
 }

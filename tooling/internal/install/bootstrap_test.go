@@ -325,8 +325,7 @@ func TestBootstrapGateProceduresRemainInRoutedPackages(t *testing.T) {
 			content := readPackage(checklist)
 			for _, required := range []string{
 				"specflowctl gate-plan --gate",
-				"one per report kind and lens",
-				"reusing accepted public tasks and waiting for assigned tasks",
+				"one per report kind",
 				"gate-mission --run <run_id> --keys",
 				"one independent reviewer",
 				"gate-submit --run <run_id>",
@@ -355,7 +354,7 @@ func TestBootstrapGateProceduresRemainInRoutedPackages(t *testing.T) {
 		requireText(t, scope, required)
 	}
 	shared := readPackage("shared_judgments.md")
-	for _, required := range []string{"public", "design", "architecture", "unit-private design", "waits for the assigned run"} {
+	for _, required := range []string{"item:<unit>:<item>", "unit:<unit>", "Verify checks declared behavior against declared code.", "one per report kind", "repository mutation lock"} {
 		requireText(t, shared, required)
 	}
 }

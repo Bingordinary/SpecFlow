@@ -37,7 +37,7 @@ func TestProtocolSectionFingerprintBindsOnlyTheReadSection(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	edited := strings.Replace(string(original), "## Check 5 — Acceptance coverage & correctness\n", "## Check 5 — Acceptance coverage & correctness\n\nfive edited\n", 1)
+	edited := strings.Replace(string(original), "## Check 5 — Acceptance coverage & verifiability\n", "## Check 5 — Acceptance coverage & verifiability\n\nfive edited\n", 1)
 	if edited == string(original) {
 		t.Fatal("Check 5 heading not found")
 	}
@@ -155,7 +155,7 @@ func TestProtocolNestedReportEditsKeepJudgments(t *testing.T) {
 		fingerprint              func() (string, error)
 	}{
 		{"unit_verify_checklist.md", "### Per-Item Report Format and Test Discovery", "## Step 2 — Acceptance alignment", func() (string, error) { return VerifySessionFingerprint(root, ProtocolSessionItem) }},
-		{"unit_validate_checklist.md", "### Scope and lifecycle", "## Check 10 —", func() (string, error) { return UnitValidateGroupFingerprint(root, []string{"1", "10"}) }},
+		{"unit_validate_checklist.md", "## Body format (validate)", "## Check 10 —", func() (string, error) { return UnitValidateGroupFingerprint(root, []string{"1", "10"}) }},
 		{"verification_scope.md", "#### Final Synthesis Mechanics", "### Final synthesis", func() (string, error) { return ProtocolSectionFingerprint(root, FinalSynthesisSections()) }},
 	} {
 		t.Run(tc.doc, func(t *testing.T) {

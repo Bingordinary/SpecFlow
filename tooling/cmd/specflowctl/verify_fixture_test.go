@@ -35,11 +35,10 @@ func currentVerifyFixture(t *testing.T, root, unit, target, extra string) {
 		if _, ok := covered[ck.Key]; ok {
 			continue
 		}
-		report := grDefaultQualityReport(run, ck)
+		var report string
 		if ck.Kind == gaterun.SessionKindUnit {
 			report = grVerifyUnitScanReport(t, root, run, ck.Key)
-		}
-		if gaterun.IsItemKind(ck.Kind) {
+		} else if gaterun.IsItemKind(ck.Kind) {
 			code := ""
 			for _, surface := range run.Surfaces {
 				for _, f := range surface.Entries {

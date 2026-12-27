@@ -1,8 +1,6 @@
 package gaterun
 
 import (
-	"os"
-
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/judgments"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validationcache"
 )
@@ -17,8 +15,8 @@ type CollectedJudgments struct {
 // reference can reach. The live set is the union of every published cache's
 // GATE_JUDGMENTS bindings, the deployed standard's current-decision pointers,
 // and every on-disk open run's planned bindings — including run states the
-// strict loader rejects, and the shared task records those runs reach —
-// expanded transitively through the record-reference chain. Records outside
+// strict loader rejects — expanded transitively through the record-reference
+// chain. Records outside
 // this closure whose review protocol differs from the deployed protocol can
 // never pass judgments.Check again — a protocol mismatch fails closed and old
 // in-progress runs must be replanned — so they are pure storage debt.
@@ -35,11 +33,15 @@ type CollectedJudgments struct {
 func CollectJudgments(root string) (CollectedJudgments, error) {
 	deployed := map[string]string{}
 	for _, kind := range judgments.VerifySessionKinds {
+		recordKind := recordKindForSessionKind(kind)
+		if recordKind == "" {
+			continue
+		}
 		fingerprint, ferr := judgments.VerifySessionFingerprint(root, kind)
 		if ferr != nil {
 			return CollectedJudgments{}, ferr
 		}
-		deployed[recordKindForSessionKind(kind)] = fingerprint
+		deployed[recordKind] = fingerprint
 	}
 	live := map[string]bool{}
 	var queue []judgments.Reference
@@ -78,21 +80,6 @@ func CollectJudgments(root string) (CollectedJudgments, error) {
 		// including mid-finalize of another run; its bindings are live.
 		for _, binding := range raw.Records {
 			seed(binding.Reference)
-		}
-		for _, id := range raw.Tasks {
-			task, err := readTask(root, id)
-			if err != nil {
-				if os.IsNotExist(err) {
-					// The sweep severs a rejected run's task references by
-					// removing the task file; a missing file carries no
-					// binding to protect.
-					continue
-				}
-				return CollectedJudgments{}, err
-			}
-			if task.Record != nil {
-				seed(*task.Record)
-			}
 		}
 	}
 	for len(queue) > 0 {
@@ -145,12 +132,6 @@ func recordKindForSessionKind(kind string) string {
 		return judgments.Item
 	case judgments.ProtocolSessionUnit:
 		return judgments.Unit
-	case judgments.ProtocolSessionCode:
-		return judgments.Code
-	case judgments.ProtocolSessionDesign:
-		return judgments.Design
-	case judgments.ProtocolSessionArchitecture:
-		return judgments.Architecture
 	}
 	return ""
 }

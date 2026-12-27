@@ -137,9 +137,9 @@ func TestDeltaPlanEvidenceSectionBindsToDesignSection(t *testing.T) {
 	}
 	for _, id := range []string{
 		"section:Login flow:design",
-		"section:Login flow:clarity",
+		"section:Login flow:consistency",
 		"item:AUTH-1:evidence",
-		"global:goal-means",
+		"global:design-executability",
 	} {
 		if !containsRerunObject(run, id) {
 			t.Fatalf("%s must re-run after its evidence section changed; rerun=%v", id, run.RerunObjects)
@@ -147,7 +147,7 @@ func TestDeltaPlanEvidenceSectionBindsToDesignSection(t *testing.T) {
 	}
 	for _, id := range []string{
 		"section:Logout flow:design",
-		"section:Logout flow:clarity",
+		"section:Logout flow:consistency",
 		"item:AUTH-2:evidence",
 	} {
 		if containsRerunObject(run, id) {
@@ -159,14 +159,14 @@ func TestDeltaPlanEvidenceSectionBindsToDesignSection(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !stringInSlice(spec.CheckKeys, "4") {
-		t.Fatalf("the design session must keep Check 4 while its evidence object re-runs; checks=%v", spec.CheckKeys)
+		t.Fatalf("the design-group session must keep Check 4 while its evidence object re-runs; checks=%v", spec.CheckKeys)
 	}
 }
 
 // TestDeltaPlanDesignSectionChangeRerunsEvidenceCheck pins the Check 4
 // residual dependency: when the item's source design section changes, the
 // evidence judgment must re-run; when the plan stays a delta, Check 4 must also
-// stay in the design session.
+// stay in the design-group session.
 func TestDeltaPlanDesignSectionChangeRerunsEvidenceCheck(t *testing.T) {
 	repoRoot := writeEvidenceScopeRepo(t)
 	writeEvidenceScopeBaseline(t, repoRoot)
@@ -205,7 +205,7 @@ func TestDeltaPlanDesignSectionChangeRerunsEvidenceCheck(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !stringInSlice(spec.CheckKeys, "4") {
-			t.Fatalf("the design session must keep Check 4 after the source design section changed; checks=%v", spec.CheckKeys)
+			t.Fatalf("the design-group session must keep Check 4 after the source design section changed; checks=%v", spec.CheckKeys)
 		}
 	}
 }
@@ -263,7 +263,7 @@ func TestDeltaPlanUnboundAdvisoryCheckRerunsWholeCheck(t *testing.T) {
 	advisory := Finding{
 		ID:        "F-ADV-1",
 		Severity:  "P2",
-		SourceKey: ClarityCheck,
+		SourceKey: ConsistencyCheck,
 		Text:      "recorded clarity advisory",
 		Detail:    "problem: p\n  evidence: e\n  impact: i\n  fix: f\n",
 	}
@@ -294,7 +294,7 @@ func TestDeltaPlanUnboundAdvisoryCheckRerunsWholeCheck(t *testing.T) {
 		rerun[id] = true
 	}
 	for _, object := range run.ValidateObjects {
-		if object.Check != ClarityCheck {
+		if object.Check != ConsistencyCheck {
 			continue
 		}
 		if !rerun[object.ID] {
@@ -314,14 +314,14 @@ func TestDeltaPlanBoundAdvisoryRerunsOnlyBoundObject(t *testing.T) {
 	}
 	var check10 []string
 	for _, object := range full.ValidateObjects {
-		if object.Check == ClarityCheck {
+		if object.Check == ConsistencyCheck {
 			check10 = append(check10, object.ID)
 		}
 	}
 	if len(check10) < 3 {
 		t.Fatalf("fixture needs at least three check-10 objects, got %v", check10)
 	}
-	trigger := "evidence:unit_auth:clarity"
+	trigger := "evidence:unit_auth:consistency"
 	var bound, other string
 	for _, id := range check10 {
 		if id == trigger {
@@ -343,7 +343,7 @@ func TestDeltaPlanBoundAdvisoryRerunsOnlyBoundObject(t *testing.T) {
 		evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/evidence/unit_auth.md", nil),
 	}
 	advisory := Finding{
-		ID: "F-ADV-BOUND", Severity: "P2", SourceKey: ClarityCheck,
+		ID: "F-ADV-BOUND", Severity: "P2", SourceKey: ConsistencyCheck,
 		AffectedObjects: []string{bound},
 		Text:            "recorded clarity advisory",
 		Detail:          "problem: p\n  evidence: e\n  impact: i\n  fix: f\n",

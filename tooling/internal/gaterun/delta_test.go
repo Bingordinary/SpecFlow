@@ -154,7 +154,7 @@ func TestDeltaPlanExternalChangeRunsExternalGroup(t *testing.T) {
 	if got, want := strings.Join(coverageKeysOf(run), ","), "external"; got != want {
 		t.Fatalf("coverage = %s, want %s", got, want)
 	}
-	for _, key := range []string{"1", "2", "3", "4", "5", ClarityCheck} {
+	for _, key := range []string{"1", "2", "3", "4", "5", ConsistencyCheck} {
 		if !stringInSlice(run.CarriedKeys, key) {
 			t.Fatalf("check %s must carry, got %v", key, run.CarriedKeys)
 		}
@@ -208,7 +208,7 @@ func TestDeltaPlanDerivedRuleChangeRunsExternalGroup(t *testing.T) {
 	if got, want := strings.Join(coverageKeysOf(run), ","), "external"; got != want {
 		t.Fatalf("coverage = %s, want %s", got, want)
 	}
-	for _, key := range []string{"1", "2", "3", "4", "5", ClarityCheck} {
+	for _, key := range []string{"1", "2", "3", "4", "5", ConsistencyCheck} {
 		if !stringInSlice(run.CarriedKeys, key) {
 			t.Fatalf("check %s must carry, got %v", key, run.CarriedKeys)
 		}
@@ -544,7 +544,7 @@ func TestDeltaPlanDesignChangeRerunsRuleObject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	statuses := map[string]string{"1": "pass", "2": "pass", "3": "pass", "4": "pass", "5": "pass", "6": "pass", "7": "pass", "8": "pass", "9": "pass", ClarityCheck: "pass"}
+	statuses := map[string]string{"1": "pass", "2": "pass", "3": "pass", "4": "pass", "5": "pass", "6": "pass", "7": "pass", "8": "pass", "9": "pass", ConsistencyCheck: "pass"}
 	judgments, err := json.Marshal(JudgmentBaseline{
 		SchemaVersion:   validationcache.RecordStateSchemaValidate,
 		LogicalStatus:   statuses,

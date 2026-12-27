@@ -65,7 +65,7 @@ For each unit in the confirmed batch, the agent:
 
 ### Step 6 — Guided per-batch promotion
 
-The agent guides the user through the normal pipeline for each batch, at the user's pace: `validate@{unit}` → `verify@{unit}` → `promote@{unit}`. Evidence-driven items skip the design-rationale review (see `framework/unit_validate_checklist.md` Check 2 Step 2); all other quality gates apply unchanged. After a batch is promoted, the next batch may start.
+The agent guides the user through the normal pipeline for each batch, at the user's pace: `validate@{unit}` → `verify@{unit}` → `promote@{unit}`. The reduced validate and verify standards apply unchanged. After a batch is promoted, the next batch may start.
 
 ## Evidence Lifecycle
 
@@ -79,28 +79,22 @@ The evidence record covers all behavior domains; every evidence-driven acceptanc
 
 When a behavior domain is redesigned in a later iteration, convert the corresponding acceptance item to design-driven: delete the evidence-record section keyed to that item and provide design rationale.
 
-Other behavior domains keep their evidence references and continue to waive rationale review. Mixed states — some items evidence-driven, others design-driven — are legal and expected.
+Other behavior domains keep their evidence references. Mixed states — some items backed by an evidence record, others stated only in the design narrative — are legal and expected.
 
 ### Removal (final round)
 
 When the agent confirms the evidence record no longer supports any behavior, delete the candidate file (promote drops the stable copy, declared with `--drop-evidence`). This prevents obsolete evidence from returning in later forks.
 
-### Enforcement
+### Validation
 
-`validate` detects zombie, orphan, and residual evidence states and reports them at **default severity P1** (blocking — promote must not proceed until resolved):
-
-- **Zombie:** an item that is meant to be evidence-driven has no `##` section keyed to it. The tool cannot infer intent from the item alone (the section key is the only declaration), so Check 4 judges this residue against the recorded behavior.
-- **Orphan:** an evidence-record `##` section's `item:` key does not resolve to an acceptance item, or the keyed item is not in the candidate spec union. The unknown-key form is rejected mechanically by `gate-plan`; a section whose content no longer matches its item is Check 4's judgment.
-- **Residual:** an evidence-driven item's behavior domain has been redesigned in the candidate.
-
-See `framework/unit_validate_checklist.md` Check 4.
+Evidence-record verification is mechanical for structural integrity: an unknown `item:` key fails mechanically. Check 4 reports an evidence-record statement that directly contradicts the main spec or a broken reference as a blocking finding; stale or unused sections are at most non-blocking advisories. See `framework/unit_validate_checklist.md` Check 4.
 
 ## Rules
 
-1. Evidence-record content must record directly readable observed behavior — not only background, motivation, or patch notes (`framework/unit_validate_checklist.md` Check 6).
+1. Evidence-record content must record directly readable observed behavior — not only background, motivation, or patch notes.
 2. One evidence record per unit at the deterministic path; the record is organized by behavior domain, one section per acceptance item.
 3. Adoption does not create a new spec lifecycle — adopted units follow validate → verify → promote.
 4. The agent tracks adoption progress in-session; no adoption state directory is created.
 
 
-Shared implementation files may be associated with multiple units. Unit verify reuses immutable public code judgments while keeping each unit's design and architecture decisions separate. Related stable acceptance requirements must remain ALIGNED before promote. See `framework/shared_judgments.md` for records, delta invalidation and protocol binding.
+Shared implementation files may be associated with multiple units. Verify reuses immutable judgment records when their recorded dependencies still hold; related stable acceptance requirements must remain aligned before promote. See `framework/shared_judgments.md` for records, delta invalidation and protocol binding.

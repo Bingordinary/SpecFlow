@@ -7,76 +7,6 @@ import (
 	"testing"
 )
 
-// TestDeltaItemEditDoesNotForceUnrelatedDesignKeys pins the verify delta scope
-// fix for issue #76: an acceptance-item text edit re-runs that item (and the
-// whole-unit architecture judgment), but not the unit's per-file design or
-// public code judgments. Their recorded rationale — the unit's design prose
-// sections — is unchanged, so the mechanical floor must not invalidate them.
-func TestDeltaItemEditDoesNotForceUnrelatedDesignKeys(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
-	specPath := grWriteSpecItems(t, repoRoot, "auth", "none", "none", []string{"auth.core"})
-	main := "docs/specs/units/candidate/unit_auth.md"
-	grWriteFile(t, repoRoot, "src/auth.go", "package auth\n\nfunc Core() {}\n")
-
-	runID := grPlan(t, repoRoot, "--gate", "verify", "--unit", "auth", "--target", "candidate")
-	grSubmitOK(t, repoRoot, runID, "auth.core", grVerifyItemRegionReport("auth.core", main, "src/auth.go"))
-	grAutoSubmitRemaining(t, repoRoot, runID)
-	grSubmitOK(t, repoRoot, runID, "cross", fmt.Sprintf("Cross-check: 3/3 PASS — consistent\n\ncross: %s: acceptance_items\n", main))
-	grFinalizeOK(t, repoRoot, runID, "--result", "pass")
-
-	// Edit only the acceptance item text — the design prose sections that the
-	// design judgment pins are untouched.
-	data, err := os.ReadFile(specPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	edited := strings.Replace(string(data), "Then it is accepted.", "Then it is accepted, with an edit.", 1)
-	if edited == string(data) {
-		t.Fatal("item edit did not apply — fixture assumption broken")
-	}
-	if err := os.WriteFile(specPath, []byte(edited), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	deltaRun := grPlan(t, repoRoot, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--mode", "delta")
-	run := mustLoadRun(t, repoRoot, deltaRun)
-	if grContainsString(coverageKeysOf(run), "review") {
-		t.Fatalf("a verify delta plan has no review key, got %v", coverageKeysOf(run))
-	}
-	if run.CoverageByKey("item:auth:auth.core") == nil {
-		t.Fatalf("the edited acceptance item must re-run, got %v", coverageKeysOf(run))
-	}
-	for _, key := range []string{"code:src/auth.go", "design:auth:src/auth.go"} {
-		if run.CoverageByKey(key) != nil {
-			t.Fatalf("an acceptance-item edit must not mechanically re-run %s, got %v", key, coverageKeysOf(run))
-		}
-		if !grContainsString(run.CarriedKeys, key) {
-			t.Fatalf("expected %s among the carry candidates, got %v", key, run.CarriedKeys)
-		}
-	}
-
-	// Complete the run and confirm the carried conclusions are recorded as
-	// carried in the cache.
-	grSubmitOK(t, repoRoot, deltaRun, "auth.core", grVerifyItemRegionReport("auth.core", main, "src/auth.go"))
-	grAutoSubmitRemaining(t, repoRoot, deltaRun)
-	grSubmitOK(t, repoRoot, deltaRun, "cross", fmt.Sprintf("Cross-check: 3/3 PASS — consistent\n\ncross: %s: acceptance_items\n", main))
-	grFinalizeOK(t, repoRoot, deltaRun, "--result", "pass")
-	cache := grReadCache(t, repoRoot, "docs/specs/meta/validation/unit/auth/verify_result.md")
-	if !strings.Contains(cache, `"source":"carried"`) {
-		t.Fatalf("expected the carried conclusions recorded as carried, got:\n%s", cache)
-	}
-	for _, key := range []string{"code:src/auth.go", "design:auth:src/auth.go"} {
-		if !strings.Contains(cache, key) {
-			t.Fatalf("expected the carried conclusion %s recorded in the cache, got:\n%s", key, cache)
-		}
-	}
-}
-
-// TestDeltaChangedEvidenceFileStaysFresh pins the conclusion-bound verify
-// delta scope: a supplied evidence file is not a local conclusion's
-// dependency. When the run's final synthesis pinned it, the synthesis is the
-// only conclusion that dies, and with no relationship scope to re-run the
-// plan covers the full scope rather than silently carrying a stale synthesis.
 func TestDeltaChangedEvidenceFileStaysFresh(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
 	grWriteSpecItems(t, repoRoot, "auth", "none", "none", []string{"auth.core"})
@@ -93,7 +23,7 @@ func TestDeltaChangedEvidenceFileStaysFresh(t *testing.T) {
 
 	// Change only the supplied evidence file the synthesis cited.
 	grWriteFile(t, repoRoot, "helper.go", "package auth\n\nfunc helper() {}\n\nfunc helper2() {}\n")
-	if check, err := checkUnitVerifyMerged(freshDerivation(t, repoRoot), repoRoot, "auth", "candidate"); err != nil || check.Fresh {
+	if check, err := checkUnitVerifyCoverage(freshDerivation(t, repoRoot), repoRoot, "auth", "candidate"); err != nil || check.Fresh {
 		t.Fatalf("a changed pinned synthesis evidence file must stale the cache: %+v %v", check, err)
 	}
 
@@ -194,7 +124,7 @@ func TestDeltaNewSurfaceFileRerunsWholeUnitConclusions(t *testing.T) {
 
 	deltaRun := grPlan(t, repoRoot, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--mode", "delta")
 	run := mustLoadRun(t, repoRoot, deltaRun)
-	for _, key := range []string{"item:auth:auth.core", "unit:auth", "architecture:auth", "code:src/new.go"} {
+	for _, key := range []string{"item:auth:auth.core", "unit:auth"} {
 		if run.CoverageByKey(key) == nil {
 			t.Fatalf("a new declared-surface file must re-run %s, got coverage %v", key, coverageKeysOf(run))
 		}
@@ -208,7 +138,7 @@ func TestDeltaNewSurfaceFileRerunsWholeUnitConclusions(t *testing.T) {
 	grFinalizeOK(t, repoRoot, deltaRun, "--result", "pass")
 
 	// The gate's own freshness check must accept what the delta just published.
-	check, err := checkUnitVerifyMerged(freshDerivation(t, repoRoot), repoRoot, "auth", "candidate")
+	check, err := checkUnitVerifyCoverage(freshDerivation(t, repoRoot), repoRoot, "auth", "candidate")
 	if err != nil || !check.Fresh {
 		t.Fatalf("the delta cache must be fresh after re-running the conclusions it now requires: %+v %v", check, err)
 	}

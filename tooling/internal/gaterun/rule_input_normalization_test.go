@@ -55,7 +55,7 @@ func TestExtraInputPathsNormalizeRuleDirectoryExpansion(t *testing.T) {
 
 // A rule file's physical spelling in the input manifest must plan exactly
 // like its logical spelling. A physical path that reached the snapshot would
-// be readable by the public code sessions while the tool-recorded whole-file
+// be readable by the verify sessions while the tool-recorded whole-file
 // evidence rejects it as a rule path — the logical-reference check and the
 // recorded evidence contradict each other (issue #60).
 func TestPlanNormalizesPhysicalRuleInputToLogicalRef(t *testing.T) {
@@ -81,22 +81,14 @@ func TestPlanNormalizesPhysicalRuleInputToLogicalRef(t *testing.T) {
 	if !ok || ref.Source != SourceDerived || ref.Resolved != physical {
 		t.Fatalf("expected the derived logical ref resolved to the rule file, got %+v", run.Refs)
 	}
-	sawCodeKey := false
 	for _, ck := range run.Coverage {
-		if ck.Kind != SessionKindCode {
-			continue
-		}
-		sawCodeKey = true
 		for _, p := range ck.ReadRefs {
 			if p == physical {
-				t.Fatalf("code session read refs carry the physical rule path: %v", ck.ReadRefs)
+				t.Fatalf("session read refs carry the physical rule path: %v", ck.ReadRefs)
 			}
 		}
-		if stringInSlice(ck.ReadRefs, "rule:g_rule_logging") || len(run.Clauses) == 0 {
-			t.Fatalf("code session read refs must keep the rule in unit judgments only, got %v", ck.ReadRefs)
-		}
 	}
-	if !sawCodeKey {
-		t.Fatalf("fixture must produce a public code key: %+v", run.Coverage)
+	if len(run.Coverage) == 0 {
+		t.Fatalf("fixture must produce coverage keys: %+v", run.Coverage)
 	}
 }

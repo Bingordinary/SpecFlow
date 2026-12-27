@@ -306,7 +306,7 @@ func ExtractAffectsFiles(content string) []string {
 // affects.evidence_files blocks of structurally located acceptance items, in
 // document order. Evidence files are read-only verification evidence: they
 // back the item's judgment but are never part of the unit's implementation
-// surface or quality coverage keys (framework/spec_writing_guide.md §7).
+// surface or verify coverage keys (framework/spec_writing_guide.md §7).
 func ExtractAffectsEvidenceFiles(content string) []string {
 	var files []string
 	for _, item := range parseAcceptanceItems(content) {

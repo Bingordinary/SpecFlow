@@ -89,32 +89,15 @@ func VerifyConclusionStates(root, targetKind string, cache *cacheFile) ([]Conclu
 			states = append(states, st)
 			continue
 		}
-		if r.Kind != judgments.Code {
-			var result struct {
-				EffectiveStatus map[string]string `json:"effective_status"`
-			}
-			if err := json.Unmarshal(r.Result, &result); err != nil || len(result.EffectiveStatus) != 1 {
-				return nil, fmt.Errorf("%s has no finalized logical status", key)
-			}
-			for _, status := range result.EffectiveStatus {
-				if status != state.LogicalStatus[key] {
-					return nil, fmt.Errorf("%s record disagrees with the finalized cache status", key)
-				}
-			}
+		var result struct {
+			EffectiveStatus map[string]string `json:"effective_status"`
 		}
-		if strings.HasPrefix(key, "design:"+cache.Unit+":") {
-			public, ok := state.Records["code:"+strings.TrimPrefix(key, "design:"+cache.Unit+":")]
-			if !ok {
-				return nil, fmt.Errorf("%s has no required public judgment", key)
-			}
-			matched := false
-			for _, dep := range r.References {
-				if dep.Reference == public.Reference {
-					matched = true
-				}
-			}
-			if !matched {
-				return nil, fmt.Errorf("%s consumes a different public judgment", key)
+		if err := json.Unmarshal(r.Result, &result); err != nil || len(result.EffectiveStatus) != 1 {
+			return nil, fmt.Errorf("%s has no finalized logical status", key)
+		}
+		for _, status := range result.EffectiveStatus {
+			if status != state.LogicalStatus[key] {
+				return nil, fmt.Errorf("%s record disagrees with the finalized cache status", key)
 			}
 		}
 		states = append(states, st)
@@ -539,7 +522,7 @@ func rewriteJudgmentBindings(content, unit, from, to string) string {
 	}
 	changed := false
 	for key, ref := range refs {
-		if strings.HasPrefix(key, "item:"+unit+":") || strings.HasPrefix(key, "design:"+unit+":") || key == "architecture:"+unit || key == "unit:"+unit {
+		if strings.HasPrefix(key, "item:"+unit+":") || key == "unit:"+unit {
 			if ref.Layer == from {
 				ref.Layer = to
 				refs[key] = ref

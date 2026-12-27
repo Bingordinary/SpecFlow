@@ -129,9 +129,9 @@ func submitClauseValidateRun(t *testing.T, root, runID, spec string, judgments m
 	accept := spec + ": Acceptance Items"
 	front := spec + ": frontmatter"
 	reports := map[string]string{
-		"document": grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+		"document": grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 			"1":                  {front, desc},
-			gaterun.ClarityCheck: {spec + ": all"},
+			gaterun.ConsistencyCheck: {spec + ": all"},
 		}),
 		"design": grValidateReport([]string{"2", "3", "4"}, map[string][]string{
 			"2": {desc},

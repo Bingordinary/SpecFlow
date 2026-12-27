@@ -14,7 +14,6 @@ type gateCoverageView struct {
 	Kind       string   `json:"kind"`
 	ReportKeys []string `json:"report_keys"`
 	Source     string   `json:"source,omitempty"`
-	Task       string   `json:"shared_task,omitempty"`
 	CoveredBy  string   `json:"covered_by,omitempty"`
 }
 
@@ -28,26 +27,25 @@ type gateSessionView struct {
 }
 
 type gateRunView struct {
-	FocusKeys         []string                  `json:"focus_keys,omitempty"`
-	ClauseKeys        []string                  `json:"clause_keys,omitempty"`
-	SchemaVersion     int                       `json:"schema_version"`
-	RunID             string                    `json:"run_id"`
-	Gate              string                    `json:"gate"`
-	TargetKind        string                    `json:"target_kind"`
-	TargetName        string                    `json:"target_name"`
-	Target            string                    `json:"target"`
-	Mode              string                    `json:"mode"`
-	Status            string                    `json:"status"`
-	Coverage          []gateCoverageView        `json:"coverage"`
-	Sessions          []gateSessionView         `json:"sessions"`
-	UncoveredKeys     []string                  `json:"uncovered_keys"`
-	NextAction        string                    `json:"next_action"`
-	ReviewerBatches   [][]string                `json:"reviewer_batches"`
-	SplitRequiredKeys []string                  `json:"split_required_keys"`
-	CarriedKeys       []string                  `json:"carried_keys"`
-	Relationships     []string                  `json:"relationships"`
-	DeferredFindings  []gaterun.DeferredFinding `json:"deferred_findings"`
-	Notices           []string                  `json:"notices"`
+	FocusKeys         []string           `json:"focus_keys,omitempty"`
+	ClauseKeys        []string           `json:"clause_keys,omitempty"`
+	SchemaVersion     int                `json:"schema_version"`
+	RunID             string             `json:"run_id"`
+	Gate              string             `json:"gate"`
+	TargetKind        string             `json:"target_kind"`
+	TargetName        string             `json:"target_name"`
+	Target            string             `json:"target"`
+	Mode              string             `json:"mode"`
+	Status            string             `json:"status"`
+	Coverage          []gateCoverageView `json:"coverage"`
+	Sessions          []gateSessionView  `json:"sessions"`
+	UncoveredKeys     []string           `json:"uncovered_keys"`
+	NextAction        string             `json:"next_action"`
+	ReviewerBatches   [][]string         `json:"reviewer_batches"`
+	SplitRequiredKeys []string           `json:"split_required_keys"`
+	CarriedKeys       []string           `json:"carried_keys"`
+	Relationships     []string           `json:"relationships"`
+	Notices           []string           `json:"notices"`
 }
 
 func writeGateJSON(w io.Writer, value any) error {
@@ -74,12 +72,11 @@ func gateRunSnapshot(root string, run *gaterun.Run) (gateRunView, error) {
 		SplitRequiredKeys: []string{},
 		CarriedKeys:       append([]string{}, run.CarriedKeys...),
 		Relationships:     append([]string{}, run.Relationships...),
-		DeferredFindings:  append([]gaterun.DeferredFinding{}, run.DeferredFindings...),
 		Notices:           append([]string{}, run.Notices...),
 	}
 	for _, ck := range run.Coverage {
 		view.Coverage = append(view.Coverage, gateCoverageView{
-			Key: ck.Key, Lens: ck.Lens, Kind: ck.Kind, Source: ck.Source, Task: ck.Task,
+			Key: ck.Key, Lens: ck.Lens, Kind: ck.Kind, Source: ck.Source,
 			ReportKeys: run.ReportKeys(ck),
 			CoveredBy:  covered[ck.Key],
 		})
@@ -98,7 +95,7 @@ func gateRunSnapshot(root string, run *gaterun.Run) (gateRunView, error) {
 	view.UncoveredKeys = uncovered
 	view.NextAction = gateNextAction(run, states, uncovered)
 	// The computed reviewer units are part of the execute next step: the
-	// coordinator reads them here and joins the ones that share a lens and kind
+	// coordinator reads them here and joins the ones that share a report kind
 	// into a session (joining never widens the read surface), and the
 	// split-required keys name the sessions that refused their batch. A
 	// non-execute action has no units to run, so both stay empty.

@@ -9,9 +9,7 @@ import (
 	"testing"
 
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/gaterun"
-	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/judgments"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/operation"
-	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validationcache"
 )
 
 func TestCleanDryRunAndApply(t *testing.T) {
@@ -306,56 +304,6 @@ func TestCleanReclaimsRetiredTargetDurableState(t *testing.T) {
 	}
 }
 
-// A deferred finding whose owner unit has been retired can never be disposed
-// by the run it is routed to, so the sweep drops it from the ledger. Entries
-// owned by a unit that still exists, and the shared judgment records, stay.
-func TestCleanDropsOrphanedDeferredFindings(t *testing.T) {
-	root := createCLITestRepo(t)
-	grWriteSpec(t, root, "auth")
-	grWriteSpec(t, root, "order")
-
-	entry := func(id, owner, source string) validationcache.DeferredEntry {
-		return validationcache.DeferredEntry{
-			FindingID: id, OwnerUnit: owner, SourceUnit: source,
-			SourceRun: "20260101-000000-aaaaaa", Severity: "P2",
-			Text: "pending finding", Detail: "detail", SourceKey: "code:contracts.js",
-			EvidencePath: "contracts.js", Reason: "ownership evidence",
-		}
-	}
-	ledger := validationcache.DeferredLedger{Entries: []validationcache.DeferredEntry{
-		entry("orphan", "auth", "order"),
-		entry("live", "order", "auth"),
-	}}
-	if err := validationcache.WriteDeferredLedger(root, ledger); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.Remove(filepath.Join(root, "docs/specs/units/candidate/unit_auth.md")); err != nil {
-		t.Fatal(err)
-	}
-	var stdout, stderr bytes.Buffer
-	if err := runClean([]string{"--repo-root", root}, &stdout, &stderr); err != nil {
-		t.Fatalf("clean: %v", err)
-	}
-	if !strings.Contains(stdout.String(), "Drop deferred findings owned by: auth") {
-		t.Fatalf("clean did not report the orphaned deferral:\n%s", stdout.String())
-	}
-
-	after, err := validationcache.ReadDeferredLedger(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := after.PendingForUnit("auth"); len(got) != 0 {
-		t.Fatalf("orphaned deferral survived: %+v", got)
-	}
-	if got := after.PendingForUnit("order"); len(got) != 1 {
-		t.Fatalf("live deferral was dropped: %+v", got)
-	}
-}
-
-// meta/ is the framework-owned disposable tree: entries outside the declared
-// layout are strays, reported by the preview and removed by the sweep, while
-// the declared directories and the lock carrier stay.
 func TestCleanRemovesUndeclaredMetaEntries(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
 	strayDir := filepath.Join(repoRoot, "meta", "missions")
@@ -396,88 +344,15 @@ func TestCleanRemovesUndeclaredMetaEntries(t *testing.T) {
 	}
 }
 
-// Issue #61's recovery path, end to end through clean: a verify run reuses an
-// accepted public record from an earlier run; the record is then removed, so
-// the run can no longer resolve its states — no listing or submission can
-// repair it — and clean must reclaim it, the on-demand equivalent of the
-// replan it already requires.
-func TestCleanReclaimsRunWithDeadEvidence(t *testing.T) {
-	root, _, _ := sharedFixture(t)
-	first := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate")
-	firstRun := mustLoadRun(t, root, first)
-	ck := firstRun.CoverageByKey("code:contracts.js")
-	if ck == nil {
-		t.Fatalf("fixture must produce a public code key: %+v", firstRun.Coverage)
-	}
-
-	// Accept the public session; the successor run reuses its record.
-	if err := sharedSubmit(t, root, first, ck.Key, grDefaultQualityReport(firstRun, *ck)); err != nil {
-		t.Fatal(err)
-	}
-	second := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate")
-	secondRun := mustLoadRun(t, root, second)
-	binding, ok := secondRun.Records[ck.Key]
-	if !ok {
-		t.Fatalf("successor run must reuse the accepted record: %+v", secondRun.Records)
-	}
-	if _, err := gaterun.LoadSessionStates(root, secondRun); err != nil {
-		t.Fatalf("control: the successor must resolve while its record exists: %v", err)
-	}
-
-	var stdout, stderr bytes.Buffer
-	if err := runClean([]string{"--repo-root", root, "--dry-run"}, &stdout, &stderr); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(stdout.String(), "Delete run: "+second) {
-		t.Fatalf("a resolvable run must not be reclaimable:\n%s", stdout.String())
-	}
-
-	// Remove the bound record like the pre-fix collection could: from here on
-	// every resolution path for the run fails.
-	p, err := judgments.StoredPath(root, binding.Reference)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(p); err != nil {
-		t.Fatal(err)
-	}
-	// The imported session state covers the code key without the record. Remove
-	// it as well so the run is back to the dead-evidence shape this test
-	// describes: an uncovered code key bound to a missing record.
-	if err := os.RemoveAll(filepath.Join(root, "meta", "gate_runs", second, "sessions")); err != nil {
-		t.Fatal(err)
-	}
-	stdout.Reset()
-	if err := runClean([]string{"--repo-root", root, "--dry-run"}, &stdout, &stderr); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(stdout.String(), "Delete run: "+second) {
-		t.Fatalf("clean did not reclaim the dead-evidence run:\n%s", stdout.String())
-	}
-	stdout.Reset()
-	if err := runClean([]string{"--repo-root", root}, &stdout, &stderr); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(root, "meta", "gate_runs", second)); !os.IsNotExist(err) {
-		t.Fatal("clean did not delete the dead-evidence run")
-	}
-}
-
-// TestCleanReclaimsPendingOnlyTarget pins the pending-store half of the
-// retired-target sweep: a target can be gone from both spec layers while its
-// only remaining local state is the accepted judgments under
-// meta/pending_judgments/. Those records belong to the retired target and must
-// be reclaimed with its other durable records, even when no cache or baseline
-// ever existed.
 func TestCleanReclaimsPendingOnlyTarget(t *testing.T) {
 	root := createValidateRepo(t)
 	grEnableMissionLayout(t, root)
 	main := grWriteSpec(t, root, "auth")
 
 	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
-	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1":                  {main + ": Description"},
-		gaterun.ClarityCheck: {main + ": all"},
+		gaterun.ConsistencyCheck: {main + ": all"},
 	}))
 
 	pendingDir := filepath.Join(root, "meta", "pending_judgments", "validate", "unit", "auth", "candidate")

@@ -90,7 +90,7 @@ func evidenceChecks(repoRoot, unitName, layer string, derivation *gaterun.Deriva
 		if err != nil {
 			return validationcache.CheckResult{}, validationcache.CheckResult{}, err
 		}
-		verifyCheck, err := checkStableUnitVerifyMerged(derivation, repoRoot, unitName)
+		verifyCheck, err := checkStableUnitVerifyCoverage(derivation, repoRoot, unitName)
 		if err != nil {
 			return validationcache.CheckResult{}, validationcache.CheckResult{}, err
 		}
@@ -100,7 +100,7 @@ func evidenceChecks(repoRoot, unitName, layer string, derivation *gaterun.Deriva
 	if err != nil {
 		return validationcache.CheckResult{}, validationcache.CheckResult{}, err
 	}
-	verifyCheck, err := checkUnitVerifyMerged(derivation, repoRoot, unitName, "candidate")
+	verifyCheck, err := checkUnitVerifyCoverage(derivation, repoRoot, unitName, "candidate")
 	if err != nil {
 		return validationcache.CheckResult{}, validationcache.CheckResult{}, err
 	}

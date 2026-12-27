@@ -68,9 +68,6 @@ func DeployStandard(t *testing.T, root string) {
 	for _, kind := range []string{
 		judgments.ProtocolSessionItem,
 		judgments.ProtocolSessionUnit,
-		judgments.ProtocolSessionCode,
-		judgments.ProtocolSessionDesign,
-		judgments.ProtocolSessionArchitecture,
 		judgments.ProtocolSessionCross,
 	} {
 		sections, err := judgments.ProtocolSectionsFor("verify", "unit", kind, nil)

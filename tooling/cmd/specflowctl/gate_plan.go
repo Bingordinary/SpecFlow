@@ -12,14 +12,14 @@ import (
 )
 
 // runGatePlan fixes the immutable input snapshot and computes the coverage set
-// for a quality-gate run before any executor reads input. The tooling resolves
+// for a gate run before any executor reads input. The tooling resolves
 // the gate's protocol input surface for the target (the target's spec files,
 // the dependency spec objects, and — for verify — the declared code
 // surface), adds the entries listed in the agent-declared input manifest
 // (--inputs-file), computes the coverage set
 // for the run mode, prints it, and persists the run state under meta/gate_runs/
 // with no sessions. The tooling derives the run's reviewer units from the
-// uncovered coverage set; the coordinator joins the units of one lens and kind
+// uncovered coverage set; the coordinator joins the units of one report kind
 // into a session, generates each mission with gate-mission, and records each report with
 // gate-submit; gate-finalize writes the cache only when every coverage key
 // is covered and the inputs are unchanged. See framework/verification_scope.md
@@ -162,13 +162,6 @@ func runGatePlan(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintf(stdout, "Carried over: %s\n", displayGateList(run.CarriedKeys))
 	}
 	fmt.Fprintf(stdout, "Relationships to check: %s\n", strings.Join(run.Relationships, ", "))
-	if len(run.DeferredFindings) > 0 {
-		fmt.Fprintf(stdout, "Pending deferred findings (%d) — the final synthesis must dispose them:\n", len(run.DeferredFindings))
-		for _, deferred := range run.DeferredFindings {
-			fmt.Fprintf(stdout, "  [%s] %s — from %s run %s: %s\n",
-				deferred.Finding.Severity, deferred.Finding.ID, deferred.SourceUnit, deferred.SourceRun, deferred.Finding.Text)
-		}
-	}
 	for _, notice := range run.Notices {
 		fmt.Fprintf(stdout, "Notice: %s\n", notice)
 	}
@@ -179,7 +172,7 @@ func runGatePlan(args []string, stdout, stderr io.Writer) error {
 
 // requireGateTarget validates the gate/target combination and prints usage
 // on invalid input. Rule targets have validate only (rule verify has been
-// removed); unit verify carries the alignment and quality lenses.
+// removed); unit verify carries the behavioral-alignment checks.
 func requireGateTarget(gate, unitName, ruleID, target string, stderr io.Writer) error {
 	switch gate {
 	case "validate", "verify":
@@ -210,7 +203,7 @@ func writeGatePlanUsage(w io.Writer) {
 	fmt.Fprintln(w, "  specflowctl gate-plan --gate validate|verify (--unit NAME | --rule ID) --target candidate|stable [--relationships NAMES|none] [--mode full|delta] [--inputs-file PATH] [--rerun CHECK_KEY]... [--focus KEY]... [--preview] [--replace-open] [--format text|json] [--repo-root PATH]")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Fixes the immutable input snapshot and computes the coverage set for a")
-	fmt.Fprintln(w, "quality-gate run before any executor reads input. The tooling resolves the")
+	fmt.Fprintln(w, "gate run before any executor reads input. The tooling resolves the")
 	fmt.Fprintln(w, "gate's protocol input surface for the target (the target's spec files, the")
 	fmt.Fprintln(w, "dependency spec objects, and — for verify — the declared code surface),")
 	fmt.Fprintln(w, "records each input's path, current-layer resolution, and content hash, computes")
@@ -231,7 +224,7 @@ func writeGatePlanUsage(w io.Writer) {
 	fmt.Fprintln(w, "non-blocking advisories.")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Every file a run records as evidence — and every path a report cites")
-	fmt.Fprintln(w, "(ownership evidence) — must be inside the snapshot. The derived surface")
+	fmt.Fprintln(w, "— must be inside the snapshot. The derived surface")
 	fmt.Fprintln(w, "covers the gate's protocol inputs; --inputs-file lists extra evidence that")
 	fmt.Fprintln(w, "sessions may read but that never creates coverage keys. The manifest is")
 	fmt.Fprintln(w, "a plain text file with one path, directory, or logical reference per line; blank")
@@ -261,16 +254,15 @@ func writeGatePlanUsage(w io.Writer) {
 	fmt.Fprintln(w, "mode is printed with the plan and recorded as the cache's basis.")
 	fmt.Fprintln(w, "In every partial run the current keys the baseline never declared are")
 	fmt.Fprintln(w, "forced. --rerun explicitly forces a check key (validate: 1-10; verify:")
-	fmt.Fprintln(w, "acceptance item id, code file path, or the unit:<unit> scan key) to")
+	fmt.Fprintln(w, "acceptance item id or the unit:<unit> scan key) to")
 	fmt.Fprintln(w, "execute instead of importing a matching pending judgment; a delta plan also")
 	fmt.Fprintln(w, "adds it to the partial-run set. Targeted P0/P1 findings are persisted by gate-invalidate")
 	fmt.Fprintln(w, "and included in a derived unit validate or verify repair automatically;")
 	fmt.Fprintln(w, "they do not rely on --rerun.")
 	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "A verify plan's coverage set is the union of the alignment lens (the acceptance")
-	fmt.Fprintln(w, "item ids plus one `unit:<unit>` scan of Steps 1 and 5) and the quality lens")
-	fmt.Fprintln(w, "(declared code files). A session's keys must all come from one")
-	fmt.Fprintln(w, "lens. Verify plans validate the declared code surface: every acceptance item's")
+	fmt.Fprintln(w, "A verify plan's coverage set is the acceptance item ids plus one")
+	fmt.Fprintln(w, "`unit:<unit>` scan of Steps 1 and 5. A session's keys must all come from one")
+	fmt.Fprintln(w, "report kind. Verify plans validate the declared code surface: every acceptance item's")
 	fmt.Fprintln(w, "implementation_surface must be the exact <pending> design-first placeholder or")
 	fmt.Fprintln(w, "a single path resolving to at least one real file (a directory expands to its")
 	fmt.Fprintln(w, "repository-content files: the files Git tracks plus untracked files that are")

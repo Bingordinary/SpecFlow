@@ -42,20 +42,11 @@ func completeRowScopedDelta(t *testing.T, root, main string, delta *gaterun.Run)
 	if err := sharedSubmit(t, root, delta.RunID, "unit:auth", report); err != nil {
 		t.Fatalf("scoped scan submit: %v", err)
 	}
-	// The remaining delta sessions: item and design both pinned the file, so
-	// they re-run too; complete them.
-	if err := sharedSubmit(t, root, delta.RunID, "item:auth:auth.core", grVerifyItemReport("item:auth:auth.core", main, "contracts.js")); err != nil {
-		t.Fatal(err)
-	}
-	if err := sharedSubmit(t, root, delta.RunID, "code:contracts.js", grDefaultQualityReport(delta, *delta.CoverageByKey("code:contracts.js"))); err != nil {
-		t.Fatal(err)
-	}
-	design := "File: design:auth:contracts.js\nconclusion: acceptable\nspec_requirements: token behavior checked — auth contract uses this shape\nSpec basis: Narrative\nSpec basis: Promises\ngate_findings: none\nDependency scope:\ndesign:auth:contracts.js: " + main + ": Description\ndesign:auth:contracts.js: contracts.js: all\n"
-	if err := sharedSubmit(t, root, delta.RunID, "design:auth:contracts.js", design); err != nil {
-		t.Fatal(err)
-	}
-	if err := sharedSubmit(t, root, delta.RunID, "architecture:auth", grDefaultQualityReport(delta, *delta.CoverageByKey("architecture:auth"))); err != nil {
-		t.Fatal(err)
+	// The item pinned the same code file, so it re-runs too; complete it.
+	if delta.CoverageByKey("item:auth:auth.core") != nil {
+		if err := sharedSubmit(t, root, delta.RunID, "item:auth:auth.core", grVerifyItemReport("item:auth:auth.core", main, "contracts.js")); err != nil {
+			t.Fatal(err)
+		}
 	}
 	cross := "Cross-check: 1/1 PASS — consistent\ncross: " + main + ": Description\n"
 	for _, ck := range delta.Coverage {
@@ -151,7 +142,7 @@ func TestUnitScanRowScopedDeltaCompletes(t *testing.T) {
 		t.Fatalf("the scoped record must carry the recomposed effective status, got %v", result.EffectiveStatus)
 	}
 	// The gate is fresh again.
-	if check, err := checkUnitVerifyMerged(freshDerivation(t, root), root, "auth", "candidate"); err != nil || !check.Fresh {
+	if check, err := checkUnitVerifyCoverage(freshDerivation(t, root), root, "auth", "candidate"); err != nil || !check.Fresh {
 		t.Fatalf("delta finalize must leave the gate fresh: %+v %v", check, err)
 	}
 	_ = os.Remove // keep os imported for future edits
@@ -290,10 +281,10 @@ func TestUnitScanRowScopedDeltaSkipsRemovedCatalogRows(t *testing.T) {
 		if ck.Key == "unit:auth" {
 			continue
 		}
-		rowReport := grDefaultQualityReport(delta, ck)
-		if gaterun.IsItemKind(ck.Kind) {
-			rowReport = grVerifyItemReport(ck.Key, main, "helper.js")
+		if !gaterun.IsItemKind(ck.Kind) {
+			t.Fatalf("unexpected coverage kind %q", ck.Kind)
 		}
+		rowReport := grVerifyItemReport(ck.Key, main, "helper.js")
 		if err := sharedSubmit(t, root, delta.RunID, ck.Key, rowReport); err != nil {
 			t.Fatalf("submit %s: %v", ck.Key, err)
 		}
@@ -336,7 +327,7 @@ func TestUnitScanRowScopedDeltaSkipsRemovedCatalogRows(t *testing.T) {
 	if record.Verdict != "ALIGNED" {
 		t.Fatalf("aggregate verdict = %q, want ALIGNED", record.Verdict)
 	}
-	if check, err := checkUnitVerifyMerged(freshDerivation(t, root), root, "auth", "candidate"); err != nil || !check.Fresh {
+	if check, err := checkUnitVerifyCoverage(freshDerivation(t, root), root, "auth", "candidate"); err != nil || !check.Fresh {
 		t.Fatalf("delta finalize must leave the gate fresh: %+v %v", check, err)
 	}
 }
@@ -479,7 +470,7 @@ func TestUnitScanFailedRepairRerunsWholeScan(t *testing.T) {
 		if coveredKeys(t, root, failRun)[ck.Key] {
 			continue // the plan reused a still-valid public record
 		}
-		report := grDefaultQualityReport(failRun, ck)
+		var report string
 		if ck.Kind == gaterun.SessionKindUnit {
 			report = grVerifyUnitScanReport(t, root, failRun, ck.Key)
 			report = strings.Replace(report,
@@ -488,9 +479,10 @@ func TestUnitScanFailedRepairRerunsWholeScan(t *testing.T) {
 			report = strings.Replace(report,
 				"row decl:promise:auth.core: match — files: contracts.js, helper.js",
 				"row decl:promise:auth.core: mismatch — files: contracts.js", 1)
-		}
-		if gaterun.IsItemKind(ck.Kind) {
+		} else if gaterun.IsItemKind(ck.Kind) {
 			report = grVerifyItemReport(ck.Key, main, "contracts.js")
+		} else {
+			t.Fatalf("unexpected coverage kind %q", ck.Kind)
 		}
 		if err := sharedSubmit(t, root, failID, ck.Key, report); err != nil {
 			t.Fatalf("submit %s: %v", ck.Key, err)
@@ -531,10 +523,10 @@ func TestUnitScanFailedRepairRerunsWholeScan(t *testing.T) {
 		if ck.Key == "unit:auth" || coveredKeys(t, root, repair)[ck.Key] {
 			continue
 		}
-		rowReport := grDefaultQualityReport(repair, ck)
-		if gaterun.IsItemKind(ck.Kind) {
-			rowReport = grVerifyItemReport(ck.Key, main, "contracts.js")
+		if !gaterun.IsItemKind(ck.Kind) {
+			t.Fatalf("unexpected coverage kind %q", ck.Kind)
 		}
+		rowReport := grVerifyItemReport(ck.Key, main, "contracts.js")
 		if err := sharedSubmit(t, root, repair.RunID, ck.Key, rowReport); err != nil {
 			t.Fatalf("submit %s: %v", ck.Key, err)
 		}

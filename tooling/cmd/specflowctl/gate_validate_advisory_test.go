@@ -17,7 +17,7 @@ func TestValidateNonBlockingAdvisory(t *testing.T) {
 	root := createValidateRepo(t)
 	main := grWriteSpec(t, root, "auth")
 	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--relationships", "none")
-	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1": {main + ": Description"},
 		"3": {main + ": Acceptance Items"},
 		"6": {main + ": Acceptance Items"},
@@ -59,13 +59,13 @@ func TestValidateNonBlockingAdvisory(t *testing.T) {
 }
 
 // TestValidateResolutionCountsMix pins that the finalized cache partitions the
-// retained non-deferred findings into actionable_count and needs_decision_count,
+// retained findings into actionable_count and needs_decision_count,
 // including non-blocking advisories.
 func TestValidateResolutionCountsMix(t *testing.T) {
 	root := createValidateRepo(t)
 	main := grWriteSpec(t, root, "auth")
 	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--relationships", "none")
-	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1": {main + ": Description"},
 		"3": {main + ": Acceptance Items"},
 		"6": {main + ": Acceptance Items"},
@@ -180,12 +180,12 @@ func grFindingAffects(runID, session string, n int) string {
 }
 
 // TestValidateP3RequiresFactAnchor: a unit-validate P3 finding is reportable
-// only with a reproducible fact anchor (framework/severity_policy.md §10/§11.3).
+// only with a reproducible fact anchor (framework/severity_policy.md §10.2).
 func TestValidateP3RequiresFactAnchor(t *testing.T) {
 	root := createValidateRepo(t)
 	main := grWriteSpec(t, root, "auth")
 	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--relationships", "none")
-	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1": {main + ": Description"},
 		"3": {main + ": Acceptance Items"},
 		"6": {main + ": Acceptance Items"},
@@ -221,7 +221,7 @@ func TestVerifyP2OnlyRunFinalizesWithoutSynthesis(t *testing.T) {
 		case gaterun.SessionKindUnit:
 			report = grVerifyUnitScanReport(t, root, run, ck.Key)
 		default:
-			report = grDefaultQualityReport(run, ck)
+			t.Fatalf("unexpected coverage kind %q", ck.Kind)
 		}
 		if err := sharedSubmit(t, root, id, ck.Key, report); err != nil {
 			t.Fatalf("%s: %v", ck.Key, err)

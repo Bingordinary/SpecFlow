@@ -136,7 +136,6 @@ func staleRunView(run *gaterun.Run, err error) gateRunView {
 		SplitRequiredKeys: []string{},
 		CarriedKeys:       []string{},
 		Relationships:     []string{},
-		DeferredFindings:  []gaterun.DeferredFinding{},
 		Notices:           []string{"stale run state: " + err.Error()},
 	}
 }
@@ -210,8 +209,8 @@ func gateNextStep(run *gaterun.Run, states []*gaterun.SessionState, uncovered []
 	case "checkpoint":
 		return "focused judgments saved. Other keys remain uncovered. Stop here and report the outstanding keys."
 	case "execute":
-		// One command per computed reviewer unit: a unit shares one lens, with
-		// the verify quality code+design co-batch as the kind exception. Keys
+		// One command per computed reviewer unit: a unit shares one report kind.
+		// Keys
 		// whose assigned unit a session declared over capacity are not
 		// re-missioned — printing that same unit again would re-create the
 		// assignment the session refused — so they are named for a split
@@ -224,10 +223,10 @@ func gateNextStep(run *gaterun.Run, states []*gaterun.SessionState, uncovered []
 			for _, batch := range batches {
 				commands = append(commands, fmt.Sprintf("`specflowctl gate-mission --run %s --keys %s --format prompt`", run.RunID, gateShellArg(gateList(batch))))
 			}
-			hint = fmt.Sprintf("batch these uncovered keys into sessions: %s (the commands of one lens and kind may be joined into a single session — joining never widens the read surface); each reviewer writes its report and submits it with the mission's `gate-submit` command, and the coordinator verifies the accepted state with `specflowctl gate-status --run %s`", strings.Join(commands, "; "), run.RunID)
+			hint = fmt.Sprintf("batch these uncovered keys into sessions: %s (the commands of one report kind may be joined into a single session — joining never widens the read surface); each reviewer writes its report and submits it with the mission's `gate-submit` command, and the coordinator verifies the accepted state with `specflowctl gate-status --run %s`", strings.Join(commands, "; "), run.RunID)
 		}
 		if len(splitKeys) > 0 {
-			split := fmt.Sprintf("split these keys into smaller sessions of the same lens and mission each — a session declared its assigned batch over capacity: %s", displayGateList(splitKeys))
+			split := fmt.Sprintf("split these keys into smaller sessions of the same report kind and mission each — a session declared its assigned batch over capacity: %s", displayGateList(splitKeys))
 			if hint != "" {
 				return hint + " · " + split
 			}
@@ -245,11 +244,11 @@ func gateNextStep(run *gaterun.Run, states []*gaterun.SessionState, uncovered []
 // nextStepBatches divides the uncovered coverage keys into the run's computed
 // reviewer units and separates the keys whose assigned unit a session already
 // declared over capacity. The units are joined, not obeyed — the coordinator
-// joins the units of one lens and kind into a session — and the refused keys
-// must be split into smaller sessions of the same lens rather than
+// joins the units of one report kind into a session — and the refused keys
+// must be split into smaller sessions of the same report kind rather than
 // re-missioned as their unit. The text next-step hint and the JSON status both
 // expose this one computation, so neither format names a batch the tool rejects
-// for mixing report kinds or lenses. The returned slices are never nil, so an
+// for mixing report kinds. The returned slices are never nil, so an
 // empty result serializes as `[]`.
 func nextStepBatches(run *gaterun.Run, states []*gaterun.SessionState, uncovered []string) (batches [][]string, splitKeys []string) {
 	uncovered = focusedUncovered(run, uncovered)
@@ -372,8 +371,7 @@ func gateRequiresSynthesis(run *gaterun.Run, states []*gaterun.SessionState) boo
 }
 
 // statesHaveBlockingFindings reports whether the run carries a blocking P0/P1
-// finding (or a pending deferral). P2/P3 advisories do not require a final
-// synthesis for either gate (framework/severity_policy.md §11).
+// finding. P2/P3 advisories do not require a final synthesis for either gate (framework/severity_policy.md §10.2).
 func statesHaveBlockingFindings(run *gaterun.Run, states []*gaterun.SessionState) bool {
 	blocking := func(findings []gaterun.Finding) bool {
 		for _, finding := range findings {
@@ -387,9 +385,6 @@ func statesHaveBlockingFindings(run *gaterun.Run, states []*gaterun.SessionState
 		if blocking(resultFindings(&run.CarriedResults[i])) {
 			return true
 		}
-	}
-	if len(run.DeferredFindings) > 0 {
-		return true
 	}
 	for _, state := range states {
 		if state.Status != gaterun.SessionAccepted || state.Result == nil {

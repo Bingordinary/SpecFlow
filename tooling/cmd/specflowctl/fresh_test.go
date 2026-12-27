@@ -425,26 +425,27 @@ func appendToFile(t *testing.T, path, content string) {
 	}
 }
 
-// writeMergedVerifyFixture writes a unit spec with one acceptance item and a
-// code file, and returns the merged verify cache entries the gate requires:
-// the alignment check on the spec and the quality check on the code file, each
-// declaring the whole file. The spec's declared implementation_surface (src)
-// expands to the code file, so the derived expected coverage is exactly these
-// two keys.
-func writeMergedVerifyFixture(t *testing.T, repoRoot, name string) (specPath, codePath string, files []cacheFileSpec) {
+// writeFreshVerifyFixture writes a unit spec with one acceptance item and a
+// code file, and returns the verify cache entries the gate requires: the item
+// and unit-scan alignment checks on the spec file. The spec's declared
+// implementation_surface expands to the code file, which joins the cache as
+// read evidence without a coverage key.
+func writeFreshVerifyFixture(t *testing.T, repoRoot, name string) (specPath, codePath string, files []cacheFileSpec) {
 	t.Helper()
 	specPath = grWriteSpecItems(t, repoRoot, name, "none", "none", []string{name + ".core"})
 	codePath = grWriteFile(t, repoRoot, "src/"+name+".go", "package "+name+"\n")
 	files = []cacheFileSpec{
 		{
-			path:   "docs/specs/units/candidate/unit_" + name + ".md",
-			hash:   computeHash(specPath),
-			checks: []cacheCheckSpec{{key: name + ".core", lens: "alignment"}},
+			path: "docs/specs/units/candidate/unit_" + name + ".md",
+			hash: computeHash(specPath),
+			checks: []cacheCheckSpec{
+				{key: "item:" + name + ":" + name + ".core", lens: "alignment"},
+				{key: "unit:" + name, lens: "alignment"},
+			},
 		},
 		{
-			path:   "src/" + name + ".go",
-			hash:   computeHash(codePath),
-			checks: []cacheCheckSpec{{key: "src/" + name + ".go", lens: "quality"}},
+			path: "src/" + name + ".go",
+			hash: computeHash(codePath),
 		},
 	}
 	return specPath, codePath, files
@@ -456,8 +457,8 @@ func TestFreshAllMixed(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
 
 	// user_auth: all gates fresh. The verify cache carries the per-check
-	// evidence the merged gate requires (alignment + quality keys).
-	specA, _, verifyFilesA := writeMergedVerifyFixture(t, repoRoot, "user_auth")
+	// alignment evidence the gate requires.
+	specA, _, verifyFilesA := writeFreshVerifyFixture(t, repoRoot, "user_auth")
 	filesA := []cacheFileSpec{{path: "docs/specs/units/candidate/unit_user_auth.md", hash: computeHash(specA)}}
 	writeUnitCache(t, repoRoot, "user_auth", "validate", "", filesA)
 	writeUnitCache(t, repoRoot, "user_auth", "verify", "target: candidate\n", verifyFilesA)
@@ -563,7 +564,7 @@ func TestFreshAllNoCandidates(t *testing.T) {
 
 func TestFreshUnitDetailAllFresh(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
-	specPath, _, verifyFiles := writeMergedVerifyFixture(t, repoRoot, "user_auth")
+	specPath, _, verifyFiles := writeFreshVerifyFixture(t, repoRoot, "user_auth")
 	files := []cacheFileSpec{{path: "docs/specs/units/candidate/unit_user_auth.md", hash: computeHash(specPath)}}
 	writeUnitCache(t, repoRoot, "user_auth", "validate", "", files)
 	writeUnitCache(t, repoRoot, "user_auth", "verify", "target: candidate\n", verifyFiles)
@@ -591,7 +592,7 @@ func TestFreshUnitDetailAllFresh(t *testing.T) {
 
 func TestFreshUnitDetailStaleVerify(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
-	specPath, _, verifyFiles := writeMergedVerifyFixture(t, repoRoot, "user_auth")
+	specPath, _, verifyFiles := writeFreshVerifyFixture(t, repoRoot, "user_auth")
 	files := []cacheFileSpec{{path: "docs/specs/units/candidate/unit_user_auth.md", hash: computeHash(specPath)}}
 	writeUnitCache(t, repoRoot, "user_auth", "validate", "", files)
 	writeUnitCache(t, repoRoot, "user_auth", "verify", "target: candidate\n", verifyFiles)
@@ -713,7 +714,7 @@ func TestFreshUnitVerifyUndeducibleCoverageFailsClosed(t *testing.T) {
 		"  - path: docs/specs/units/candidate/unit_noitems.md\n    hash: sha256:" + computeHash(specPath) + "\n" +
 		cacheDepsAt(t, repoRoot, "docs/specs/units/candidate/unit_noitems.md") +
 		"  - path: src/code.go\n    hash: sha256:" + computeHash(codePath) + "\n" +
-		"    checks:\n      - check: \"src/code.go\"\n        lens: quality\n" +
+		"    checks:\n      - check: \"unit:noitems\"\n        lens: alignment\n" +
 		cacheDepsAt(t, repoRoot, "src/code.go") +
 		"---\nok\n"
 	if err := os.WriteFile(filepath.Join(cacheDir, "verify_result.md"), []byte(cache), 0644); err != nil {
@@ -789,7 +790,7 @@ func TestFreshUnitDetailMissingVerify(t *testing.T) {
 // vocabulary.
 func TestFreshUnitDetailBlockedVerify(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
-	specPath, _, verifyFiles := writeMergedVerifyFixture(t, repoRoot, "user_auth")
+	specPath, _, verifyFiles := writeFreshVerifyFixture(t, repoRoot, "user_auth")
 	files := []cacheFileSpec{{path: "docs/specs/units/candidate/unit_user_auth.md", hash: computeHash(specPath)}}
 	writeUnitCache(t, repoRoot, "user_auth", "validate", "", files)
 	writeUnitCache(t, repoRoot, "user_auth", "verify", "blocking: true\nresult: fail\np0_count: 1\np1_count: 0\n", verifyFiles)
@@ -815,7 +816,7 @@ func TestFreshUnitDetailBlockedVerify(t *testing.T) {
 // list alone makes STALE.)
 func TestFreshUnitDetailBlockedWithPendingInvalidation(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
-	specPath, _, verifyFiles := writeMergedVerifyFixture(t, repoRoot, "user_auth")
+	specPath, _, verifyFiles := writeFreshVerifyFixture(t, repoRoot, "user_auth")
 	files := []cacheFileSpec{{path: "docs/specs/units/candidate/unit_user_auth.md", hash: computeHash(specPath)}}
 	writeUnitCache(t, repoRoot, "user_auth", "validate", "", files)
 	writeUnitCache(t, repoRoot, "user_auth", "verify", "blocking: true\nresult: fail\np0_count: 1\np1_count: 0\n", verifyFiles)
@@ -895,7 +896,7 @@ func TestFreshUnitDetailStaleBlockedValidate(t *testing.T) {
 // resolve-then-repair, never delta.
 func TestFreshUnitDetailStaleBlockedVerify(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
-	specPath, _, verifyFiles := writeMergedVerifyFixture(t, repoRoot, "user_auth")
+	specPath, _, verifyFiles := writeFreshVerifyFixture(t, repoRoot, "user_auth")
 	files := []cacheFileSpec{{path: "docs/specs/units/candidate/unit_user_auth.md", hash: computeHash(specPath)}}
 	writeUnitCache(t, repoRoot, "user_auth", "validate", "", files)
 	writeUnitCache(t, repoRoot, "user_auth", "verify", "blocking: true\nresult: fail\np0_count: 1\np1_count: 0\n", verifyFiles)
@@ -1204,7 +1205,7 @@ func TestFreshStableScope_VerifiedSilence(t *testing.T) {
 			{
 				path:   "src/a.go",
 				hash:   computeHash(filepath.Join(srcDir, "a.go")),
-				checks: []cacheCheckSpec{{key: "src/a.go", lens: "quality"}},
+				checks: []cacheCheckSpec{{key: "unit:settled", lens: "alignment"}},
 			},
 		})
 

@@ -15,13 +15,10 @@ import (
 // and exist here so the protocol mapping and every standard fingerprint can be
 // computed without importing the gate-run package.
 const (
-	ProtocolSessionChecks       = "checks"
-	ProtocolSessionItem         = "item"
-	ProtocolSessionUnit         = "unit"
-	ProtocolSessionDesign       = "design"
-	ProtocolSessionCode         = "code"
-	ProtocolSessionArchitecture = "architecture"
-	ProtocolSessionCross        = "cross"
+	ProtocolSessionChecks = "checks"
+	ProtocolSessionItem   = "item"
+	ProtocolSessionUnit   = "unit"
+	ProtocolSessionCross  = "cross"
 )
 
 // ProtocolSection names one framework document section a session mission
@@ -52,19 +49,9 @@ func ProtocolSectionsFor(gate, targetKind, kind string, keys []string) ([]Protoc
 	case kind == ProtocolSessionCross:
 		// The final synthesis runs only when the plan assigns relationships,
 		// blocking P0/P1 findings exist, or the final-synthesis standard moved
-		// (rule targets never synthesize), so its core judging standard is
-		// gate-independent. Validate additionally re-verifies the extraction
-		// artifacts of its Check 2 Step 1 and Check 5 findings
-		// (unit_validate_checklist.md Step 9), so its mission carries that
-		// standard and the §15.2 boundary it classifies against.
-		sections := FinalSynthesisSections()
-		if gate == "validate" {
-			sections = append(sections,
-				ProtocolSection{"unit_validate_checklist.md", 2, "Extraction re-verification (Check 2 Step 1, Check 5)"},
-				ProtocolSection{"spec_writing_guide.md", 3, "15.2 Externally observable only"},
-			)
-		}
-		return sections, nil
+		// (rule targets never synthesize), so its judging standard is
+		// gate-independent.
+		return FinalSynthesisSections(), nil
 	case gate == "validate" && targetKind == "rule":
 		sections := []ProtocolSection{
 			{"rule_validate_checklist.md", 2, "Execution Rules"},
@@ -92,15 +79,10 @@ func ProtocolSectionsFor(gate, targetKind, kind string, keys []string) ([]Protoc
 		switch kind {
 		case ProtocolSessionItem:
 			return append(verifyPrerequisiteSections(),
-				verifyStepSection("Step 2"), verifyStepSection("Step 3"), verifyStepSection("Step 4"),
-				verifyStepSection("Step 6"), verifyStepSection("Step 7")), nil
+				verifyStepSection("Step 2"), verifyStepSection("Step 7")), nil
 		case ProtocolSessionUnit:
 			return append(verifyPrerequisiteSections(),
 				verifyStepSection("Step 1"), verifyStepSection("Step 5"), verifyStepSection("Step 7")), nil
-		case ProtocolSessionCode, ProtocolSessionDesign, ProtocolSessionArchitecture:
-			return []ProtocolSection{
-				{"unit_verify_checklist.md", 2, "Quality Lens Standard"},
-			}, nil
 		}
 	}
 	return nil, fmt.Errorf("no protocol sections mapped for gate %q target %q session kind %q", gate, targetKind, kind)
@@ -208,30 +190,25 @@ func FingerprintChunks(chunks []ProtocolChunk) string {
 
 // VerifySessionKinds lists the verify session classes that bind their own
 // judging standard. The final synthesis binds its own section set too, so a
-// change to a Step, the Quality Lens Standard, or a synthesis-only section
-// re-runs exactly the kinds that apply it, while a shared-document edit
-// re-runs every kind (framework/validation_cache.md §Standard binding).
+// change to a Step or a synthesis-only section re-runs exactly the kinds that
+// apply it, while a shared-document edit re-runs every kind
+// (framework/validation_cache.md §Standard binding).
 var VerifySessionKinds = []string{
 	ProtocolSessionItem,
 	ProtocolSessionUnit,
-	ProtocolSessionCode,
-	ProtocolSessionDesign,
-	ProtocolSessionArchitecture,
 	ProtocolSessionCross,
 }
 
 // verifyClassSections lists, per document, the sections that belong to one
 // verify session class instead of the shared baseline: the alignment Steps are
-// applied by the item and unit sessions, the Quality Lens Standard by the
-// quality sessions, and the final synthesis's own two sections by the final
-// synthesis. Every class's own sections are added back by
-// VerifySessionFingerprint through ProtocolSectionsFor, so a class-section edit
-// re-runs exactly the classes that apply it while a genuinely shared-document
-// edit re-runs every class. The severity policy's synthesis sections stay in
-// the shared baseline because every verifier grades findings under them.
+// applied by the item and unit sessions and the final synthesis's own two
+// sections by the final synthesis. Every class's own sections are added back
+// by VerifySessionFingerprint through ProtocolSectionsFor, so a class-section
+// edit re-runs exactly the classes that apply it while a genuinely
+// shared-document edit re-runs every class.
 func verifyClassSections() map[string][]ProtocolSection {
-	steps := []ProtocolSection{{File: "unit_verify_checklist.md", Level: 2, Heading: "Quality Lens Standard"}}
-	for step := 1; step <= 7; step++ {
+	steps := []ProtocolSection{}
+	for _, step := range []int{1, 2, 5, 7} {
 		steps = append(steps, ProtocolSection{File: "unit_verify_checklist.md", Level: 2, Heading: fmt.Sprintf("Step %d", step)})
 	}
 	return map[string][]ProtocolSection{
@@ -248,8 +225,7 @@ func verifyClassSections() map[string][]ProtocolSection {
 // declared judging text minus the sections that belong to one session class —
 // plus the judging text of the sections that class's mission inlines. A shared
 // document edit re-runs every class; a Step edit re-runs the item and unit
-// sessions that line it in; a Quality Lens Standard edit re-runs the quality
-// sessions; a final-synthesis section edit re-runs the synthesis.
+// sessions that line it in; a final-synthesis section edit re-runs the synthesis.
 func VerifySessionFingerprint(root, kind string) (string, error) {
 	if !stringInSlice(VerifySessionKinds, kind) {
 		return "", fmt.Errorf("no verify session standard is defined for kind %q", kind)
@@ -302,12 +278,6 @@ func sessionKindOfRecord(kind string) string {
 		return ProtocolSessionItem
 	case Unit:
 		return ProtocolSessionUnit
-	case Code:
-		return ProtocolSessionCode
-	case Design:
-		return ProtocolSessionDesign
-	case Architecture:
-		return ProtocolSessionArchitecture
 	}
 	return ""
 }
@@ -380,10 +350,6 @@ func unitValidateSharedExclusions(document, text string) []ProtocolSection {
 	var refs []ProtocolSection
 	switch document {
 	case "unit_validate_checklist.md":
-		refs = append(refs, ProtocolSection{
-			File: document, Level: 2,
-			Heading: "Extraction re-verification (Check 2 Step 1, Check 5)",
-		})
 		for _, section := range documentSections(strings.Split(text, "\n")) {
 			if section.level != 2 {
 				continue

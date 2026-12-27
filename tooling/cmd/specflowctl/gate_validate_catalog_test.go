@@ -17,9 +17,9 @@ func TestGateValidateSessionRequiresNoObjectTable(t *testing.T) {
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
 
 	reports := map[string]string{
-		"document": grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+		"document": grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 			"1":                  {specPath + ": frontmatter", specPath + ": Description"},
-			gaterun.ClarityCheck: {specPath + ": all"},
+			gaterun.ConsistencyCheck: {specPath + ": all"},
 		}),
 		"design": grValidateReport([]string{"2", "3", "4"}, map[string][]string{
 			"2": {specPath + ": Description"},

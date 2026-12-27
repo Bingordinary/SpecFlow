@@ -12,31 +12,17 @@ import (
 // parsedReport is the mechanically extracted content of one session report:
 // verdicts, findings, and synthesis records.
 type parsedReport struct {
-	Observations            []gaterun.Finding
-	ObservationDispositions []gaterun.FindingDisposition
-	Verdicts                map[string]string // check key -> verdict token
-	CrossItems              map[string]string // fixed cross item -> PASS | FAIL
-	CrossItemFindings       map[string]string // failed cross item -> new cross finding id
-	Findings                []gaterun.Finding
-	// FindingNumber is the highest report-order finding number the parser
-	// assigned across every block (code observations and design findings
-	// share one counter). The design retain path continues from it so a
-	// retained observation never reuses another finding's id.
-	FindingNumber      int
-	EffectiveStatus    map[string]string
-	QualityConclusions map[string]string
-	Dispositions       []gaterun.FindingDisposition
+	Verdicts          map[string]string // check key -> verdict token
+	CrossItems        map[string]string // fixed cross item -> PASS | FAIL
+	CrossItemFindings map[string]string // failed cross item -> new cross finding id
+	Findings          []gaterun.Finding
+	EffectiveStatus   map[string]string
+	Dispositions      []gaterun.FindingDisposition
 	// BaselineDispositions is a validate check session's disposition of each
 	// injected baseline finding (framework/verification_scope.md §Delta Runs
 	// → Failure recovery).
 	BaselineDispositions []gaterun.FindingDisposition
-	Ownerships           []gaterun.FindingOwnership
 	Analysis             map[string]string
-	FileGateFindings     map[string]string // file key -> gate_findings content
-	// SpecBasis records, per design key, the spec anchors the block declared
-	// (narrative-block headings and promise entry ids). The design record's
-	// spec pins are derived from them.
-	SpecBasis map[string][]string
 	// CodeBasis records, per verify item key, the code anchors the item block
 	// declared (`path#symbol`).
 	CodeBasis map[string][]string
@@ -61,23 +47,19 @@ var itemMismatchTypeSet = func() map[string]bool {
 }()
 
 var (
-	findingRe           = regexp.MustCompile(`^[ \t]*-?[ \t]*\[(P0|P1|P2|P3)\][ \t]*(.+)$`)
-	resolutionLabelRe   = regexp.MustCompile(`\((?:actionable|needs_decision)\)\s*$`)
-	factAnchorRe        = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*fact_anchor:\s*\S`)
-	gateFindingsRe      = regexp.MustCompile(`(?mi)^[ \t]*gate_findings:\s*(\S[^\n]*)$`)
-	gateFindingsEntryRe = regexp.MustCompile(`^\[(?:P0|P1)\][ \t]+\S`)
-	reasonCharRe        = regexp.MustCompile(`[\p{L}\p{N}]`)
-	dispositionRe       = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*Finding disposition:\s*(\S+)\s*=\s*(` + strings.Join(crossDispositions, "|") + `)(?:\s*->\s*(\S+))?(?:\s+[—-]\s+(.+))?\s*$`)
-	baselineRe          = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*Baseline finding:\s*(\S+)\s*=\s*(fixed|not fixed|superseded)(?:\s+[—-]\s+(.+))?\s*$`)
-	findingAffectsRe    = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*Finding affects:\s*(\S+)\s*=\s*(.+?)\s*$`)
-	findingObjectsRe    = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*Finding objects:\s*(\S+)\s*=\s*(.+?)\s*$`)
-	codeBasisLineRe     = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*Code basis:\s*(\S[^\n]*?)\s*$`)
-	ownershipRe         = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*Finding ownership:\s*(\S+)\s*=\s*owned_by\s+(\S+)\s+[—-]\s+evidence:\s*(.+?)\s*;\s*reason:\s*(.+?)\s*$`)
-	ownershipLineRe     = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*Finding ownership:`)
-	crossItemLineRe     = regexp.MustCompile(`^Cross item:\s*([a-z][a-z0-9_]*)\s*=\s*(PASS|FAIL)\s+[—-]\s+(\S.*)$`)
-	crossItemFindingRe  = regexp.MustCompile(`^Cross item finding:\s*([a-z][a-z0-9_]*)\s*=\s*(\S+)\s*$`)
-	crossItemKeysRe     = regexp.MustCompile(`^Cross item keys:\s*([a-z][a-z0-9_]*)\s*=\s*(\S.*)$`)
-	crossSummaryRe      = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*Cross-check:[ \t]*(\d+)[ \t]*/[ \t]*(\d+)[ \t]+(PASS|FAIL)[ \t]+[—-][ \t]+(\S[^\n]*)$`)
+	findingRe          = regexp.MustCompile(`^[ \t]*-?[ \t]*\[(P0|P1|P2|P3)\][ \t]*(.+)$`)
+	resolutionLabelRe  = regexp.MustCompile(`\((?:actionable|needs_decision)\)\s*$`)
+	factAnchorRe       = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*fact_anchor:\s*\S`)
+	reasonCharRe       = regexp.MustCompile(`[\p{L}\p{N}]`)
+	dispositionRe      = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*Finding disposition:\s*(\S+)\s*=\s*(` + strings.Join(crossDispositions, "|") + `)(?:\s*->\s*(\S+))?(?:\s+[—-]\s+(.+))?\s*$`)
+	baselineRe         = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*Baseline finding:\s*(\S+)\s*=\s*(fixed|not fixed|superseded)(?:\s+[—-]\s+(.+))?\s*$`)
+	findingAffectsRe   = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*Finding affects:\s*(\S+)\s*=\s*(.+?)\s*$`)
+	findingObjectsRe   = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*Finding objects:\s*(\S+)\s*=\s*(.+?)\s*$`)
+	codeBasisLineRe    = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*Code basis:\s*(\S[^\n]*?)\s*$`)
+	crossItemLineRe    = regexp.MustCompile(`^Cross item:\s*([a-z][a-z0-9_]*)\s*=\s*(PASS|FAIL)\s+[—-]\s+(\S.*)$`)
+	crossItemFindingRe = regexp.MustCompile(`^Cross item finding:\s*([a-z][a-z0-9_]*)\s*=\s*(\S+)\s*$`)
+	crossItemKeysRe    = regexp.MustCompile(`^Cross item keys:\s*([a-z][a-z0-9_]*)\s*=\s*(\S.*)$`)
+	crossSummaryRe     = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*Cross-check:[ \t]*(\d+)[ \t]*/[ \t]*(\d+)[ \t]+(PASS|FAIL)[ \t]+[—-][ \t]+(\S[^\n]*)$`)
 )
 
 // parseSessionReport validates one session report against its planned session:
@@ -90,9 +72,6 @@ func parseSessionReport(absRoot string, run *gaterun.Run, spec *gaterun.SessionS
 		return nil, fmt.Errorf("empty report")
 	}
 	report = strings.ReplaceAll(report, "\r\n", "\n")
-	if gaterun.IsQualityKind(spec.Kind) {
-		return parseQualitySessionReport(absRoot, run, spec, report)
-	}
 	out := &parsedReport{Verdicts: map[string]string{}, EffectiveStatus: map[string]string{}, Analysis: map[string]string{}}
 	verdictLines := map[int]bool{}
 	if gaterun.IsItemKind(spec.Kind) {
@@ -107,7 +86,7 @@ func parseSessionReport(absRoot string, run *gaterun.Run, spec *gaterun.SessionS
 		verdictLines = lines
 	} else if spec.Kind == gaterun.SessionKindUnit {
 		// The unit-level scan session reports Step 1 (structural alignment) and
-		// Step 5 (implementation integrity and surplus) once for the whole unit.
+		// Step 5 (external-contract surplus) once for the whole unit.
 		lines, err := parseVerifyUnitReport(run, spec, report, out)
 		if err != nil {
 			return nil, err
@@ -380,8 +359,8 @@ func itemContinuationBlock(lines []string, idx int) []string {
 }
 
 // validateVerifyItemBlock validates one acceptance item's field block: one
-// non-empty evidence, deterministic, and Part A line. Test meaningfulness is
-// owned by the quality lens (see framework/unit_verify_checklist.md Step 2).
+// non-empty evidence, deterministic, and Part A line. Test quality is outside
+// SpecFlow's gate standard (see framework/unit_verify_checklist.md Step 2).
 func validateVerifyItemBlock(block []string) error {
 	text := strings.Join(block, "\n")
 	for _, field := range verifyItemFields {
@@ -394,28 +373,6 @@ func validateVerifyItemBlock(block []string) error {
 		}
 		if count := len(regexp.MustCompile(pat).FindAllStringSubmatch(text, -1)); count != 1 {
 			return fmt.Errorf("verify item block must declare exactly one non-empty %s field", field)
-		}
-	}
-	return nil
-}
-
-func validateQualityFileBody(report string) error {
-	for _, field := range qualityDimensions {
-		re := regexp.MustCompile(`(?mi)^[ \t]*` + regexp.QuoteMeta(field) + `:\s*(\S[^\n]*?)\s+[—-]\s+(\S[^\n]*)$`)
-		if count := len(re.FindAllStringSubmatch(report, -1)); count != 1 {
-			return fmt.Errorf("quality file report must declare exactly one %s assessment with a non-empty basis", field)
-		}
-	}
-	required := []struct {
-		name string
-		pat  string
-	}{
-		{"gate_findings", `(?mi)^[ \t]*gate_findings:\s*(\S[^\n]*)$`},
-		{"Suppressed by spec", `(?mi)^[ \t]*Suppressed by spec\s*\(\d+\):\s*$`},
-	}
-	for _, field := range required {
-		if count := len(regexp.MustCompile(field.pat).FindAllStringSubmatch(report, -1)); count != 1 {
-			return fmt.Errorf("quality file report must declare exactly one %s field", field.name)
 		}
 	}
 	return nil
@@ -435,14 +392,6 @@ type extractedFinding struct {
 	resolution string
 	text       string
 	detail     string
-}
-
-// findingStatement returns the finding's entry line without its trailing
-// resolution label, so the same statement published as a public observation and
-// repeated as a design finding compares equal: the label states how to resolve
-// the finding, not which problem it is.
-func findingStatement(text string) string {
-	return strings.TrimSpace(resolutionLabelRe.ReplaceAllString(strings.TrimSpace(text), ""))
 }
 
 // findingResolution reads the mechanical resolution label from a finding entry
@@ -528,14 +477,13 @@ var findingDetailFieldNames = map[string]bool{
 	"root_cause":   true,
 	"direction":    true,
 	"confidence":   true,
-	"ownership":    true,
 }
 
 // validateFindingDetail enforces the unified finding block for a finding
 // authored by a validate or final-synthesis session. The report contract
 // requires problem, evidence, impact, and exactly one of fix or decision;
-// a decision additionally requires at least one options entry. The alignment
-// lens has its own parser (parseItemMismatch) and is not checked here.
+// a decision additionally requires at least one options entry. Alignment
+// sessions have their own parser (parseItemMismatch) and are not checked here.
 func validateFindingDetail(detail, resolution string) error {
 	lines := strings.Split(detail, "\n")
 	fields := map[string][]string{}
@@ -1066,24 +1014,6 @@ func oneOf(value string, allowed ...string) bool {
 }
 
 func parseCrossSynthesis(report string, out *parsedReport) error {
-	out.QualityConclusions = map[string]string{}
-	for _, line := range strings.Split(report, "\n") {
-		rest, declared := strings.CutPrefix(strings.TrimSpace(line), "Quality conclusion:")
-		if !declared {
-			continue
-		}
-		key, value, ok := strings.Cut(rest, "=")
-		key = strings.TrimSpace(key)
-		verdict, reason, hasReason := strings.Cut(value, "—")
-		verdict = strings.TrimSpace(verdict)
-		if !ok || key == "" || !oneOf(verdict, "acceptable", "needs_attention", "unacceptable") || !hasReason || strings.TrimSpace(reason) == "" {
-			return fmt.Errorf("invalid Quality conclusion: expected <key> = <acceptable|needs_attention|unacceptable> — <reason>")
-		}
-		if _, exists := out.QualityConclusions[key]; exists {
-			return fmt.Errorf("cross report declares Quality conclusion for %q more than once", key)
-		}
-		out.QualityConclusions[key] = verdict
-	}
 	seen := map[string]bool{}
 	for _, m := range dispositionRe.FindAllStringSubmatch(report, -1) {
 		id, action := m[1], m[2]
@@ -1107,24 +1037,6 @@ func parseCrossSynthesis(report string, out *parsedReport) error {
 	}
 	if err := parseFindingAffects(report, out); err != nil {
 		return err
-	}
-	ownershipMatches := ownershipRe.FindAllStringSubmatch(report, -1)
-	if len(ownershipMatches) != len(ownershipLineRe.FindAllString(report, -1)) {
-		return fmt.Errorf("cross report carries a malformed Finding ownership line — expected `Finding ownership: {finding_id} = owned_by {unit} — evidence: {read_ref}; reason: {one line}`")
-	}
-	ownershipSeen := map[string]bool{}
-	for _, m := range ownershipMatches {
-		id := strings.TrimSpace(m[1])
-		if ownershipSeen[id] {
-			return fmt.Errorf("cross report declares ownership for finding %q more than once", id)
-		}
-		ownershipSeen[id] = true
-		out.Ownerships = append(out.Ownerships, gaterun.FindingOwnership{
-			FindingID:    id,
-			OwnerUnit:    strings.TrimSpace(m[2]),
-			EvidencePath: strings.TrimSpace(m[3]),
-			Reason:       strings.TrimSpace(m[4]),
-		})
 	}
 	return nil
 }
@@ -1222,47 +1134,6 @@ func assignedObjectIDs(spec *gaterun.SessionSpec) []string {
 	return out
 }
 
-// extractGateFindings parses the quality file session's `gate_findings:` line.
-// The documented forms are `none` or one or more `[P0|P1] {finding}` entries;
-// any other content is rejected so the conclusion mapping can be checked
-// mechanically (see framework/unit_verify_checklist.md §Output Format).
-func extractGateFindings(report string) (string, error) {
-	matches := gateFindingsRe.FindAllStringSubmatch(report, -1)
-	if len(matches) != 1 {
-		return "", fmt.Errorf("quality file report must declare exactly one gate_findings field")
-	}
-	content, _, err := parseGateFindings(matches[0][1])
-	return content, err
-}
-
-// parseGateFindings validates the complete `gate_findings` grammar — `none` or
-// one or more `[P0|P1] {finding}` entries separated by `;` — and reports
-// whether at least one P0/P1 gate finding is declared. Whole-line validation
-// (not a substring probe) keeps a line such as `none [P1] x` or
-// `[P1] x; [P3] y` from satisfying the conclusion mapping.
-func parseGateFindings(content string) (string, bool, error) {
-	content = strings.TrimSpace(content)
-	if strings.EqualFold(content, "none") {
-		return "none", false, nil
-	}
-	for _, segment := range strings.Split(content, ";") {
-		segment = strings.TrimSpace(segment)
-		if segment == "" || !gateFindingsEntryRe.MatchString(segment) {
-			return "", false, fmt.Errorf(
-				"gate_findings must be `none` or one or more `[P0|P1] {finding}` entries separated by `;`, got %q",
-				content)
-		}
-	}
-	return content, true, nil
-}
-
-// gateFindingsDeclareBlocking reports whether the gate_findings content names
-// at least one P0/P1 gate finding.
-func gateFindingsDeclareBlocking(content string) bool {
-	_, blocking, err := parseGateFindings(content)
-	return err == nil && blocking
-}
-
 // extractVerdict finds the single verdict line of one check key and returns
 // the token, the line text, and its index.
 func extractVerdict(targetKind string, spec *gaterun.SessionSpec, key, report string) (string, string, int, error) {
@@ -1274,8 +1145,6 @@ func extractVerdict(targetKind string, spec *gaterun.SessionSpec, key, report st
 		pat = `(?m)^[ \t]*-?[ \t]*` + regexp.QuoteMeta(key) + `\.[^\n]*?:[ \t]*(` + allowed + `)\b`
 	case gaterun.SessionKindItem, gaterun.SessionKindUnit:
 		pat = `(?m)^[ \t]*-?[ \t]*` + regexp.QuoteMeta(key) + `:\s*(` + allowed + `)\b(?:\s*\(([^)\n]*)\))?`
-	case gaterun.SessionKindDesign, gaterun.SessionKindCode, gaterun.SessionKindArchitecture:
-		pat = `(?m)^[ \t]*-?[ \t]*conclusion:\s*((?i:` + allowed + `))\b`
 	case gaterun.SessionKindCross:
 		pat = `(?m)^[ \t]*-?[ \t]*Cross-check:\s*(?:\d+\s*/\s*\d+\s+)?(` + allowed + `)\b`
 	default:
@@ -1308,13 +1177,13 @@ func extractVerdict(targetKind string, spec *gaterun.SessionSpec, key, report st
 			verdictType = strings.TrimSpace(match[2])
 		}
 		if !itemMismatchTypeSet[verdictType] {
-			return "", "", 0, fmt.Errorf("check %q MISMATCH verdict requires a type suffix from `structural | acceptance | scope | stub`, got %q", key, verdictType)
+			return "", "", 0, fmt.Errorf("check %q MISMATCH verdict requires a type suffix from `%s`, got %q", key, strings.Join(itemMismatchTypes, " | "), verdictType)
 		}
 	}
 	if spec.Kind == gaterun.SessionKindUnit && token == "MISMATCH" {
 		// The unit-level scan's MISMATCH types are structural (Step 1) and
-		// surplus (Step 5 Part A): scope, acceptance and stub judgments belong
-		// to the item sessions.
+		// surplus (Step 5 Part A): acceptance judgments belong to the item
+		// sessions.
 		verdictType := ""
 		if len(match) > 2 {
 			verdictType = strings.TrimSpace(match[2])
@@ -1322,9 +1191,6 @@ func extractVerdict(targetKind string, spec *gaterun.SessionSpec, key, report st
 		if !stringInList(unitMismatchTypes, verdictType) {
 			return "", "", 0, fmt.Errorf("unit-level scan %q MISMATCH verdict requires a type suffix from `structural | surplus`, got %q", key, verdictType)
 		}
-	}
-	if gaterun.IsQualityKind(spec.Kind) {
-		token = strings.ToLower(token)
 	}
 	lineIdx := strings.Count(report[:locs[0][0]], "\n")
 	line := report[lineStart(report, locs[0][0]):lineEnd(report, locs[0][0])]

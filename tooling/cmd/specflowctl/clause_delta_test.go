@@ -249,7 +249,7 @@ func TestSupplementalRuleRemainsReferenceOnly(t *testing.T) {
 		}
 		sharedFinish(t, root, id)
 		replaceInFile(t, path, "Use soft deletion.", "Hard deletion only.")
-		if c, err := checkUnitVerifyMerged(freshDerivation(t, root), root, "auth", "candidate"); err != nil || !c.Fresh {
+		if c, err := checkUnitVerifyCoverage(freshDerivation(t, root), root, "auth", "candidate"); err != nil || !c.Fresh {
 			t.Fatalf("reference-only change: %+v %v", c, err)
 		}
 		// An explicit binding, unlike a temporary extra input, adds obligations.
@@ -319,7 +319,7 @@ func TestExtendRulesAfterClauseSessionAccepted(t *testing.T) {
 	if err != nil || covered["external"] == "" {
 		t.Fatalf("lost accepted external review: %v %v", covered, err)
 	}
-	grSubmitOK(t, root, id, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{"1": {spec + ": frontmatter"}, gaterun.ClarityCheck: {spec + ": all"}}))
+	grSubmitOK(t, root, id, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{"1": {spec + ": frontmatter"}, gaterun.ConsistencyCheck: {spec + ": all"}}))
 	grSubmitOK(t, root, id, "design", grValidateReport([]string{"2", "3", "4"}, map[string][]string{"2": {spec + ": Description"}, "3": {spec + ": Acceptance Items"}, "4": {spec + ": Description"}}))
 	grSubmitOK(t, root, id, "acceptance", grValidateReport([]string{"5"}, map[string][]string{"5": {spec + ": Acceptance Items"}}))
 	grFinalizeOK(t, root, id)

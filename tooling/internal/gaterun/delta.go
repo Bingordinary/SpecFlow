@@ -186,7 +186,7 @@ func (d *Derivation) buildMechanicalVerifyPlan(run *Run) ([]CoverageKey, []strin
 	// check: the record's pinned files, structural regions and review protocol
 	// are unchanged (judgments.Check), and the evidence the key currently
 	// requires stayed inside the evidence the record read. The second half is
-	// the same rule CheckVerifyMerged enforces, so it is taken from the same
+	// the same rule CheckVerifyCoverage enforces, so it is taken from the same
 	// authority (ExpectedChecks) through the same predicate
 	// (judgments.NewlyRequiredEvidence) — the planner can never carry a
 	// conclusion the merged freshness check then rejects.
@@ -213,8 +213,8 @@ func (d *Derivation) buildMechanicalVerifyPlan(run *Run) ([]CoverageKey, []strin
 			continue
 		}
 		// The evidence the key currently requires must stay inside what the
-		// record actually read. For item, design, quality, and architecture
-		// conclusions a newly required file re-runs the whole conclusion.
+		// record actually read. For item conclusions a newly required file
+		// re-runs the whole conclusion.
 		// This check runs before the unit-scan row scope: for the unit scan,
 		// the row logic below re-runs the declaration rows and the new file's
 		// surplus row because a new implementation file can change a Step 1
@@ -286,13 +286,6 @@ func (d *Derivation) buildMechanicalVerifyPlan(run *Run) ([]CoverageKey, []strin
 			continue
 		}
 	}
-	// A public quality record and its design companion travel together.
-	for _, key := range sortedKeySet(forced) {
-		if strings.HasPrefix(key, "code:") {
-			forced["design:"+run.TargetName+":"+strings.TrimPrefix(key, "code:")] = true
-		}
-	}
-
 	if run.Mode == ModeRepair {
 		for key, status := range state.LogicalStatus {
 			if key == CrossKey {
@@ -1166,20 +1159,15 @@ func (d *Derivation) buildDeltaPlan(run *Run) ([]CoverageKey, []string, []string
 }
 
 // normalizeGateKey maps a caller-supplied key spelling to a current coverage
-// key. Verify keys accept the short item id or code file path spelling.
+// key. Verify keys accept the short item id spelling.
 func normalizeGateKey(run *Run, key string, currentSet map[string]bool) (string, bool) {
 	if currentSet[key] {
 		return key, true
 	}
 	if run.Gate == GateVerify && run.TargetKind == TargetKindUnit {
-		for _, candidate := range []string{
-			reviewKey(SessionKindItem, run.TargetName, key),
-			reviewKey(SessionKindCode, "", key),
-			reviewKey(SessionKindDesign, run.TargetName, key),
-		} {
-			if currentSet[candidate] {
-				return candidate, true
-			}
+		candidate := reviewKey(SessionKindItem, run.TargetName, key)
+		if currentSet[candidate] {
+			return candidate, true
 		}
 	}
 	return "", false

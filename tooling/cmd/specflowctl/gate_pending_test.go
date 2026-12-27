@@ -106,9 +106,9 @@ func TestFailureRecordReplanImportsUnaffectedPendingAndRerunsFailed(t *testing.T
 
 	// A full validate run that fails Check 5 writes the failure record.
 	failRun := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
-	grSubmitOK(t, root, failRun, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+	grSubmitOK(t, root, failRun, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1":                  {front, desc},
-		gaterun.ClarityCheck: {main + ": all"},
+		gaterun.ConsistencyCheck: {main + ": all"},
 	}))
 	grSubmitOK(t, root, failRun, "design", grValidateReport([]string{"2", "3", "4"}, map[string][]string{
 		"2": {desc},
@@ -147,9 +147,9 @@ func TestFailureRecordReplanImportsUnaffectedPendingAndRerunsFailed(t *testing.T
 	// unaffected document group and the failed acceptance group (written to
 	// the pending store).
 	fullID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
-	grSubmitOK(t, root, fullID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+	grSubmitOK(t, root, fullID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1":                  {front, desc},
-		gaterun.ClarityCheck: {main + ": all"},
+		gaterun.ConsistencyCheck: {main + ": all"},
 	}))
 	grSubmitOK(t, root, fullID, "acceptance", grValidateReport([]string{"5"}, map[string][]string{
 		"5": {accept},
@@ -196,9 +196,9 @@ func TestFullPlanRerunForcesExecutionInsteadOfImportingPending(t *testing.T) {
 	main := grWriteSpec(t, root, "auth")
 
 	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
-	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1":                  {main + ": Description"},
-		gaterun.ClarityCheck: {main + ": all"},
+		gaterun.ConsistencyCheck: {main + ": all"},
 	}))
 
 	importedID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
@@ -244,9 +244,9 @@ func TestReplacingAcceptedSynthesisDisclosesDerivedConclusion(t *testing.T) {
 	main := grWriteSpec(t, root, "auth")
 
 	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--relationships", "cross_unit_cohesion")
-	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1":                  {main + ": Description"},
-		gaterun.ClarityCheck: {main + ": all"},
+		gaterun.ConsistencyCheck: {main + ": all"},
 	}))
 	grSubmitOK(t, root, runID, "design", grValidateReport([]string{"2", "3", "4"}, map[string][]string{
 		"2": {main + ": Description"},

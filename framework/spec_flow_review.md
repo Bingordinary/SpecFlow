@@ -26,7 +26,7 @@ That judgment belongs to `spec_flow_design_review`.
 
 "Review" in this file means the meta-governance command `spec_flow_review`, which reviews the framework mechanism itself (Sections 1, 2, 6-9, and the file as a whole). This is a developer command, not part of the user workflow. See `framework/governance/review.md` for routing.
 
-It is distinct from spec-aware code-quality review, which is the `quality` lens of the `verify` command. The user workflow commands are next, validate, verify, and promote.
+SpecFlow's product boundary is defined in Section 2.18: it owns the shared current agreement and behavioral alignment, not general design judgment or code-quality review. The user workflow commands are next, validate, verify, and promote.
 
 ## 2. Review Standard
 
@@ -35,7 +35,7 @@ It is distinct from spec-aware code-quality review, which is the `quality` lens 
 It does not pass a review only because the required files were read or the required slices were visited.
 Each in-scope rule, file, slice, and cross-convergence path must satisfy the standards in this section.
 
-The fixed standards are `content validity`, `logical closure`, `process closure`, `command completeness`, `governance closure and ownership`, `contract drift`, `cross-convergence`, `supporting layer closure`, `agent operability`, `tooling boundary`, `project-instance format update closure`, `self-containment`, `tool-enforcement boundary`, `review scope completeness`, `atom system integrity`, `consumer-aware path validation`, `sub-agent prompt assembly validity`, and `protocol fingerprint integrity`.
+The fixed standards are `content validity`, `logical closure`, `process closure`, `command completeness`, `governance closure and ownership`, `contract drift`, `cross-convergence`, `supporting layer closure`, `agent operability`, `tooling boundary`, `project-instance format update closure`, `self-containment`, `tool-enforcement boundary`, `review scope completeness`, `atom system integrity`, `consumer-aware path validation`, `sub-agent prompt assembly validity`, `protocol fingerprint integrity`, and `product boundary`.
 
 ### 2.1 Content Validity
 
@@ -87,7 +87,7 @@ The commands (next, validate, verify, promote) form a coherent process. The revi
 1. each command has a defined purpose and does not overlap with the others
 2. `next` outputs enough information for the agent to start work
 3. `validate` produces a structured output (per-checklist PASS/FAIL) that the agent can act on
-4. `verify` (normal-unit implementation-alignment and code-quality gate) produces structured per-acceptance-item alignment results with divergence analysis that leaves reconciliation direction to the user, plus P0-P3 graded code-quality findings; its merged cache must cover both lenses, be full mode, and be non-blocking to satisfy a normal-unit promote
+4. `verify` (normal-unit behavioral-alignment gate) produces structured per-acceptance-item alignment results with divergence analysis that leaves reconciliation direction to the user; its cache must cover the expected alignment checks, be full mode, and be non-blocking to satisfy a normal-unit promote
 5. `promote` applies the target's path: a normal unit runs validate and verify before the archive step, then checks consumer impact after publication; a rule runs validate before the candidate→stable copy and consumer impact assessment
 6. promote's archive step deterministically copies candidate files to stable directories
 7. the applicable gate runs (a normal unit's validate and verify; a rule's validate) are required to run as independent sessions (subagent), not self-approval; independence is an execution policy — the runtime-neutral tooling verifies artifacts, not session boundaries (see `framework/verification_scope.md` §Guarantee Boundary)
@@ -101,9 +101,9 @@ Each command must have clearly defined boundaries. The review must verify:
 
 1. **next**: given a unit name, outputs the unit's candidate and stable spec files, evidence records, rule references, and the promise model (each promise and its `depends_on`). Does NOT output process directives or "next step" instructions.
 
-2. **validate** (design-quality gate): given a unit or rule name, reviews candidate spec quality. Outputs a structured result per the current unit or rule validate checklist (`framework/unit_validate_checklist.md` / `framework/rule_validate_checklist.md`). It does not stop editing by itself, but applicable promotion requires PASS.
+2. **validate** (spec consistency and executability gate): given a unit or rule name, reviews whether the candidate spec is internally consistent, executable for its current scope, and conforms to the rule structure. Outputs a structured result per the current unit or rule validate checklist (`framework/unit_validate_checklist.md` / `framework/rule_validate_checklist.md`). It does not stop editing by itself, but applicable promotion requires PASS.
 
-3. **verify** (normal-unit implementation-alignment and code-quality gate): given a unit name, checks implementation against the applicable candidate or stable spec using `framework/unit_verify_checklist.md`. Runs one gate with two lenses — `alignment` (spec-vs-code) and `quality` (spec-aware code quality). The alignment lens runs in item sessions (Steps 2, 3, 4, and 6 per acceptance item, with Step 7 for their mismatches) and one unit-level scan session per run (`unit:<unit>`, Steps 1 and 5, with Step 7 for its own mismatches). Outputs structured per-acceptance-item alignment results and, for mismatches, divergence analysis whose reconciliation direction is decided by the user, plus P0-P3 code-quality findings with code references. P0/P1 from either lens block normal-unit promote; P2/P3 are advisory. Rules use validate; deletion is an ordinary file edit with no gate.
+3. **verify** (normal-unit behavioral-alignment gate): given a unit name, checks whether the implementation matches the applicable candidate or stable spec using `framework/unit_verify_checklist.md`. Item sessions run Step 2 per acceptance item with Step 7 for their mismatches; one unit-level scan session per run (`unit:<unit>`) runs Steps 1 and 5 with Step 7 for its own mismatches. Outputs structured per-acceptance-item alignment results and, for mismatches, divergence analysis whose reconciliation direction is decided by the user. P0/P1 block normal-unit promote; P2/P3 are advisory. Rules use validate; deletion is an ordinary file edit with no gate.
 
 4. **promote**: given a unit name or rule id, resolves target type, requires user confirmation, and applies only that target's path:
    a. Normal unit: validate and verify are independent prerequisites, not phases inside promote. The agent performs the unit body-path pre-check; the CLI repeats the complete candidate unit mechanical pre-pass and independently checks all applicable caches before candidate→stable archive; after publication the workflow checks consumer impact and completes the Freshness Review through `framework/governance/impact_sync.md`.
@@ -207,7 +207,7 @@ LLM executors are associative approximators, not symbolic procedure executors. T
 
 The primary consequence for governance mechanism design is **surface minimization**: a procedural decision that can be resolved by deterministic rules (command completeness lookup, fixed mapping, closed-form check) must be resolved before reaching the executor. The first question for any governance instruction is not "is this instruction clear?" — it is "should this instruction reach the executor at all?"
 
-This principle does not reduce executor autonomy for judgment decisions (quality evaluation, design choice, correctness assessment) — it applies only to procedural decisions (routing, permission boundaries, completion mechanics) that can be handled deterministically.
+This principle does not reduce executor autonomy for judgment decisions (design choice, correctness assessment, engineering trade-offs) — it applies only to procedural decisions (routing, permission boundaries, completion mechanics) that can be handled deterministically.
 
 The reviewer must audit every governance step in scope for avoidable procedural decisions. For each governance step, the reviewer must enumerate every procedural decision that reaches the executor and classify it as one of:
 
@@ -369,7 +369,7 @@ A sub-agent is a zero-context, one-shot worker: it has no conversation history a
 
 **Scope (scenario inventory):** the current framework's sub-agent scenarios are —
 
-1. validate (full and delta), verify alignment/quality, and final-synthesis sessions — generated missions in `framework/verification_scope.md` §Sub-agent Prompt Assembly
+1. validate (full and delta), verify alignment and final-synthesis sessions — generated missions in `framework/verification_scope.md` §Sub-agent Prompt Assembly
 2. verify Step 7 mismatch-analysis semantics — protocol in `framework/unit_verify_checklist.md` Step 7 (Sub-agent protocol)
 3. `spec_flow_issues` / `issue@{n|selector}` triage sub-agents — protocol in `framework/operations/issues.md` Step 3
 
@@ -390,7 +390,7 @@ The reviewer must verify the scenario inventory is complete with a deterministic
 1. **Static rule check** — read the mission generator, report contract, and non-gate prompt rules; verify that the seven checkpoints are enforced without a gap for the main agent to improvise.
 2. **Complete mission exercise (mandatory, at least one per scenario)** — generate a real mission for each gate session kind and assemble non-gate prompts under their own rules. Check every checkpoint against the produced text with text-level evidence:
    - Exercise A: a verify alignment mission from `gate-mission --keys ... --format prompt`
-   - Exercise B: a verify quality mission from the same command
+   - Exercise B: a verify unit-level scan mission from the same command
    - Exercise C: a verify alignment MISMATCH mission (the item's divergence analysis)
    - Exercise D: assemble both triage prompt variants per `framework/operations/issues.md` Step 3 — the `source_repo` variant (`framework/operations/issues.md` as the protocol path) and the `installed_project` variant (`specflow/framework/operations/issues.md` as the protocol path, with the installed evidence roots) — and check each against the seven checkpoints, with full issue content as input
    - Exercise E: a validate session mission (unit or rule target) and a final-synthesis mission after accepted dependencies
@@ -405,11 +405,11 @@ A recorded conclusion — a verify judgment record or a validate cache — is re
 
 Protocol fingerprint integrity requires all of the following:
 
-1. **Document set** — each gate's standard is the framework documents whose judging text that gate's reviewer reads, and the sets are distinct. verify (unit) reads `framework/unit_verify_checklist.md`, `framework/shared_judgments.md`, `framework/verification_scope.md`, `framework/severity_policy.md`, and `framework/spec_writing_guide.md`; unit `validate` reads `framework/unit_validate_checklist.md`, `framework/verification_scope.md`, `framework/severity_policy.md`, `framework/spec_writing_guide.md`, and `framework/core/promise_model.md` (Check 5b applies its contract shapes and Check 5h its §Granularity, so it is a judging document, not background); rule `validate` reads `framework/rule_validate_checklist.md`, `framework/verification_scope.md`, `framework/severity_policy.md`, and `framework/spec_writing_guide.md`. `framework/spec_writing_guide.md` belongs to every set because every gate that judges a spec judges it by that guide — Check 10 applies its §9 Reader Contract, Check 2 its §9 decision closure, Check 5 its §15.2 external-visibility boundary and §Acceptance Item Granularity, Check 7 its §14 Truth Ownership and §15.2 cross-unit, and verify Step 2 and Step 7 apply its §4 and §14. A document appears only in the standards whose reviewer reads it, so changing one checklist invalidates only the conclusions judged by it. `framework/validation_cache.md` is deliberately outside every set: `framework/verification_scope.md` §Sub-agent Prompt Assembly states that the mission never assembles a prompt from it. When a document that carries judging text sits outside the set, the review must confirm the omission is deliberate, and must confirm it from the tooling rather than assume it. A record-producing gate whose own checklist is outside the set is such a case and must be reported, not assumed correct.
+1. **Document set** — each gate's standard is the framework documents whose judging text that gate's reviewer reads, and the sets are distinct. verify (unit) reads `framework/unit_verify_checklist.md`, `framework/shared_judgments.md`, `framework/verification_scope.md`, `framework/severity_policy.md`, and `framework/spec_writing_guide.md`; unit `validate` reads `framework/unit_validate_checklist.md`, `framework/verification_scope.md`, `framework/severity_policy.md`, `framework/spec_writing_guide.md`, and `framework/core/promise_model.md` (Check 5b and Check 5a apply its contract shapes and acceptance-item rules, so it is a judging document, not background); rule `validate` reads `framework/rule_validate_checklist.md`, `framework/verification_scope.md`, `framework/severity_policy.md`, and `framework/spec_writing_guide.md`. `framework/spec_writing_guide.md` belongs to every set because every gate that judges a spec judges it by that guide — the promise model, acceptance-item structure, and cross-unit contract rules come from it, and verify Step 2 and Step 7 apply its §4 and §14. A document appears only in the standards whose reviewer reads it, so changing one checklist invalidates only the conclusions judged by it. `framework/validation_cache.md` is deliberately outside every set: `framework/verification_scope.md` §Sub-agent Prompt Assembly states that the mission never assembles a prompt from it. When a document that carries judging text sits outside the set, the review must confirm the omission is deliberate, and must confirm it from the tooling rather than assume it. A record-producing gate whose own checklist is outside the set is such a case and must be reported, not assumed correct.
 
 2. **Every heading is classified** — every heading of every protocol document must appear in the explicit judging-or-non-judging manifest (or its section slug must resolve unambiguously), and every declared heading must exist in its source document. A new, renamed, or unclassified heading must fail the authoritative test instead of silently entering or leaving the fingerprint. The tooling must fail loudly when a heading does not resolve.
 
-3. **Section purity** — a non-judging section describes only how a run is planned, recorded, parsed, presented, or terminated; a judging section carries only what must be checked, what counts as a finding, ownership, scope, deferral, suppression, severity, or a quality conclusion. A section that mixes both must have its text split so each section has one nature. A judging heading must not sit inside a non-judging subtree; nested overrides are explicit entries in the manifest.
+3. **Section purity** — a non-judging section describes only how a run is planned, recorded, parsed, presented, or terminated; a judging section carries only what must be checked, what counts as a finding, ownership, scope, deferral, suppression, or severity. A section that mixes both must have its text split so each section has one nature. A judging heading must not sit inside a non-judging subtree; nested overrides are explicit entries in the manifest.
 
 4. **No judging text inside a non-judging section** — the reviewer must read every non-judging section and confirm its content only describes run mechanics, presentation, or tool operation. **When in doubt, keep the section judging.**
 
@@ -420,6 +420,19 @@ Protocol fingerprint integrity requires all of the following:
 The review must check protocol fingerprint integrity whenever the in-scope governance surface includes the protocol documents, `tooling/internal/judgments/protocol.go`, or `tooling/internal/judgments/protocol_inline.go`. A narrowed review must perform this check to the extent that its scope includes them; when the scope includes none of them, the fingerprint is outside that review's surface, and the review must say so instead of implying the standard was checked. Item 5 is not scope-dependent: `go test` runs from the repository's test suite, so the structural half of this standard is enforced even when a review's scope omits these files. A pass claim for any slice covering any of these surfaces must not ignore an applicable fingerprint failure.
 
 Protocol fingerprint failures are contract drift findings (Section 2.6): a document that no longer carries the declared judging sections, an unclassified heading, or a fingerprint that no longer covers the deployed judging text is a divergence between the deployed standard and the value recorded with every conclusion.
+
+### 2.18 Product Boundary
+
+SpecFlow owns exactly one guarantee: **the current accepted agreement is trustworthy and executable, and the code implements it.** The review must verify that this boundary is preserved across the framework, templates, tooling, and commands:
+
+1. **Owned by SpecFlow:** the shared unit/rule/promise/acceptance-item model, candidate/stable layers, user-confirmed promotion, internal consistency, current-scope design executability, explicit rule constraints, behavioral alignment between spec and code, and mismatch root-cause/direction analysis that turns a divergence into an actionable fix or a user decision.
+2. **Not owned by SpecFlow:** whether a design is optimal or over-engineered, alternative-approach comparisons, speculative future risks, prose style, promise granularity as a matter of taste, code quality, architecture, naming, duplication, test quality, dead-code/TODO cleanup, and general engineering review. These belong to the user's design discussion, the coding agent's own review capabilities, linters, and other tools.
+3. **Advisory findings remain visible:** a gate still reports non-blocking findings produced by its own retained checks and carries them in its cache. Non-blocking advisories never block promote.
+4. **Boundary drift is a finding:** a standard, command, prompt, checklist, tool message, or template that makes a general design-quality or code-quality judgment a SpecFlow gate obligation violates this boundary. If the behavior is wanted, it may exist as an explicitly separate, user-triggered activity outside SpecFlow's gates.
+
+This is a governance correctness rule, not a design-value preference: mixed ownership makes SpecFlow's accepted-truth guarantee unreliable and expands its gates beyond their purpose.
+
+---
 
 ## 3. Default Scope
 
@@ -516,7 +529,7 @@ Local slices review one owner area for internal closure, side effects, contract 
    - verifies units without `## Promises` are rejected by validate, gate-plan, and promote, and that the candidate-round entry (`fork` plus `validate promise-model`) remains operable
 5. `shared_governance`
    - reviews `rule_validate_checklist.md`, `rule_promote_workflow.md`
-   - verifies that rule validate/promote checks cover design quality and post-promote cleanup
+   - verifies that rule validate/promote checks cover rule constraints and post-promote cleanup
 6. `process_and_impact_state`
    - reviews `governance/impact_sync.md`
    - verifies impact handling and governance-review run-state boundaries
@@ -540,7 +553,7 @@ Local slices review one owner area for internal closure, side effects, contract 
     - verifies that every interaction guide is reachable from the bootstrap without a link-only hop, and every workflow procedure is referenced by its workflow step
     - verifies that local slice conclusions did not rely on prior conversation, ordinary term meanings, hidden layout assumptions, or avoidable repeated reading
 10. `sub_agent_prompt_assembly`
-    - reviews the sub-agent mission standards: `verification_scope.md` (§Sub-agent Prompt Assembly — generated gate missions and the session report contract), the mission generator and report contract (`tooling/cmd/specflowctl/gate_mission.go`, `tooling/cmd/specflowctl/gate_report_contract.go`), `unit_validate_checklist.md` (10-check protocol), `rule_validate_checklist.md` (rule protocol), `unit_verify_checklist.md` (alignment + quality lens protocol), `operations/issues.md` (Step 3, both layouts), and their referenced checklists
+    - reviews the sub-agent mission standards: `verification_scope.md` (§Sub-agent Prompt Assembly — generated gate missions and the session report contract), the mission generator and report contract (`tooling/cmd/specflowctl/gate_mission.go`, `tooling/cmd/specflowctl/gate_report_contract.go`), `unit_validate_checklist.md` (10-check protocol), `rule_validate_checklist.md` (rule protocol), `unit_verify_checklist.md` (behavioral alignment protocol), `operations/issues.md` (Step 3, both layouts), and their referenced checklists
     - verifies per Section 2.16: all seven checkpoints via static rule check plus a complete mission exercise (a generated mission per gate session kind and an assembled triage prompt, with text-level evidence per checkpoint)
     - verifies the scenario inventory itself is complete via deterministic search; any uncovered sub-agent scenario is a finding
     - verifies mission and assembled-prompt output contracts agree with the unified report skeleton (Section 2.6 drift)

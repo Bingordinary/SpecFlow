@@ -22,7 +22,7 @@
 specFlow 把 AI 辅助开发从聊天驱动的即兴编程变成有门控的工程交付。普通 unit 使用 **validate → verify → promote**；rule 使用 **validate → promote**，不会强行套用无关门控。
 
 - **AI 会话没有记忆** → spec 文件是跨会话的持久真相
-- **设计缺乏质量门控** → validate 在落地前卡住不完整的设计
+- **设计缺口不容易发现** → validate 在落地前发现矛盾和当前范围内缺失的决策
 - **多个 agent 无法协调** → 统一的 spec 层给人跟 AI 同一个真相源
 - **实现容易偏离设计** → verify 确定性检查实现与 spec 是否一致
 
@@ -78,22 +78,22 @@ Agent 会自动加载 specFlow 规则、发现已有真相、并引导你走完�
 
 | 触发词 | agent 做什么 |
 |--------|-------------|
-| `validate@{target}` | 检查 unit 或 rule 的设计质量；只改变门控缓存，不改 spec 真相 |
-| `verify@{unit}` | 检查 unit 的实现是否符合 spec（alignment 视角），并做代码质量审查（quality 视角）；P0/P1 会阻止 promote |
+| `validate@{target}` | 检查 unit 或 rule 的 spec 一致性、设计可执行性和规则约束；只改变门控缓存，不改 spec 真相 |
+| `verify@{unit}` | 检查 unit 的实现是否符合 spec（行为对齐）；P0/P1 会阻止 promote |
 | `promote@{target}` | 确认用户意图并检查已有的适用门控结果，然后把 candidate 变成 stable |
 | `fresh@{scope}` | 只读的就绪与完成报告：门控 freshness、promise closure、全局 `DONE` 数量 |
 | `spec_flow_update` | 拉取最新 specFlow，更新二进制和 hooks，检查项目格式 |
 | `spec_flow_version` | 检查本地 specFlow 版本并对比远程最新版本，报告项目是否最新 |
 | `issue@{n}` / `issue@{selector}` | 只读分析单个 GitHub issue 或一组 issue（`open`、`all`、`closed`、`label:<name>`），对照项目稳定规格和代码，判断问题是否真实并给出修复计划；只在本地报告，不写回 GitHub |
 
-Agent 只在你明确发出质量检查或完成信号后提出下一步，而且不会在未确认时自行运行或重跑门控。
+Agent 只在你明确发出检查或完成信号后提出下一步，而且不会在未确认时自行运行或重跑门控。
 
 ### 典型流程
 
 ```
 1. Agent 创建/编辑 candidate spec + 代码（没有门控）
-2. 你说 `validate@unit` → agent 检查 spec 质量
-3. 你说 `verify@unit` → agent 检查实现与 spec 是否一致，并检查代码质量
+2. 你说 `validate@unit` → agent 检查 spec 一致性和可执行性
+3. 你说 `verify@unit` → agent 检查实现与 spec 是否一致
 4. 你说 `promote@unit` → agent 检查上述门控结果后 promote
 5. 进入下一轮迭代...
 ```

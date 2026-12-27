@@ -14,7 +14,7 @@ import (
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validationcache"
 )
 
-// promiseStateRepo is a git worktree: the merged verify check derives the
+// promiseStateRepo is a git worktree: the verify check derives the
 // expected coverage set, and directory code surfaces expand over Git content.
 func promiseStateRepo(t *testing.T) string {
 	t.Helper()

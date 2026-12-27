@@ -203,7 +203,7 @@ func ownershipPublish(t *testing.T, root, unit string) {
 func TestUnrelatedUnitEvidenceKeepsPublishedUnitFresh(t *testing.T) {
 	root, _, _ := sharedFixture(t)
 	publishUnitThroughGates(t, root, "auth")
-	before, err := checkStableUnitVerifyMerged(freshDerivation(t, root), root, "auth")
+	before, err := checkStableUnitVerifyCoverage(freshDerivation(t, root), root, "auth")
 	if err != nil || !before.Fresh {
 		t.Fatalf("initial auth cache: %+v %v", before, err)
 	}
@@ -213,7 +213,7 @@ func TestUnrelatedUnitEvidenceKeepsPublishedUnitFresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	grWriteFile(t, root, "docs/specs/units/stable/evidence/unit_auth_extra.md", evidenceRecordFor("auth_extra", "auth_extra.core"))
-	after, err := checkStableUnitVerifyMerged(freshDerivation(t, root), root, "auth")
+	after, err := checkStableUnitVerifyCoverage(freshDerivation(t, root), root, "auth")
 	if err != nil || !after.Fresh {
 		t.Fatalf("unrelated unit evidence record made auth stale: %+v %v", after, err)
 	}
@@ -276,7 +276,7 @@ func TestEvidenceOwnershipSurvivesGatePromoteAndFork(t *testing.T) {
 	}
 	assertFresh := func(layer string) {
 		t.Helper()
-		if check, err := checkUnitVerifyMerged(freshDerivation(t, root), root, "auth", layer); err != nil || !check.Fresh {
+		if check, err := checkUnitVerifyCoverage(freshDerivation(t, root), root, "auth", layer); err != nil || !check.Fresh {
 			t.Fatalf("exact evidence bindings lost freshness in %s: %+v %v", layer, check, err)
 		}
 	}
@@ -295,7 +295,7 @@ func TestEvidenceOwnershipSurvivesGatePromoteAndFork(t *testing.T) {
 	}
 	assertFresh("candidate")
 	grWriteFile(t, root, own, evidenceRecordFor("auth", "auth.core")+"\nChanged auth observation.\n")
-	if check, err := checkUnitVerifyMerged(freshDerivation(t, root), root, "auth", "candidate"); err != nil || check.Fresh {
+	if check, err := checkUnitVerifyCoverage(freshDerivation(t, root), root, "auth", "candidate"); err != nil || check.Fresh {
 		t.Fatalf("changed own evidence record failed to invalidate the judgment: %+v %v", check, err)
 	}
 }

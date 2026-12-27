@@ -607,16 +607,14 @@ func TestValidateCandidate_IntegrationPass(t *testing.T) {
 		}
 		t.Fatal("expected PASS for valid full candidate")
 	}
-	if len(result.Checks) != 17 {
-		t.Fatalf("expected 17 checks, got %d", len(result.Checks))
+	if len(result.Checks) != 10 {
+		t.Fatalf("expected 10 checks, got %d", len(result.Checks))
 	}
-	// The printed check number is positional, so the append order must match
-	// the documented numbering: 16 narrative coverage, 17 evidence keys.
-	if got := result.Checks[15].Name; got != "Narrative coverage" {
-		t.Fatalf("check 16 = %q, want Narrative coverage", got)
+	if got := result.Checks[8].Name; got != "Promise model" {
+		t.Fatalf("check 9 = %q, want Promise model", got)
 	}
-	if got := result.Checks[16].Name; got != "Evidence keys" {
-		t.Fatalf("check 17 = %q, want Evidence keys", got)
+	if got := result.Checks[9].Name; got != "Evidence keys" {
+		t.Fatalf("check 10 = %q, want Evidence keys", got)
 	}
 }
 
@@ -901,11 +899,9 @@ func TestCheckAnchors_MissingEvidenceFileFails(t *testing.T) {
 	}
 }
 
-// TestValidateCandidateReportsNarrativeCoverageAsCheck16Only pins the check
-// boundary: narrative coverage is its own Check 16, never folded into the
-// promise-model bundle (Check 15). One unsourced narrative block must fail
-// exactly one check.
-func TestValidateCandidateReportsNarrativeCoverageAsCheck16Only(t *testing.T) {
+// TestValidateCandidateDoesNotJudgeNarrativeCoverage pins the narrowed
+// standard: an unsourced narrative block is not a mechanical finding.
+func TestValidateCandidateDoesNotJudgeNarrativeCoverage(t *testing.T) {
 	repoRoot := newRepo(t)
 	createFullCandidate(t, repoRoot, "test_unit")
 	path := specPath(repoRoot, "test_unit")
@@ -922,16 +918,46 @@ func TestValidateCandidateReportsNarrativeCoverageAsCheck16Only(t *testing.T) {
 	}
 
 	result := ValidateCandidate(repoRoot, "test_unit")
-	var failed []string
+	if !result.Passed {
+		t.Fatalf("narrative coverage must not fail the mechanical gate: %v", result.Failures())
+	}
 	for _, check := range result.Checks {
-		if check.Status == Fail {
-			failed = append(failed, check.Name)
-		}
-		if check.Name == "Promise model" && check.Status != Pass {
-			t.Fatalf("the promise-model bundle must not enforce narrative coverage: %s", check.Details)
+		if check.Name == "Narrative coverage" {
+			t.Fatal("narrative coverage must not be a ValidateCandidate check")
 		}
 	}
-	if len(failed) != 1 || failed[0] != "Narrative coverage" {
-		t.Fatalf("expected only Narrative coverage to fail, got %v", failed)
+}
+
+// TestValidateCandidateIgnoresRetiredContentScans pins the narrowed
+// mechanical standard: prose paths, environment residue, process traces,
+// test-double names, and verification_method shape are no longer judged.
+func TestValidateCandidateIgnoresRetiredContentScans(t *testing.T) {
+	repoRoot := newRepo(t)
+	createFullCandidate(t, repoRoot, "test_unit")
+	path := specPath(repoRoot, "test_unit")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := strings.Replace(string(data), "### Fixture narrative\n\nIntegration fixture.\n",
+		"### Fixture narrative\n\nSee src/main.go on /Users/dev/host; 修复轮已移除 stub SessionStore.\n", 1)
+	updated = strings.Replace(updated, "verification_method: review", "verification_method: Verify (1) save (2) load (3) delete", 1)
+	if updated == string(data) || !strings.Contains(updated, "Verify (1) save") {
+		t.Fatal("retired-scan mutation did not apply")
+	}
+	if err := os.WriteFile(path, []byte(updated), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	result := ValidateCandidate(repoRoot, "test_unit")
+	if !result.Passed {
+		t.Fatalf("retired content scans must not fail the mechanical gate: %v", result.Failures())
+	}
+	for _, check := range result.Checks {
+		switch check.Name {
+		case "Prose path hygiene", "Environment agnosticism", "Reserved content headings",
+			"Process traces", "Test doubles", "verification_method shape":
+			t.Fatalf("%q must not be a ValidateCandidate check", check.Name)
+		}
 	}
 }

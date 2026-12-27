@@ -136,11 +136,11 @@ subordinate support truth owned by one unit; a rule keeps its own format.
 `## Promises` contains one `promises:` list. Each entry is one promise.
 
 A promise entry is also a **structural region**: it runs from the promise's
-`- id:` line through the line before the next promise's `- id:` line, and a
-design conclusion that relied on one promise pins that entry
+`- id:` line through the line before the next promise's `- id:` line, and an
+item conclusion that relied on one promise pins that entry
 (`region:promise:<id>:<cid>`), located by id rather than by position — so
 reordering promises preserves every entry's content identity, while editing
-one promise re-runs only the design judgments that declared it.
+one promise re-runs only the judgments that declared it.
 
 ==ATOM_BEGIN:promise_example==
 ```yaml
@@ -169,7 +169,7 @@ promises:
 |---|---|---|
 | `id` | yes | Stable promise identity. Unit-owned IDs are `<unit>.<name>`; IDs are unique in the repository. |
 | `summary` | yes | One-line human description. It is not normative and is excluded from the fingerprint. |
-| `source` | yes | Design Narrative block heading(s) this promise projects. One or more `###` or deeper heading texts, written exactly as `Spec basis` names them (without `#` markers). Provenance only: excluded from the contract fingerprint. |
+| `source` | yes | Design Narrative block heading(s) this promise projects. One or more `###` or deeper heading texts (without `#` markers). Provenance only: excluded from the contract fingerprint. |
 | `contract` | yes | Normative contract content: a combination of the five contract blocks. |
 | `depends_on` | no | Promise IDs this promise relies on, owned by another unit. These are graph edges, not part of the fingerprint. |
 
@@ -205,11 +205,9 @@ dependencies; the provider must not store a consumer list.
 ### Source
 
 `source` names the Design Narrative block(s) the promise projects. It is the
-author's side of the projection: the reviewer's `Spec basis` names the block
-it actually read, while `source` names the block the contract claims to carry.
-When the basis anchor is a `###`-or-deeper narrative block, both use the same
-heading-text spelling and can be compared; a `##` section or a promise entry id
-is a context anchor, not a source candidate.
+author's side of the projection; the block is located by its `###`-or-deeper
+heading text, and a `##` section or a promise entry id is not a source
+candidate.
 
 - At least one source is required. A promise without source is a schema
   failure.
@@ -568,13 +566,14 @@ edges against published stable providers.
 | Rule | Open (validate/verify) | Rule consumers reopened |
 | Global rule | All units open | All units reopened |
 
-A narrative edit also re-runs the provider's design and architecture
-conclusions (design conclusions pin the design prose; the architecture
-judgment pins the whole main spec), so the provider's verify cache is stale
-even though the promise fingerprints and every consumer cache are unchanged.
-A source-block edit additionally reopens the provider's promise state through
-its `source_pins` and re-runs the acceptance items that declare the block; it
-still does not change the contract fingerprint or reopen consumers.
+A narrative edit re-runs only the conclusions whose recorded pins cover the
+edited block — an acceptance-item conclusion pins the Design Narrative
+`source` blocks it declares — so an edit to an unrelated block carries and the
+provider's verify cache is not automatically stale even though the promise
+fingerprints and every consumer cache are unchanged. A source-block edit
+additionally reopens the provider's promise state through its `source_pins` and
+re-runs the acceptance items that declare the block; it still does not change
+the contract fingerprint or reopen consumers.
 
 The Consumers column is enforced by both gate caches. A unit validate cache
 records a `promise_pins` block of the provider promise fingerprints it read —

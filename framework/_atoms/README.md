@@ -37,11 +37,9 @@ framework/_atoms/
 │   ├── promise_gate_requirement.md  # Gate requirement for a unit without ## Promises
 │   ├── promise_unit_shape.md        # Canonical unit-spec three-section shape
 │   ├── finding_severity_ownership.md # Finding severity ownership rule (shared by gate checklists)
-│   ├── report_skeleton.md           # Unified quality-gate report skeleton
+│   ├── report_skeleton.md           # Unified gate report skeleton
 │   ├── specflowctl_location.md      # Tooling path reference
 │   └── unit_rule_publication.md     # Rule publication prerequisites
-└── review/
-    └── spec_review_standard.md      # Spec-aware code review standard
 ```
 
 ## How Target Files Reference Atoms

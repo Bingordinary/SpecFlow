@@ -47,10 +47,10 @@ func TestUnitScanCoverageAndMission(t *testing.T) {
 	}
 
 	item := missionJSON(t, root, runID, "auth.core")
-	if item.Sessions[0].ProtocolScope != "Target-layer applicability and Steps 2, 3, 4, 6, 7 for acceptance item(s) item:auth:auth.core" {
+	if item.Sessions[0].ProtocolScope != "Target-layer applicability and Steps 2, 7 for acceptance item(s) item:auth:auth.core" {
 		t.Fatalf("item mission protocol scope = %q", item.Sessions[0].ProtocolScope)
 	}
-	if strings.Contains(strings.Join(item.Sessions[0].Context, " "), "Steps 1 (structural alignment) and 5") == false {
+	if strings.Contains(strings.Join(item.Sessions[0].Context, " "), "Steps 1 (structural contract alignment) and 5") == false {
 		t.Fatalf("item mission must state that Steps 1 and 5 belong to the unit scan: %v", item.Sessions[0].Context)
 	}
 }

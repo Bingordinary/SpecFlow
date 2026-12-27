@@ -72,9 +72,6 @@ func TestProtocolSectionsResolveAgainstSourceDocs(t *testing.T) {
 				{Source: "framework/unit_verify_checklist.md", Heading: "Target-layer applicability"},
 				{Source: "framework/unit_verify_checklist.md", Heading: "Prerequisite"},
 				{Source: "framework/unit_verify_checklist.md", Heading: "Step 2"},
-				{Source: "framework/unit_verify_checklist.md", Heading: "Step 3"},
-				{Source: "framework/unit_verify_checklist.md", Heading: "Step 4"},
-				{Source: "framework/unit_verify_checklist.md", Heading: "Step 6"},
 				{Source: "framework/unit_verify_checklist.md", Heading: "Step 7"},
 			},
 		},
@@ -90,20 +87,6 @@ func TestProtocolSectionsResolveAgainstSourceDocs(t *testing.T) {
 			},
 		},
 		{
-			name: "verify quality sessions", gate: gaterun.GateVerify, targetKind: gaterun.TargetKindUnit,
-			kind: gaterun.SessionKindDesign, keys: []string{"design:auth:internal/a.go"},
-			wantChunks: []protocolChunk{
-				{Source: "framework/unit_verify_checklist.md", Heading: "Quality Lens Standard"},
-			},
-		},
-		{
-			name: "verify architecture session", gate: gaterun.GateVerify, targetKind: gaterun.TargetKindUnit,
-			kind: gaterun.SessionKindArchitecture, keys: []string{"architecture:auth"},
-			wantChunks: []protocolChunk{
-				{Source: "framework/unit_verify_checklist.md", Heading: "Quality Lens Standard"},
-			},
-		},
-		{
 			name: "final synthesis", gate: gaterun.GateVerify, targetKind: gaterun.TargetKindUnit,
 			kind: gaterun.SessionKindCross, keys: []string{gaterun.CrossKey},
 			wantChunks: []protocolChunk{
@@ -115,7 +98,7 @@ func TestProtocolSectionsResolveAgainstSourceDocs(t *testing.T) {
 			},
 		},
 		{
-			name: "validate final synthesis adds the extraction re-verification standard", gate: gaterun.GateValidate, targetKind: gaterun.TargetKindUnit,
+			name: "validate final synthesis", gate: gaterun.GateValidate, targetKind: gaterun.TargetKindUnit,
 			kind: gaterun.SessionKindCross, keys: []string{gaterun.CrossKey},
 			wantChunks: []protocolChunk{
 				{Source: "framework/verification_scope.md", Heading: "Final synthesis"},
@@ -123,8 +106,6 @@ func TestProtocolSectionsResolveAgainstSourceDocs(t *testing.T) {
 				{Source: "framework/severity_policy.md", Heading: "4. Severity Levels"},
 				{Source: "framework/severity_policy.md", Heading: "5. Blocking Relationship"},
 				{Source: "framework/severity_policy.md", Heading: "9. Severity Consistency Check"},
-				{Source: "framework/unit_validate_checklist.md", Heading: "Extraction re-verification (Check 2 Step 1, Check 5)"},
-				{Source: "framework/spec_writing_guide.md", Heading: "15.2 Externally observable only"},
 			},
 		},
 	}
@@ -160,51 +141,6 @@ func TestProtocolSectionsResolveAgainstSourceDocs(t *testing.T) {
 	}
 }
 
-// TestFinalSynthesisCarriesExtractionStandard proves the validate final
-// synthesis hands the reviewer the extraction re-verification standard the
-// checklist assigns to it, while the verify synthesis stays without it (a
-// verify synthesis re-verifies no extraction artifacts).
-func TestFinalSynthesisCarriesExtractionStandard(t *testing.T) {
-	root := sourceRepoRoot(t)
-	chunksByHeading := func(gate string) map[string]string {
-		sections, err := protocolSectionsFor(gate, gaterun.TargetKindUnit, gaterun.SessionKindCross, []string{gaterun.CrossKey})
-		if err != nil {
-			t.Fatalf("%s cross sections: %v", gate, err)
-		}
-		chunks, err := inlineProtocol(root, "framework", sections)
-		if err != nil {
-			t.Fatalf("%s cross protocol inline: %v", gate, err)
-		}
-		out := map[string]string{}
-		for _, chunk := range chunks {
-			out[judgments.SectionSlug(chunk.Heading)] = chunk.Content
-		}
-		return out
-	}
-
-	const extraction = "Extraction re-verification (Check 2 Step 1, Check 5)"
-	const boundary = "15.2 Externally observable only"
-
-	validate := chunksByHeading(gaterun.GateValidate)
-	body, ok := validate[extraction]
-	if !ok {
-		t.Fatalf("validate final synthesis omits %q", extraction)
-	}
-	if !strings.Contains(body, "Re-verification failure") {
-		t.Fatalf("%q omits its suppression rule", extraction)
-	}
-	if _, ok := validate[boundary]; !ok {
-		t.Fatalf("validate final synthesis omits %q, the boundary its classification step depends on", boundary)
-	}
-
-	if _, ok := chunksByHeading(gaterun.GateVerify)[extraction]; ok {
-		t.Fatalf("verify final synthesis carries %q; verify has no extraction artifacts to re-verify", extraction)
-	}
-}
-
-// TestValidateCheckSectionCoversSubChecks proves a validate check section
-// carries its sub-checks: Check 5 owns sub-checks 5a/5b/5e/5h, and the
-// mission must include them.
 func TestValidateCheckSectionCoversSubChecks(t *testing.T) {
 	root := sourceRepoRoot(t)
 	chunks, err := inlineProtocol(root, "framework", []protocolSectionRef{{File: "unit_validate_checklist.md", Level: 2, Heading: "Check 5"}})
@@ -214,7 +150,7 @@ func TestValidateCheckSectionCoversSubChecks(t *testing.T) {
 	if len(chunks) != 1 {
 		t.Fatalf("got %d chunks, want 1", len(chunks))
 	}
-	for _, sub := range []string{"Sub-check 5a", "Sub-check 5b", "Sub-check 5e", "Sub-check 5h"} {
+	for _, sub := range []string{"Sub-check 5a", "Sub-check 5b", "Sub-check 5e"} {
 		if !strings.Contains(chunks[0].Content, sub) {
 			t.Fatalf("Check 5 section omits %s", sub)
 		}
@@ -284,24 +220,6 @@ func TestUnitVerifyChecklistIsLayerAware(t *testing.T) {
 	}
 }
 
-// TestQualityLensStandardCoversDimension8 proves the quality sessions'
-// inlined standard carries the architecture dimensions.
-func TestQualityLensStandardCoversDimension8(t *testing.T) {
-	root := sourceRepoRoot(t)
-	chunks, err := inlineProtocol(root, "framework", []protocolSectionRef{{File: "unit_verify_checklist.md", Level: 2, Heading: "Quality Lens Standard"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(chunks) != 1 {
-		t.Fatalf("got %d chunks, want 1", len(chunks))
-	}
-	if !strings.Contains(chunks[0].Content, "Dimension 8") {
-		t.Fatal("Quality Lens Standard section omits Dimension 8")
-	}
-}
-
-// TestUnmappedSessionKindIsRejected pins the fail-closed contract of the
-// mapping itself.
 func TestUnmappedSessionKindIsRejected(t *testing.T) {
 	if _, err := protocolSectionsFor(gaterun.GateVerify, gaterun.TargetKindUnit, "unknown-kind", nil); err == nil {
 		t.Fatal("unknown session kind must be rejected")

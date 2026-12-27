@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -140,12 +139,6 @@ func runGateMission(args []string, stdout, stderr io.Writer) error {
 		} else {
 			writeGatePrompt(&buf, mission)
 		}
-		// Claim public tasks only once the mission is buildable; a claim is not
-		// a mission, and a later plan can reclaim it if the marker is not
-		// written.
-		if err := gaterun.ClaimShared(absRoot, current, keys); err != nil {
-			return err
-		}
 		// A mission file keeps the mission text out of the coordinator's context:
 		// the coordinator passes the reviewer the path, and the reviewer reads
 		// the file in full (framework/verification_scope.md §Coverage Model).
@@ -195,46 +188,6 @@ func validateMissionOutPath(repoRoot, runID, absOut string) error {
 	return fmt.Errorf("--out inside the repository must stay under the run's own state directory %s/ — a mission file must not be repository content: %s", want, relSlash)
 }
 
-// deferredFindingsForSession selects the pending deferrals a session executor
-// must see: the final cross session receives every pending deferral (its
-// synthesis disposes them all); a file session receives the deferrals whose
-// affected keys name the file it reviews.
-func deferredFindingsForSession(run *gaterun.Run, spec *gaterun.SessionSpec) []gaterun.DeferredFinding {
-	if len(run.DeferredFindings) == 0 {
-		return nil
-	}
-	switch spec.Kind {
-	case gaterun.SessionKindCross:
-		return run.DeferredFindings
-	case gaterun.SessionKindDesign:
-		var out []gaterun.DeferredFinding
-		for _, deferred := range run.DeferredFindings {
-			if deferredCoversKeys(deferred, spec.CheckKeys) {
-				out = append(out, deferred)
-			}
-		}
-		return out
-	default:
-		return nil
-	}
-}
-
-// deferredCoversKeys reports whether a deferred finding affects one of the
-// session's keys.
-func deferredCoversKeys(deferred gaterun.DeferredFinding, keys []string) bool {
-	for _, key := range keys {
-		if key == deferred.Finding.SourceKey {
-			return true
-		}
-		for _, affected := range deferred.Finding.AffectedKeys {
-			if affected == key {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func indentSessionContext(value, prefix string) string {
 	value = strings.TrimRight(strings.ReplaceAll(value, "\r\n", "\n"), "\n")
 	if value == "" {
@@ -248,9 +201,7 @@ func indentSessionContext(value, prefix string) string {
 // results) or of a carried baseline judgment (carried results). It carries the
 // verdicts, findings with their stored details, and analysis fields the
 // consuming session judges over — never the verbatim accepted report, which
-// stays in run state and is assembled into the published cache body. Only the
-// design consumer also receives the public observations it must dispose; every
-// other consumer, including the final cross synthesis, receives judgments only.
+// stays in run state and is assembled into the published cache body.
 type missionDependency struct {
 	SessionID       string            `json:"session_id"`
 	Kind            string            `json:"kind,omitempty"`
@@ -258,7 +209,6 @@ type missionDependency struct {
 	Digest          string            `json:"digest,omitempty"`
 	Verdicts        map[string]string `json:"verdicts,omitempty"`
 	Findings        []gaterun.Finding `json:"findings,omitempty"`
-	Observations    []gaterun.Finding `json:"observations,omitempty"`
 	Analysis        map[string]string `json:"analysis,omitempty"`
 	EffectiveStatus map[string]string `json:"effective_status,omitempty"`
 }
@@ -297,10 +247,9 @@ type missionSession struct {
 	// ValidateObjects is the per-object judgment batch for a unit validate
 	// check session. Each key is one object this session judges; the
 	// report carries the check verdict and findings, not a per-object table.
-	ValidateObjects  []validatekeys.Key        `json:"validate_objects,omitempty"`
-	Dependencies     []missionDependency       `json:"dependency_results"`
-	CarriedResults   []missionDependency       `json:"carried_results"`
-	DeferredFindings []gaterun.DeferredFinding `json:"deferred_findings"`
+	ValidateObjects []validatekeys.Key  `json:"validate_objects,omitempty"`
+	Dependencies    []missionDependency `json:"dependency_results"`
+	CarriedResults  []missionDependency `json:"carried_results"`
 	// BaselineFindings are the failure record's findings this session must
 	// dispose (unit validate recovery runs only).
 	BaselineFindings []gaterun.Finding `json:"baseline_findings,omitempty"`
@@ -378,7 +327,6 @@ func buildGateMission(root string, run *gaterun.Run, spec *gaterun.SessionSpec, 
 		ValidateObjects:  sessionObjects,
 		Dependencies:     []missionDependency{},
 		CarriedResults:   []missionDependency{},
-		DeferredFindings: append([]gaterun.DeferredFinding{}, deferredFindingsForSession(run, spec)...),
 		BaselineFindings: gaterun.BaselineFindingsForSession(run, spec),
 		ProtocolRef:      specflowlayout.Relative(layout.FrameworkRoot, protocol),
 		ProtocolScope:    protocolScopeFor(spec.Kind, spec.CheckKeys),
@@ -458,17 +406,12 @@ func buildGateMission(root string, run *gaterun.Run, spec *gaterun.SessionSpec, 
 			glossary = append(glossary, missionTerm{"Cross item finding", "the new retained cross finding that explains one failed fixed cross item", framework + "/verification_scope.md §Session report contract"})
 		}
 	}
-	if len(session.DeferredFindings) > 0 {
-		glossary = append(glossary, missionTerm{"deferred finding", "a finding routed from another unit for this verify run to dispose (quality ownership)", framework + "/verification_scope.md §Deferred findings"})
-	}
 	if len(session.BaselineFindings) > 0 {
 		glossary = append(glossary, missionTerm{"baseline finding", "a finding from the failure record this run recovers; dispose each one fixed, not fixed, or superseded", framework + "/verification_scope.md §Delta Runs → Failure recovery"})
 	}
 	if spec.Kind == gaterun.SessionKindCross {
 		// The optional final synthesis consumes every accepted session's
 		// compact judgment record, plus the carried baseline judgments below.
-		// It disposes findings, not public observations: per-file facts belong
-		// to the design sessions that consume them.
 		states, serr := gaterun.LoadSessionStates(root, run)
 		if serr != nil {
 			return gateMission{}, serr
@@ -491,31 +434,8 @@ func buildGateMission(root string, run *gaterun.Run, spec *gaterun.SessionSpec, 
 		if state.Status == gaterun.SessionAccepted && state.Result == nil {
 			return gateMission{}, fmt.Errorf("dependency %q has no accepted result", dep)
 		}
-		if spec.Kind != gaterun.SessionKindDesign {
-			entry := missionJudgmentFor(dep, state.Status, state.Result)
-			session.Dependencies = append(session.Dependencies, entry)
-		}
-	}
-	if spec.Kind == gaterun.SessionKindDesign {
-		for _, key := range spec.CheckKeys {
-			ck := run.CoverageByKey(key)
-			if ck == nil || ck.Kind != gaterun.SessionKindDesign {
-				continue
-			}
-			if stringInList(spec.CheckKeys, gaterun.DesignPublicKey(*ck)) {
-				// Co-batched: the reviewer collects the public facts itself.
-				continue
-			}
-			result, err := gaterun.PublicResultForDesignKey(root, run, *ck)
-			if err != nil {
-				return gateMission{}, err
-			}
-			if stringInList(run.CarriedKeys, result.SessionID) {
-				session.CarriedResults = append(session.CarriedResults, missionPublicRecordFor(result.SessionID, "", &result))
-			} else {
-				session.Dependencies = append(session.Dependencies, missionPublicRecordFor(result.SessionID, gaterun.SessionAccepted, &result))
-			}
-		}
+		entry := missionJudgmentFor(dep, state.Status, state.Result)
+		session.Dependencies = append(session.Dependencies, entry)
 	}
 	if spec.Kind == gaterun.SessionKindCross {
 		for i := range run.CarriedResults {
@@ -531,7 +451,7 @@ func buildGateMission(root string, run *gaterun.Run, spec *gaterun.SessionSpec, 
 		constraints = append(constraints, "if this assigned batch exceeds what one session can carry, submit the single line `Session over capacity: <what exceeded>` instead of a partial report — the batch is then split into smaller batches, so never judge only part of it and never guess")
 	}
 	constraints = append(constraints, "In files: and Finding affects: lists, enclose any field containing a comma or double quote in double quotes and double each embedded double quote (CSV). Keep File: headers and row IDs literal.")
-	if run.Gate == gaterun.GateVerify && (spec.Kind == gaterun.SessionKindItem || spec.Kind == gaterun.SessionKindUnit || spec.Kind == gaterun.SessionKindCode) {
+	if run.Gate == gaterun.GateVerify && (spec.Kind == gaterun.SessionKindItem || spec.Kind == gaterun.SessionKindUnit) {
 		constraints = append(constraints, "if a required test, caller, callee, or dependency file is missing from read_refs, return `Verification could not complete — missing read ref: <repo-relative path>` to the coordinator without writing or submitting a report; do not judge from incomplete context")
 	}
 	if len(session.BaselineFindings) > 0 {
@@ -638,13 +558,6 @@ func writeGatePrompt(w io.Writer, mission gateMission) {
 			writeMissionJudgment(w, result)
 		}
 	}
-	if len(p.DeferredFindings) > 0 {
-		fmt.Fprintln(w, "Pending deferred findings (dispose each in cross synthesis):")
-		for _, entry := range p.DeferredFindings {
-			data, _ := json.MarshalIndent(entry, "    ", "  ")
-			fmt.Fprintf(w, "  - %s\n", data)
-		}
-	}
 	if len(p.BaselineFindings) > 0 {
 		fmt.Fprintln(w, "Baseline findings (from the failure record this run recovers; dispose each with a `Baseline finding:` line):")
 		for _, finding := range p.BaselineFindings {
@@ -688,21 +601,8 @@ func writeGatePrompt(w io.Writer, mission gateMission) {
 // judgment record a mission carries. A nil result (a not-required conditional
 // dependency) yields the identity fields only. The verbatim accepted report is
 // never part of the projection — a mission carries judgments, not the
-// reviewers' narratives; evidence is read from the session's read refs. Public
-// observations are excluded: only the design consumer disposes them.
+// reviewers' narratives; evidence is read from the session's read refs.
 func missionJudgmentFor(sessionID, status string, result *gaterun.SessionResult) missionDependency {
-	return missionJudgment(sessionID, status, result, false)
-}
-
-// missionPublicRecordFor projects the public record a design session consumes:
-// the same compact judgment record plus the observations that session must
-// dispose. Findings still carry their own details, so the cross consumer loses
-// no finding evidence when it receives judgments only.
-func missionPublicRecordFor(sessionID, status string, result *gaterun.SessionResult) missionDependency {
-	return missionJudgment(sessionID, status, result, true)
-}
-
-func missionJudgment(sessionID, status string, result *gaterun.SessionResult, observations bool) missionDependency {
 	entry := missionDependency{SessionID: sessionID, Status: status}
 	if result == nil {
 		return entry
@@ -711,9 +611,6 @@ func missionJudgment(sessionID, status string, result *gaterun.SessionResult, ob
 	entry.Digest = result.ReportDigest
 	entry.Verdicts = result.Verdicts
 	entry.Findings = result.Findings
-	if observations {
-		entry.Observations = result.Observations
-	}
 	entry.Analysis = result.Analysis
 	entry.EffectiveStatus = result.EffectiveStatus
 	return entry
@@ -739,9 +636,6 @@ func writeMissionJudgment(w io.Writer, dep missionDependency) {
 		header += " (" + strings.Join(meta, ", ") + ")"
 	}
 	fmt.Fprintf(w, "  - %s\n", header)
-	for _, f := range dep.Observations {
-		fmt.Fprintf(w, "  Observation %s [%s]: %s\n%s\n", f.ID, f.Severity, f.Text, f.Detail)
-	}
 	if len(dep.Verdicts) > 0 {
 		fmt.Fprintf(w, "    verdicts: %s\n", joinSortedPairs(dep.Verdicts))
 	}
@@ -816,13 +710,7 @@ func missionTextFor(kind string) string {
 	case gaterun.SessionKindItem:
 		return "Judge each acceptance item against the implementation: report its alignment verdict and evidence, and for a mismatch author the finding with its root cause, severity, and repair direction."
 	case gaterun.SessionKindUnit:
-		return "Scan the whole unit once: report the structural-declaration scan (Step 1) and Step 5 (implementation integrity and code design-surface surplus) with their declaration-class lines, and author a finding for every mismatch you retain. Do not repeat per-item judgments."
-	case gaterun.SessionKindCode:
-		return "Inspect whole-file public code facts without unit-private rationale."
-	case gaterun.SessionKindArchitecture:
-		return "Assess the whole unit architecture once (Dimension 8)."
-	case gaterun.SessionKindDesign:
-		return "Review the named implementation file against the unit spec and report its assessment and findings."
+		return "Scan the whole unit once: report the structural-contract scan (Step 1) and Step 5 (external-contract surplus) with their declaration-class lines, and author a finding for every mismatch you retain. Do not repeat per-item judgments."
 	case gaterun.SessionKindCross:
 		return "Check only the assigned relationships using current source and accepted/carried judgments. Do not repeat local checks. Dispose existing findings — retain, suppress, merge, or regrade a finding downward with quoted evidence when its impact claim does not hold at the assigned grade (a P0 finding is never regraded) — and raise severity conservatively on retain or merge; the tooling derives the effective status map from your dispositions and findings. An empty relationship scope means finding disposition only."
 	}
@@ -832,11 +720,9 @@ func missionTextFor(kind string) string {
 func protocolScopeFor(kind string, keys []string) string {
 	switch kind {
 	case gaterun.SessionKindItem:
-		return "Steps 2, 3, 4, 6, 7 for acceptance item(s) " + displayGateList(keys)
+		return "Steps 2, 7 for acceptance item(s) " + displayGateList(keys)
 	case gaterun.SessionKindUnit:
 		return "Steps 1 and 5 over the whole unit"
-	case gaterun.SessionKindDesign:
-		return "quality assessment of " + displayGateList(keys)
 	case gaterun.SessionKindCross:
 		return "cross synthesis"
 	default:

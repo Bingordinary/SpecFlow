@@ -24,7 +24,6 @@ type rawRunState struct {
 	TargetName string
 	Target     string
 	Records    map[string]judgments.Binding
-	Tasks      []string
 }
 
 // Open reports whether the raw state describes an open run.
@@ -48,9 +47,6 @@ func readRawRunState(repoRoot, dir string) (*rawRunState, error) {
 		TargetName string                       `json:"target_name"`
 		Target     string                       `json:"target"`
 		Records    map[string]judgments.Binding `json:"records"`
-		Coverage   []struct {
-			Task string `json:"task"`
-		} `json:"coverage"`
 	}
 	if err := json.Unmarshal(data, &payload); err != nil {
 		return nil, err
@@ -64,18 +60,13 @@ func readRawRunState(repoRoot, dir string) (*rawRunState, error) {
 		Target:     payload.Target,
 		Records:    payload.Records,
 	}
-	for _, ck := range payload.Coverage {
-		if ck.Task != "" {
-			raw.Tasks = append(raw.Tasks, ck.Task)
-		}
-	}
 	return raw, nil
 }
 
 // openRunStates raw-reads every run state under meta/gate_runs and returns
 // the ones whose status is open, whatever the strict loader would say. The
-// "shared" task directory is not a run, and a run directory with no run.json
-// (an interrupted initial write) provably binds nothing, so it is skipped. A
+// A run directory with no run.json (an interrupted initial write) provably
+// binds nothing, so it is skipped. A
 // present but unreadable or unparsable run.json fails the enumeration — a
 // live-set computation that cannot prove a directory harmless must not
 // shrink what it protects.
@@ -89,7 +80,7 @@ func openRunStates(repoRoot string) ([]*rawRunState, error) {
 	}
 	var runs []*rawRunState
 	for _, entry := range entries {
-		if !entry.IsDir() || entry.Name() == "shared" {
+		if !entry.IsDir() {
 			continue
 		}
 		raw, err := readRawRunState(repoRoot, entry.Name())

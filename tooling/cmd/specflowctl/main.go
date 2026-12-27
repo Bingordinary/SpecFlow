@@ -207,14 +207,13 @@ func runPromote(args []string, stdout, stderr io.Writer) error {
 	fmt.Fprintf(stdout, "Validate cache: %s\n", validateResult.Reason)
 	fmt.Fprintln(stdout, "")
 
-	// Merged verify cache: one cache covering both lenses. It must exist,
-	// be full mode, not block, be dependency-fresh, and cover every
-	// alignment key and every quality key of the current target.
+	// Verify cache: it must exist, be full mode, not block, depend fresh, and
+	// cover every expected behavioral-alignment key of the current target.
 	derivation, err := gaterun.NewDerivation(absRoot)
 	if err != nil {
 		return fmt.Errorf("verify cache error: %w", err)
 	}
-	verifyResult, err := checkUnitVerifyMerged(derivation, absRoot, unitName, "candidate")
+	verifyResult, err := checkUnitVerifyCoverage(derivation, absRoot, unitName, "candidate")
 	if err != nil {
 		return fmt.Errorf("verify cache error: %w", err)
 	}
@@ -631,10 +630,10 @@ func writeRootUsage(w io.Writer) {
 	fmt.Fprintln(w, "  review     Collect governance review scope, validate findings, or maintain run-state files")
 	fmt.Fprintln(w, "  consumers  List units that reference a given rule")
 	fmt.Fprintln(w, "  deps       Report the structural dependency order of units")
-	fmt.Fprintln(w, "  surfaces   Display code-surface associations, shared files, and per-unit judgments")
+	fmt.Fprintln(w, "  surfaces   Display code-surface associations and shared files")
 	fmt.Fprintln(w, "  fresh      Report cache freshness for all candidates or a single target")
 	fmt.Fprintln(w, "  resolve    Classify a target text as unit, rule, ambiguous, or not found (read-only)")
-	fmt.Fprintln(w, "  clean      Remove disposable local state (orphaned and terminal runs, unreferenced shared tasks, plan inputs, strays, closed operations)")
+	fmt.Fprintln(w, "  clean      Remove disposable local state (orphaned and terminal runs, plan inputs, strays, closed operations)")
 	fmt.Fprintln(w, "  gate-plan  Fix the gate run's snapshot and compute its coverage set; --format json exposes progress")
 	fmt.Fprintln(w, "  gate-extend Add supplementary evidence inputs to an open gate run in place (keeps accepted sessions)")
 	fmt.Fprintln(w, "  gate-mission Generate a reviewer session mission for a computed key batch (--keys K1,K2 or --final)")

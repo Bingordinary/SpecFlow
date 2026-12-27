@@ -5,9 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"unicode"
@@ -19,53 +17,6 @@ import (
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validatekeys"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validationcache"
 )
-
-// loadDeferredFindings materializes the unit's pending deferred findings from
-// the repository's deferred-findings ledger. A malformed ledger fails the
-// plan closed: a corrupted routing state must never silently drop a finding.
-func loadDeferredFindings(repoRoot, unitName string) ([]DeferredFinding, error) {
-	ledger, err := validationcache.ReadDeferredLedger(repoRoot)
-	if err != nil {
-		return nil, err
-	}
-	var out []DeferredFinding
-	for _, entry := range ledger.PendingForUnit(unitName) {
-		for i, key := range entry.AffectedKeys {
-			entry.AffectedKeys[i] = deferredOwnerKey(key, entry.SourceUnit, unitName)
-		}
-		out = append(out, DeferredFinding{
-			SourceUnit:   entry.SourceUnit,
-			SourceRun:    entry.SourceRun,
-			EvidencePath: entry.EvidencePath,
-			Reason:       entry.Reason,
-			Finding: Finding{
-				ID:           entry.FindingID,
-				Severity:     entry.Severity,
-				Resolution:   entry.Resolution,
-				Text:         entry.Text,
-				Detail:       entry.Detail,
-				SourceKey:    deferredOwnerKey(entry.SourceKey, entry.SourceUnit, unitName),
-				AffectedKeys: append([]string(nil), entry.AffectedKeys...),
-				OwnedBy:      entry.OwnerUnit,
-			},
-		})
-	}
-	return out, nil
-}
-
-// Rebind unit-scoped quality keys while retaining the finding's source
-// identity and leaving public and relationship keys unchanged
-// (see framework/verification_scope.md §Deferred findings).
-func deferredOwnerKey(key, source, owner string) string {
-	if key == reviewKey(SessionKindArchitecture, source, "") {
-		return reviewKey(SessionKindArchitecture, owner, "")
-	}
-	prefix := SessionKindDesign + ":" + source + ":"
-	if strings.HasPrefix(key, prefix) {
-		return reviewKey(SessionKindDesign, owner, strings.TrimPrefix(key, prefix))
-	}
-	return key
-}
 
 func loadCarriedResults(repoRoot string, run *Run, carried []string) ([]SessionResult, error) {
 	baseline, err := validationcache.ReadGateBaseline(repoRoot, run.TargetKind, run.TargetName, run.Gate)
@@ -103,7 +54,6 @@ func loadCarriedResults(repoRoot string, run *Run, carried []string) ([]SessionR
 				return nil, err
 			}
 			result.Verdicts = map[string]string{key: record.Verdict}
-			result.Observations = original.Observations
 		}
 		results = append(results, result)
 	}
@@ -333,9 +283,7 @@ func RequiredCoverage(repoRoot string, run *Run) ([]CoverageKey, error) {
 // computeCoverage is the complete coverage set for a full run: the judgment
 // keys that must each receive exactly one verdict. validate (unit) covers the
 // validate check groups; validate (rule) covers the rule check keys; verify
-// covers the merged union of the acceptance item ids plus the always-present
-// unit-level scan under the alignment lens and the declared code files under
-// the quality lens.
+// covers the acceptance item ids plus the always-present unit-level scan.
 // RequiredCoverage includes both executed and carried checks of this run.
 func (d *Derivation) computeCoverage(run *Run) ([]CoverageKey, error) {
 	switch classifyRun(run) {
@@ -357,9 +305,9 @@ func (d *Derivation) computeCoverage(run *Run) ([]CoverageKey, error) {
 	return nil, fmt.Errorf("unsupported gate %q for %s target", run.Gate, run.TargetKind)
 }
 
-// verifyCoverage derives the merged verify gate's coverage keys: the
-// acceptance item ids and the always-present unit-level scan under the
-// alignment lens, then the declared code files under the quality lens.
+// verifyCoverage derives the verify gate's coverage keys: the acceptance item
+// ids plus the always-present unit-level scan. Verify has behavioral alignment
+// checks only.
 func (d *Derivation) verifyCoverage(run *Run) ([]CoverageKey, error) {
 	items, err := verifyItems(d.root, run)
 	if err != nil {
@@ -372,17 +320,12 @@ func (d *Derivation) verifyCoverage(run *Run) ([]CoverageKey, error) {
 	// The unit-level scan (Steps 1 and 5) is one judgment over the whole unit;
 	// it replaces the unit-wide work every item session used to repeat.
 	coverage = append(coverage, CoverageKey{Key: reviewKey(SessionKindUnit, run.TargetName, ""), Kind: SessionKindUnit, Lens: LensAlignment, Unit: run.TargetName})
-	for _, file := range qualityFiles(run) {
-		reads := codeReadRefs(run, file)
-		coverage = append(coverage, CoverageKey{Key: reviewKey(SessionKindCode, "", file), Kind: SessionKindCode, Lens: LensQuality, File: file, ReadRefs: reads}, CoverageKey{Key: reviewKey(SessionKindDesign, run.TargetName, file), Kind: SessionKindDesign, Lens: LensQuality, File: file, Unit: run.TargetName})
-	}
-	coverage = append(coverage, CoverageKey{Key: reviewKey(SessionKindArchitecture, run.TargetName, ""), Kind: SessionKindArchitecture, Lens: LensQuality, Unit: run.TargetName})
 	return coverage, nil
 }
 
 // coverageReportKeys lists the reviewer report check keys one coverage key
 // owns: the group's check numbers (validate unit), the check number (rule),
-// or the key itself (verify item / quality file).
+// or the key itself (verify item / unit-level scan).
 func coverageReportKeys(run *Run, ck CoverageKey) []string {
 	switch classifyRun(run) {
 	case classUnitValidate:
@@ -400,8 +343,7 @@ func (r *Run) ReportKeys(ck CoverageKey) []string {
 // LensForReportKey returns the lens tag of the coverage key that owns a
 // reviewer report check key, or "" when the run's gate has no lens dimension
 // (validate). It lets gate-finalize stamp each assembled cache check with its
-// lens so the merged verify cache carries an alignment section and a quality
-// section.
+// lens so the verify cache carries its alignment marker entries.
 func (r *Run) LensForReportKey(key string) string {
 	for _, ck := range r.Coverage {
 		for _, owned := range coverageReportKeys(r, ck) {
@@ -413,12 +355,10 @@ func (r *Run) LensForReportKey(key string) string {
 	return ""
 }
 
-// ExpectedVerifyCoverage computes the merged verify coverage set — the
-// alignment keys (the acceptance-item keys plus the always-present unit-level
-// scan key) and the quality keys (declared code files, their unit design keys
-// and the unit architecture key) — for the current target without persisting a
-// run. promote uses it to require the published verify cache to cover both
-// lenses.
+// ExpectedVerifyCoverage computes the verify coverage set — the
+// acceptance-item keys plus the always-present unit-level scan key — for the
+// current target without persisting a run. promote uses it to require the
+// published verify cache to cover every expected alignment key.
 func ExpectedVerifyCoverage(repoRoot, unitName, target string) ([]CoverageKey, error) {
 	d, err := NewDerivation(repoRoot)
 	if err != nil {
@@ -536,22 +476,21 @@ func validateCoverage(run *Run, coverage []CoverageKey) error {
 		}
 		seen[key] = true
 		switch ck.Kind {
-		case SessionKindChecks, SessionKindItem, SessionKindUnit, SessionKindDesign, SessionKindCode, SessionKindArchitecture:
+		case SessionKindChecks, SessionKindItem, SessionKindUnit:
 		default:
 			return fmt.Errorf("coverage key %q has invalid kind %q", key, ck.Kind)
+		}
+		if run.Gate == GateVerify && run.TargetKind == TargetKindUnit && ck.Kind != SessionKindItem && ck.Kind != SessionKindUnit {
+			return fmt.Errorf("verify coverage key %q has invalid kind %q", key, ck.Kind)
 		}
 		switch ck.Lens {
 		case "":
 			if run.Gate == GateVerify && run.TargetKind == TargetKindUnit {
-				return fmt.Errorf("coverage key %q has no lens — a verify key must be tagged alignment or quality", key)
+				return fmt.Errorf("coverage key %q has no lens — a verify key must be tagged alignment", key)
 			}
 		case LensAlignment:
 			if !IsAlignmentKind(ck.Kind) {
 				return fmt.Errorf("alignment coverage key %q has kind %q, expected %q or %q", key, ck.Kind, SessionKindItem, SessionKindUnit)
-			}
-		case LensQuality:
-			if ck.Kind != SessionKindDesign && ck.Kind != SessionKindCode && ck.Kind != SessionKindArchitecture {
-				return fmt.Errorf("quality coverage key %q has kind %q, expected %q", key, ck.Kind, SessionKindDesign)
 			}
 		default:
 			return fmt.Errorf("coverage key %q has invalid lens %q", key, ck.Lens)
@@ -562,30 +501,6 @@ func validateCoverage(run *Run, coverage []CoverageKey) error {
 		if len(coverageReportKeys(run, ck)) == 0 {
 			return fmt.Errorf("coverage key %q owns no report keys", key)
 		}
-	}
-	return nil
-}
-
-// validatePlannedVerify enforces the resumption shape of a persisted verify
-// run: every public coverage key must be backed by its execution machinery —
-// a shared task (source "executed"/"waiting") or a bound public record (source
-// "reused"). A public key with neither was published before its shared task
-// existed — an interrupted plan no submission can complete (issue #80). The
-// strict loader rejects it as unresumable, so the orphan sweep reclaims it
-// instead of listing it as a run that can resume. The check runs only on load;
-// plan-time validation precedes the stamping.
-func validatePlannedVerify(run *Run) error {
-	if run.Gate != GateVerify {
-		return nil
-	}
-	for _, ck := range run.Coverage {
-		if ck.Kind != SessionKindCode || ck.Task != "" {
-			continue
-		}
-		if _, bound := run.Records[ck.Key]; bound {
-			continue
-		}
-		return fmt.Errorf("public coverage key %q has no shared task — the run was not fully planned; replan the run", ck.Key)
 	}
 	return nil
 }
@@ -633,47 +548,27 @@ func SessionID(keys []string) string {
 	return "batch-" + hex.EncodeToString(sum[:])[:12]
 }
 
-// qualityPairClass is the session class of a verify quality file's co-batched
-// `code:<file>` and `design:<unit>:<file>` keys. It is a partition sentinel,
-// not a coverage kind.
-const qualityPairClass = "quality-file"
-
 // sessionBatchKey is the equivalence a reviewer session batch is built on: one
-// class and one lens. For every key but the verify quality public/design pair
-// the class is the report kind, so a batch holds the run's keys of one kind and
-// one lens. For a verify quality `code:<file>` key and its unit's
-// `design:<unit>:<file>` key the class is the reviewed file, so the pair
-// co-batches — the framework's one-pass public+design composition. This keeps
-// every batch ready to materialize: when both keys of a file are uncovered they
-// share the co-batch (the design judgment disposes the facts the same session
-// collects and needs no separate public record), and when only the design key
-// is uncovered its public record is already accepted or carried.
+// report kind. Every returned batch holds keys of one kind, so it is always
+// ready to materialize through BuildSessionSpec.
 type sessionBatchKey struct {
 	class string
-	lens  string
-	file  string
 }
 
 // sessionBatchKeyOf maps a coverage key to its reviewer session batch key.
 func sessionBatchKeyOf(ck *CoverageKey) sessionBatchKey {
-	if ck.Lens == LensQuality && (ck.Kind == SessionKindCode || ck.Kind == SessionKindDesign) {
-		return sessionBatchKey{class: qualityPairClass, lens: ck.Lens, file: ck.File}
-	}
-	return sessionBatchKey{class: ck.Kind, lens: ck.Lens}
+	return sessionBatchKey{class: ck.Kind}
 }
 
 // PartitionBatches partitions coverage keys into the run's reviewer units: one
-// unit per session class and lens, in the run's coverage order. A unit is the
-// smallest batch the tool guarantees to materialize: every returned unit is
-// accepted by BuildSessionSpec — the class applies both the "one lens" rule
-// submission enforces and the verify quality co-batch the design judgment needs
-// — so a hint built from these units never prints a command the tool rejects
-// for mixing lenses or for an unsatisfied dependency. A unit is a unit of
-// joining, not a mandate: the coordinator joins the units of one lens and kind
-// into a session (a verify quality session may hold the code and design keys of
-// several files), because joining never widens the read surface, while only
-// splitting a session's key set — which needs an over-capacity declaration —
-// costs a repeated read. Keys not in the run's coverage set are ignored.
+// unit per report kind, in the run's coverage order. A unit is the smallest
+// batch the tool guarantees to materialize: every returned unit is accepted by
+// BuildSessionSpec, so a hint built from these units never prints a command the
+// tool rejects for mixing report kinds or for an unsatisfied dependency. A unit
+// is a unit of joining, not a mandate: the coordinator joins the units of one
+// kind into a session, because joining never widens the read surface, while
+// only splitting a session's key set — which needs an over-capacity declaration
+// — costs a repeated read. Keys not in the run's coverage set are ignored.
 func PartitionBatches(run *Run, keys []string) [][]string {
 	wanted := make(map[string]bool, len(keys))
 	for _, key := range keys {
@@ -699,11 +594,9 @@ func PartitionBatches(run *Run, keys []string) [][]string {
 }
 
 // BuildSessionSpec materializes the read-only reviewer session spec for a
-// joined key set. Every key must belong to the run's coverage set (or
-// be the reserved final-synthesis key `cross`) and all keys must share one
-// lens, with one kind exception: a verify quality session may co-batch the
-// code and design keys of its reviewed files. Any other kind mix stays
-// rejected.
+// joined key set. Every key must belong to the run's coverage set (or be the
+// reserved final-synthesis key `cross`) and all keys must share one report
+// kind.
 func BuildSessionSpec(repoRoot string, run *Run, keys []string) (*SessionSpec, error) {
 	keys = dedupeSorted(keys)
 	if len(keys) == 0 {
@@ -727,7 +620,6 @@ func BuildSessionSpec(repoRoot string, run *Run, keys []string) (*SessionSpec, e
 	wanted := map[string]bool{}
 	kind := ""
 	lens := ""
-	mixedPair := false
 	for _, key := range keys {
 		ck := run.CoverageByKey(key)
 		if ck == nil {
@@ -736,14 +628,7 @@ func BuildSessionSpec(repoRoot string, run *Run, keys []string) (*SessionSpec, e
 		if kind == "" {
 			kind = ck.Kind
 		} else if ck.Kind != kind {
-			// A verify quality session may co-batch the code key of a file
-			// with its unit's design key: one reviewer collects the public
-			// facts and judges the unit design in one pass. Any other kind
-			// mix stays rejected — a session covers one kind only.
-			if !(run.Gate == GateVerify && IsQualityKind(kind) && IsQualityKind(ck.Kind)) {
-				return nil, fmt.Errorf("session mixes report kinds %q and %q — a session covers one kind only (a code+design quality pairing is the exception)", kind, ck.Kind)
-			}
-			mixedPair = true
+			return nil, fmt.Errorf("session mixes report kinds %q and %q — a session covers one kind only", kind, ck.Kind)
 		}
 		if ck.Lens != "" {
 			if lens == "" {
@@ -753,14 +638,6 @@ func BuildSessionSpec(repoRoot string, run *Run, keys []string) (*SessionSpec, e
 			}
 		}
 		wanted[key] = true
-	}
-	if mixedPair {
-		for _, key := range keys {
-			if ck := run.CoverageByKey(key); ck.Kind != SessionKindCode && ck.Kind != SessionKindDesign {
-				return nil, fmt.Errorf("co-batched session mixes %q with code/design keys — only code+design keys may pair", ck.Kind)
-			}
-		}
-		kind = SessionKindDesign
 	}
 	spec := &SessionSpec{SessionID: SessionID(keys), Keys: keys, Kind: kind}
 	if run.Gate == GateValidate && run.TargetKind == TargetKindUnit {
@@ -824,68 +701,15 @@ func BuildSessionSpec(repoRoot string, run *Run, keys []string) (*SessionSpec, e
 		}
 		spec.CheckKeys = kept
 	}
-	if kind == SessionKindDesign {
-		states, err := LoadSessionStates(repoRoot, run)
-		if err != nil {
-			return nil, err
-		}
-		pairedCode := map[string]bool{}
-		if mixedPair {
-			for _, key := range keys {
-				if run.CoverageByKey(key).Kind == SessionKindCode {
-					pairedCode[key] = true
-				}
-			}
-		}
-		for _, key := range keys {
-			ck := run.CoverageByKey(key)
-			if ck.Kind != SessionKindDesign {
-				continue
-			}
-			codeKey := DesignPublicKey(*ck)
-			if pairedCode[codeKey] {
-				// Co-batched: this session collects the public facts itself;
-				// it depends on no other session for the file.
-				continue
-			}
-			dep := SessionID([]string{codeKey})
-			for _, state := range states {
-				if state.Status == SessionAccepted && stringInSlice(state.Keys, codeKey) {
-					dep = state.SessionID
-				}
-			}
-			if stringInSlice(run.CarriedKeys, codeKey) {
-				spec.Context = append(spec.Context, "Consume the accepted public record for "+codeKey)
-			} else {
-				spec.DependsOn = appendUnique(spec.DependsOn, dep)
-			}
-		}
-		if mixedPair {
-			spec.Context = append(spec.Context, "Co-batched public+design session. For each code:<file> key, read the complete file and collect facts and potential problems without unit rationale — they publish as the immutable public record. For each design:<unit>:<file> key, dispose every observation you collected for that file with a reason — retain it as a finding or exclude it with evidence from this unit's design — and actively check the unit spec, including violations absent from the facts. The facts stay rationale-free; the unit rationale never alters them.")
-		} else {
-			spec.Context = append(spec.Context, "Consume only the immutable public records for the assigned files, regardless of their execution batch. Actively check the unit spec. Dispose every observation in those records with a reason; retain it as a finding or exclude it with evidence from this unit's design. Never alter the public record.")
-		}
-	}
-	if kind == SessionKindCode {
-		spec.Context = append(spec.Context, "Collect code facts and potential problems only. Do not read unit-private designs or suppress problems by a unit's rationale. Read the whole public evidence surface; if a required file is missing from read_refs, report it instead of judging from incomplete context.")
-	}
-	if kind == SessionKindArchitecture {
-		spec.Context = append(spec.Context, "Assess all six Dimension 8 architecture fields once for the whole unit.")
-	}
 	if IsItemKind(kind) {
-		spec.Context = append(spec.Context, "Steps 1 (structural alignment) and 5 (implementation integrity and code design-surface surplus) are executed by the run's unit-level scan session; do not re-derive them here. This session owns Steps 2, 3, 4, 6, 7 for its items: Step 2 acceptance alignment, Step 3 scope accuracy — for each assigned item verify that its declared implementation_surface / affects.files carry the implementation its pass_condition describes and are relevant to it (shared implementation is permitted, and a file that only supplies an input to behavior implemented elsewhere is not under-declaration; a declaration defect is a MISMATCH (scope) finding) — Step 4 retirement verification for replacement candidates, Step 6 stub adjudication, and Step 7 first-principles divergence analysis for every MISMATCH this session retains. If evidence is missing from read_refs, report the missing input rather than judging from incomplete context.")
-		for _, notice := range run.Notices {
-			if strings.HasPrefix(notice, "stub scan:") {
-				spec.Context = append(spec.Context, notice)
-			}
-		}
+		spec.Context = append(spec.Context, "Steps 1 (structural contract alignment) and 5 (external-contract surplus) are executed by the run's unit-level scan session; do not re-derive them here. This session owns Step 2 acceptance alignment and Step 7 divergence analysis for every MISMATCH this session retains. If evidence is missing from read_refs, report the missing input rather than judging from incomplete context.")
 	}
 	if kind == SessionKindUnit {
-		spec.Context = append(spec.Context, "Unit-level alignment scan: execute Step 1 (structural alignment) and Step 5 (implementation integrity and code design-surface surplus) over the whole unit — Step 5 covers both the code design-surface surplus analysis (Part A) and the non-runnable assessment (count the acceptance items marked `runnable: no`, check each carries a substantive `not_runnable_reason` with external evidence, and judge whether the remaining runnable set gives meaningful coverage) — Step 2 acceptance alignment, Step 3 scope accuracy and Step 6 are owned by the item sessions, while this session completes Step 7 first-principles divergence analysis for every structural or surplus MISMATCH it retains. Attribute code structures and designs to the responsibility of this unit before judging surplus: shared-file association is not exclusive ownership, independent behavior outside that responsibility is not surplus, and helpers or shared mechanisms implementing or constraining this unit's requirements remain in scope. If attribution evidence is missing from read_refs, report the missing input rather than infer a mismatch from file co-location.")
+		spec.Context = append(spec.Context, "Unit-level alignment scan: execute Step 1 (structural contract alignment) and Step 5 (external-contract surplus) over the whole unit — Step 5 covers both the externally visible contract-behavior surplus analysis (Part A) and the non-runnable assessment (count the acceptance items marked `runnable: no`, check each carries a substantive `not_runnable_reason` with external evidence, and judge whether the remaining runnable set gives meaningful coverage) — Step 2 acceptance alignment is owned by the item sessions, while this session completes Step 7 divergence analysis for every structural or surplus MISMATCH it retains. Attribute externally visible contract behavior to the responsibility of this unit before judging surplus: shared-file association is not exclusive ownership, independent behavior outside that responsibility is not surplus, and helpers or shared mechanisms implementing or constraining this unit's requirements remain in scope. Internal structure, naming, duplication, dead code, test quality, and TODO markers are not surplus findings. If attribution evidence is missing from read_refs, report the missing input rather than infer a mismatch from file co-location.")
 		if spec.ScanRowScoped {
 			spec.Context = append(spec.Context, "This is a row-scoped scan re-run: judge ONLY the assigned rows and report only their `row` lines — every other row of the scan is carried from the baseline record, and the aggregate `declarations.`/`surplus:`/`non_runnable:` summary lines and the overall verdict line are not part of this report. Assigned rows: "+strings.Join(spec.ScanRows, ", "))
 		} else {
-			spec.Context = append(spec.Context, "Report one `declarations.<class>:` line per declaration class, one `surplus:` line for the code design-surface scan, one `non_runnable:` line for the non-runnable assessment, and one `row <row-id>: <verdict> — files: <comma-separated code files>` line per assigned catalog row (framework/verification_scope.md §Unit-scan row bookkeeping). The assigned catalog rows are: "+strings.Join(spec.ScanRows, ", ")+". Declaration rows verify every structural declaration of one promise entry or evidence-record section and cite the files they verified them in; surplus rows judge one declared code file's undeclared-behavior question; non-runnable rows assess one `runnable: no` item; the coverage row assesses the Step 5 Part 2 runnable-set coverage over the complete acceptance-item set.")
+			spec.Context = append(spec.Context, "Report one `declarations.<class>:` line per declaration class, one `surplus:` line for the external-contract surplus scan, one `non_runnable:` line for the non-runnable assessment, and one `row <row-id>: <verdict> — files: <comma-separated code files>` line per assigned catalog row (framework/verification_scope.md §Unit-scan row bookkeeping). The assigned catalog rows are: "+strings.Join(spec.ScanRows, ", ")+". Declaration rows verify every structural declaration of one promise entry or evidence-record section and cite the files they verified them in; surplus rows judge one declared code file's undeclared externally visible behavior question; non-runnable rows assess one `runnable: no` item; the coverage row assesses the Step 5 Part 2 runnable-set coverage over the complete acceptance-item set.")
 		}
 	}
 	if kind == SessionKindChecks && run.TargetKind == TargetKindRule {
@@ -959,7 +783,7 @@ func coverageReadRefsFor(repoRoot string, run *Run, ck CoverageKey, includeExtra
 	case SessionKindItem, SessionKindUnit:
 		// An acceptance-item session and the unit-level scan read the own spec
 		// plus the whole declared code surface; the item session judges its
-		// items (Steps 2, 3, 4, 6, 7) and the unit session scans the unit
+		// items (Steps 2 and 7) and the unit session scans the unit
 		// (Steps 1 and 5). The provider contracts the unit's promises depend on
 		// join this surface: an alignment conclusion must pin the provider
 		// contract it was verified against, so a provider contract change
@@ -970,18 +794,6 @@ func coverageReadRefsFor(repoRoot string, run *Run, ck CoverageKey, includeExtra
 		read = appendUnique(read, affectsEvidencePaths(run)...)
 		read = appendUnique(read, ruleRefNames(run)...)
 		read = appendUnique(read, providerContractRefs(repoRoot, run)...)
-		return extras(read)
-	case SessionKindCode:
-		return extras(append([]string(nil), ck.ReadRefs...))
-	case SessionKindArchitecture:
-		read := append([]string(nil), ownSpecPaths(repoRoot, run)...)
-		read = append(read, surfacePaths(run)...)
-		read = appendUnique(read, ruleRefNames(run)...)
-		return extras(read)
-	case SessionKindDesign:
-		read := append([]string(nil), ownSpecPaths(repoRoot, run)...)
-		read = append(read, ck.File)
-		read = appendUnique(read, ruleRefNames(run)...)
 		return extras(read)
 	}
 	return nil
@@ -1102,9 +914,8 @@ func coverageKeysForRerun(run *Run, effective map[string]bool) []string {
 }
 
 // currentGateKeys lists the current non-cross judgment keys for the run's
-// gate and target: the fixed check numbers (validate and rule targets),
-// the acceptance item ids plus the always-present unit-level scan, or quality
-// code files (verify).
+// gate and target: the fixed check numbers (validate and rule targets) or the
+// acceptance item ids plus the always-present unit-level scan (verify).
 func (d *Derivation) currentGateKeys(run *Run) ([]string, error) {
 	switch classifyRun(run) {
 	case classRuleValidate:
@@ -1162,7 +973,7 @@ func sortedKeySet(keys map[string]bool) []string {
 // providers and rule_refs only — a unit validate never carries unrelated peers
 // (Check 9 is the mechanical `specflowctl surfaces` audit and needs no peer
 // spec read ref).
-// Validate is a spec-quality gate: every group reads the unit's own spec truth
+// Validate is a spec-truth gate: every group reads the unit's own spec truth
 // and the agent-declared shared inputs, and only the external group reads the
 // declared logical refs. No group receives code evidence — affects.files and
 // affects.evidence_files are verify inputs, never validate read refs.
@@ -1220,8 +1031,8 @@ func verifyItems(repoRoot string, run *Run) ([]string, error) {
 }
 
 // surfaceFiles lists a run's code surface files (deduplicated, sorted). With
-// derivedOnly set it keeps only spec-derived surface entries — the quality
-// lens's declared code files; otherwise it keeps every surface.
+// derivedOnly set it keeps only spec-derived surface entries; otherwise it
+// keeps every surface.
 func surfaceFiles(run *Run, derivedOnly bool) []string {
 	seen := map[string]bool{}
 	var files []string
@@ -1239,12 +1050,6 @@ func surfaceFiles(run *Run, derivedOnly bool) []string {
 	}
 	sort.Strings(files)
 	return files
-}
-
-// qualityFiles lists the merged verify run's quality-lens code files
-// (expanded surface entries, deduplicated, sorted).
-func qualityFiles(run *Run) []string {
-	return surfaceFiles(run, true)
 }
 
 // surfacePaths lists every code file in the run's surfaces.
@@ -1401,9 +1206,6 @@ func ruleRefNames(run *Run) []string {
 	return out
 }
 
-// Public code facts are shared. Unit-specific rule judgments belong to the unit scan.
-func codeReadRefs(run *Run, file string) []string { return []string{file} }
-
 // gateTargetFlags renders the unit/rule flag combination of a run for
 // guidance text.
 func gateTargetFlags(run *Run) string {
@@ -1466,65 +1268,9 @@ func expectedBaselineSchema(b *validationcache.GateBaseline) int {
 	return validationcache.RecordStateSchemaValidate
 }
 
-// stubScanPatterns are the deterministic stub/placeholder patterns of verify
-// Step 6. A hit is a candidate signal, not a verdict: the reviewer classifies
-// each hit RELEVANT (a real stub) or IRRELEVANT (an idiomatic construct such
-// as Go's `return nil`).
-var stubScanPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`return null`),
-	regexp.MustCompile(`return \[\]`),
-	regexp.MustCompile(`\bplaceholder\b`),
-	regexp.MustCompile(`not.*implement`),
-	regexp.MustCompile(`return Response\.json\(\{\}\)`),
-	regexp.MustCompile(`w\.WriteHeader\(204\)`),
-}
-
-// stubScanNotice scans the run's spec-derived code surface with the Step 6
-// patterns and renders one plan notice listing the candidate hits, so the
-// reviewer classifies a tool-produced list instead of running the greps.
-// It returns "" when the surface is clean or unreadable.
-func stubScanNotice(repoRoot string, run *Run) string {
-	type stubHit struct {
-		path string
-		line int
-		text string
-	}
-	var hits []stubHit
-	for _, file := range qualityFiles(run) {
-		data, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(file)))
-		if err != nil {
-			continue
-		}
-		for i, line := range strings.Split(string(data), "\n") {
-			for _, pat := range stubScanPatterns {
-				if pat.MatchString(line) {
-					hits = append(hits, stubHit{path: file, line: i + 1, text: strings.TrimSpace(line)})
-					break
-				}
-			}
-		}
-	}
-	if len(hits) == 0 {
-		return ""
-	}
-	const limit = 20
-	rendered := make([]string, 0, limit)
-	for _, h := range hits {
-		if len(rendered) == limit {
-			break
-		}
-		rendered = append(rendered, fmt.Sprintf("%s:%d: %s", h.path, h.line, h.text))
-	}
-	more := ""
-	if len(hits) > limit {
-		more = fmt.Sprintf(" … and %d more", len(hits)-limit)
-	}
-	return fmt.Sprintf("stub scan: %d candidate hit(s) over the declared code surface — classify each during the sequence review (verify Step 6); a RELEVANT stub is a MISMATCH: %s%s", len(hits), strings.Join(rendered, " | "), more)
-}
-
 // validateObjectsForGroup returns the per-object keys assigned to one
 // validate coverage group. The mapping follows the existing check grouping:
-// document (1, 10, 16), design (2, 3, 4), acceptance (5), external (6-9).
+// document (1, 10), design (2, 3, 4), acceptance (5), external (6-9).
 // Global keys are assigned explicitly: the final synthesis belongs to the
 // cross session, goal/interaction judgments to design, and graph/coherence to
 // document.

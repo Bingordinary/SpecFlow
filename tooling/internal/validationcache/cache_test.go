@@ -770,7 +770,7 @@ func TestValidateUnitStandardsBindTheAppliedJudgingText(t *testing.T) {
 		}
 	}
 
-	edit("framework/unit_validate_checklist.md", "## Check 5 — Acceptance coverage & correctness\n\nFixture.", "## Check 5 — Acceptance coverage & correctness\n\nFixture edited.")
+	edit("framework/unit_validate_checklist.md", "## Check 5 — Acceptance coverage & verifiability\n\nFixture.", "## Check 5 — Acceptance coverage & verifiability\n\nFixture edited.")
 	afterCheck, err := ValidateUnitStandards(repoRoot)
 	if err != nil {
 		t.Fatal(err)
@@ -1854,10 +1854,9 @@ func TestNormalizeConsistency(t *testing.T) {
 	}
 }
 
-// writeMergedVerifyCache writes a valid merged verify cache under
-// docs/specs/meta/validation/unit/test: an alignment check on the spec file and
-// a quality check on the code file.
-func writeMergedVerifyCache(t *testing.T, repoRoot string) {
+// writePromoteVerifyCache writes a valid verify cache under
+// docs/specs/meta/validation/unit/test: an alignment check on the spec file.
+func writePromoteVerifyCache(t *testing.T, repoRoot string) {
 	t.Helper()
 	candidateDir := filepath.Join(repoRoot, "docs/specs/units/candidate")
 	srcDir := filepath.Join(repoRoot, "src")
@@ -1876,11 +1875,6 @@ func writeMergedVerifyCache(t *testing.T, repoRoot string) {
 		t.Fatal(err)
 	}
 	specEntry.Checks = []CheckEntry{{Check: "test.core", Lens: "alignment"}}
-	srcEntry, err := BuildEvidenceEntry(repoRoot, "src/handler.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	srcEntry.Checks = []CheckEntry{{Check: "src/handler.go", Lens: "quality"}}
 	if _, err := writeCacheFixture(t, repoRoot, "unit", "test", CacheWrite{
 		Command:   "verify",
 		Unit:      "test",
@@ -1888,42 +1882,40 @@ func writeMergedVerifyCache(t *testing.T, repoRoot string) {
 		Result:    "pass",
 		Target:    "candidate",
 		Timestamp: "2026-06-30T11:00:00Z",
-		Entries:   []FileEntry{*specEntry, *srcEntry},
+		Entries:   []FileEntry{*specEntry},
 	}); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// fixedChecks adapts a static expected set to CheckVerifyMerged's lazy
+// fixedChecks adapts a static expected set to CheckVerifyCoverage's lazy
 // derivation provider.
 func fixedChecks(checks []ExpectedCheck) func() ([]ExpectedCheck, error) {
 	return func() ([]ExpectedCheck, error) { return checks, nil }
 }
 
-func TestCheckVerifyMergedPass(t *testing.T) {
+func TestCheckVerifyCoveragePass(t *testing.T) {
 	repoRoot := t.TempDir()
-	writeMergedVerifyCache(t, repoRoot)
+	writePromoteVerifyCache(t, repoRoot)
 
-	result, err := CheckVerifyMerged(repoRoot, "test", "candidate", fixedChecks([]ExpectedCheck{
+	result, err := CheckVerifyCoverage(repoRoot, "test", "candidate", fixedChecks([]ExpectedCheck{
 		{Key: "test.core", Lens: "alignment"},
-		{Key: "src/handler.go", Lens: "quality"},
 	}), false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !result.Fresh {
-		t.Fatalf("expected fresh merged verify cache, got: %s", result.Reason)
+		t.Fatalf("expected fresh verify cache, got: %s", result.Reason)
 	}
 }
 
-func TestCheckVerifyMergedMissingLens(t *testing.T) {
+func TestCheckVerifyCoverageMissingLens(t *testing.T) {
 	repoRoot := t.TempDir()
-	writeMergedVerifyCache(t, repoRoot)
+	writePromoteVerifyCache(t, repoRoot)
 
 	// The expected set names an alignment key the cache never recorded.
-	result, err := CheckVerifyMerged(repoRoot, "test", "candidate", fixedChecks([]ExpectedCheck{
+	result, err := CheckVerifyCoverage(repoRoot, "test", "candidate", fixedChecks([]ExpectedCheck{
 		{Key: "test.other", Lens: "alignment"},
-		{Key: "src/handler.go", Lens: "quality"},
 	}), false)
 	if err != nil {
 		t.Fatal(err)
@@ -1936,115 +1928,87 @@ func TestCheckVerifyMergedMissingLens(t *testing.T) {
 	}
 }
 
-func TestCheckVerifyMergedMissingQualityLens(t *testing.T) {
+func TestCheckVerifyCoverageMissingAlignmentKey(t *testing.T) {
 	repoRoot := t.TempDir()
-	writeMergedVerifyCache(t, repoRoot)
+	writePromoteVerifyCache(t, repoRoot)
 
-	result, err := CheckVerifyMerged(repoRoot, "test", "candidate", fixedChecks([]ExpectedCheck{
+	result, err := CheckVerifyCoverage(repoRoot, "test", "candidate", fixedChecks([]ExpectedCheck{
 		{Key: "test.core", Lens: "alignment"},
-		{Key: "src/handler.go", Lens: "quality"},
-		{Key: "src/other.go", Lens: "quality"},
+		{Key: "test.other", Lens: "alignment"},
 	}), false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if result.Fresh {
-		t.Fatal("expected a cache missing a quality key to be rejected")
+		t.Fatal("expected a cache missing an alignment key to be rejected")
 	}
-	if !strings.Contains(result.Reason, "src/other.go") {
-		t.Fatalf("expected the lens-coverage reason, got: %s", result.Reason)
-	}
-}
-
-func TestCheckVerifyMergedStaleQualityKey(t *testing.T) {
-	repoRoot := t.TempDir()
-	writeMergedVerifyCache(t, repoRoot)
-
-	// Change the code file: the whole-file evidence no longer matches.
-	srcPath := filepath.Join(repoRoot, "src", "handler.go")
-	if err := writeCacheFixtureFile(t, srcPath, []byte("package main\nfunc main() { println(1) }\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	result, err := CheckVerifyMerged(repoRoot, "test", "candidate", fixedChecks([]ExpectedCheck{
-		{Key: "test.core", Lens: "alignment"},
-		{Key: "src/handler.go", Lens: "quality"},
-	}), false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Fresh {
-		t.Fatal("expected a changed quality file to stale the merged verify cache")
-	}
-	if !strings.Contains(result.Reason, "src/handler.go") {
-		t.Fatalf("expected the changed file named in the reason, got: %s", result.Reason)
+	if !strings.Contains(result.Reason, "test.other") {
+		t.Fatalf("expected the missing coverage key in the reason, got: %s", result.Reason)
 	}
 }
 
-// TestCheckVerifyMergedStaleAlignmentKey verifies that a spec-only change
-// stales the merged verify cache and is named in the reason.
-func TestCheckVerifyMergedStaleAlignmentKey(t *testing.T) {
+// TestCheckVerifyCoverageStaleAlignmentKey verifies that a spec-only change
+// stales the verify cache and is named in the reason.
+func TestCheckVerifyCoverageStaleAlignmentKey(t *testing.T) {
 	repoRoot := t.TempDir()
-	writeMergedVerifyCache(t, repoRoot)
+	writePromoteVerifyCache(t, repoRoot)
 
 	specPath := filepath.Join(repoRoot, "docs/specs/units/candidate", "unit_test.md")
 	if err := writeCacheFixtureFile(t, specPath, []byte("---\nid: test\nrule_refs: none\n---\n// changed\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	result, err := CheckVerifyMerged(repoRoot, "test", "candidate", fixedChecks([]ExpectedCheck{
+	result, err := CheckVerifyCoverage(repoRoot, "test", "candidate", fixedChecks([]ExpectedCheck{
 		{Key: "test.core", Lens: "alignment"},
-		{Key: "src/handler.go", Lens: "quality"},
 	}), false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if result.Fresh {
-		t.Fatal("expected a changed spec to stale the merged verify cache")
+		t.Fatal("expected a changed spec to stale the verify cache")
 	}
 	if !strings.Contains(result.Reason, "unit_test.md") {
 		t.Fatalf("expected the changed spec named in the reason, got: %s", result.Reason)
 	}
 }
 
-// TestCheckVerifyMergedRequiresBothLenses verifies the fallback contract: when
-// no coverage keys can be derived, an existing cache must still prove both lens
-// sections ran.
-func TestCheckVerifyMergedRequiresBothLenses(t *testing.T) {
+// TestCheckVerifyCoverageRequiresAlignmentLens verifies the fallback contract:
+// when no coverage keys can be derived, an existing cache must still prove an
+// alignment check ran.
+func TestCheckVerifyCoverageRequiresAlignmentLens(t *testing.T) {
 	repoRoot := t.TempDir()
-	writeMergedVerifyCache(t, repoRoot)
+	writePromoteVerifyCache(t, repoRoot)
 
-	// Drop the quality check from the cache so only the alignment section
-	// remains, then require both lenses without enumerating keys.
 	cachePath := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/test", "verify_result.md")
 	data, err := os.ReadFile(cachePath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stripped := strings.Replace(string(data), "      - check: \"src/handler.go\"\n        lens: quality\n", "", 1)
+	stripped := strings.Replace(string(data), "      - check: \"test.core\"\n        lens: alignment\n", "", 1)
 	if stripped == string(data) {
-		t.Fatal("fixture assumption broken: quality check not found")
+		t.Fatal("fixture assumption broken: alignment check not found")
 	}
 	if err := writeCacheFixtureFile(t, cachePath, []byte(stripped), 0644); err != nil {
 		t.Fatal(err)
 	}
-	result, err := CheckVerifyMerged(repoRoot, "test", "candidate", nil, true)
+	result, err := CheckVerifyCoverage(repoRoot, "test", "candidate", nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if result.Fresh {
-		t.Fatal("expected a cache missing the quality lens to be rejected")
+		t.Fatal("expected a cache missing the alignment lens to be rejected")
 	}
-	if !strings.Contains(result.Reason, "quality lens") {
-		t.Fatalf("expected the quality lens named, got: %s", result.Reason)
+	if !strings.Contains(result.Reason, "no per-check evidence") {
+		t.Fatalf("expected the no-checks reason, got: %s", result.Reason)
 	}
 }
 
-// TestCheckVerifyMergedNoPerCheckEvidenceFailsClosed pins the no-compat
+// TestCheckVerifyCoverageNoPerCheckEvidenceFailsClosed pins the no-compat
 // contract: a verify cache without per-check evidence is invalid for both
 // call shapes — promote (expected keys enumerated) and fresh (no expected
-// keys, both lenses required) — and fails closed as STALE with re-run
+// keys, alignment required) — and fails closed as STALE with re-run
 // guidance. A no-checks failure record is STALE too: repair cannot use a
 // record whose judgments cannot be associated with checks.
-func TestCheckVerifyMergedNoPerCheckEvidenceFailsClosed(t *testing.T) {
+func TestCheckVerifyCoverageNoPerCheckEvidenceFailsClosed(t *testing.T) {
 	repoRoot := t.TempDir()
 	candidateDir := filepath.Join(repoRoot, "docs/specs/units/candidate")
 	os.MkdirAll(candidateDir, 0755)
@@ -2072,7 +2036,7 @@ func TestCheckVerifyMergedNoPerCheckEvidenceFailsClosed(t *testing.T) {
 	}
 
 	// promote shape: expected keys enumerated.
-	result, err := CheckVerifyMerged(repoRoot, "test", "candidate", fixedChecks([]ExpectedCheck{{Key: "test.core", Lens: "alignment"}}), false)
+	result, err := CheckVerifyCoverage(repoRoot, "test", "candidate", fixedChecks([]ExpectedCheck{{Key: "test.core", Lens: "alignment"}}), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2083,8 +2047,8 @@ func TestCheckVerifyMergedNoPerCheckEvidenceFailsClosed(t *testing.T) {
 		t.Fatalf("expected the no-compat reason with re-run guidance, got: %s", result.Reason)
 	}
 
-	// fresh shape: coverage derivation failed, both lenses required.
-	result, err = CheckVerifyMerged(repoRoot, "test", "candidate", nil, true)
+	// fresh shape: coverage derivation failed, alignment required.
+	result, err = CheckVerifyCoverage(repoRoot, "test", "candidate", nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2104,7 +2068,7 @@ func TestCheckVerifyMergedNoPerCheckEvidenceFailsClosed(t *testing.T) {
 	if _, err := writeCacheFixture(t, repoRoot, "unit", "test", write); err != nil {
 		t.Fatal(err)
 	}
-	result, err = CheckVerifyMerged(repoRoot, "test", "candidate", nil, true)
+	result, err = CheckVerifyCoverage(repoRoot, "test", "candidate", nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2113,14 +2077,14 @@ func TestCheckVerifyMergedNoPerCheckEvidenceFailsClosed(t *testing.T) {
 	}
 }
 
-// TestCheckVerifyMergedMissingCacheSkipsDerivation pins the lazy-derivation
+// TestCheckVerifyCoverageMissingCacheSkipsDerivation pins the lazy-derivation
 // contract: a missing cache is classified MISSING without deriving the
 // expected coverage, so a read-only freshness report pays no evidence
 // discovery for the normal iteration state.
-func TestCheckVerifyMergedMissingCacheSkipsDerivation(t *testing.T) {
+func TestCheckVerifyCoverageMissingCacheSkipsDerivation(t *testing.T) {
 	repoRoot := t.TempDir()
 	derived := false
-	result, err := CheckVerifyMerged(repoRoot, "test", "candidate", func() ([]ExpectedCheck, error) {
+	result, err := CheckVerifyCoverage(repoRoot, "test", "candidate", func() ([]ExpectedCheck, error) {
 		derived = true
 		return nil, errors.New("derivation must not run")
 	}, false)
@@ -2135,20 +2099,20 @@ func TestCheckVerifyMergedMissingCacheSkipsDerivation(t *testing.T) {
 	}
 }
 
-// TestCheckVerifyMergedStaleBaseSkipsDerivation pins that a stale base cache
+// TestCheckVerifyCoverageStaleBaseSkipsDerivation pins that a stale base cache
 // is reported with its own reason and without attempting the coverage
 // derivation: staleness stays attributable when derivation would fail anyway.
-func TestCheckVerifyMergedStaleBaseSkipsDerivation(t *testing.T) {
+func TestCheckVerifyCoverageStaleBaseSkipsDerivation(t *testing.T) {
 	repoRoot := t.TempDir()
-	writeMergedVerifyCache(t, repoRoot)
+	writePromoteVerifyCache(t, repoRoot)
 
-	// Change the code file: the base cache goes stale.
-	srcPath := filepath.Join(repoRoot, "src", "handler.go")
-	if err := writeCacheFixtureFile(t, srcPath, []byte("package main\nfunc main() { println(1) }\n"), 0644); err != nil {
+	// Change the spec file: the base cache goes stale.
+	specPath := filepath.Join(repoRoot, "docs/specs/units/candidate", "unit_test.md")
+	if err := writeCacheFixtureFile(t, specPath, []byte("---\nid: test\nrule_refs: none\n---\n// changed\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	derived := false
-	result, err := CheckVerifyMerged(repoRoot, "test", "candidate", func() ([]ExpectedCheck, error) {
+	result, err := CheckVerifyCoverage(repoRoot, "test", "candidate", func() ([]ExpectedCheck, error) {
 		derived = true
 		return nil, errors.New("derivation must not run")
 	}, false)
@@ -2166,10 +2130,10 @@ func TestCheckVerifyMergedStaleBaseSkipsDerivation(t *testing.T) {
 	}
 }
 
-// TestCheckVerifyMergedCacheWithoutChecksSkipsDerivation pins that a cache
+// TestCheckVerifyCoverageCacheWithoutChecksSkipsDerivation pins that a cache
 // without per-check evidence is rejected before the coverage derivation: it is
 // STALE without paying for evidence discovery.
-func TestCheckVerifyMergedCacheWithoutChecksSkipsDerivation(t *testing.T) {
+func TestCheckVerifyCoverageCacheWithoutChecksSkipsDerivation(t *testing.T) {
 	repoRoot := t.TempDir()
 	candidateDir := filepath.Join(repoRoot, "docs/specs/units/candidate")
 	os.MkdirAll(candidateDir, 0755)
@@ -2196,7 +2160,7 @@ func TestCheckVerifyMergedCacheWithoutChecksSkipsDerivation(t *testing.T) {
 	}
 
 	derived := false
-	result, err := CheckVerifyMerged(repoRoot, "test", "candidate", func() ([]ExpectedCheck, error) {
+	result, err := CheckVerifyCoverage(repoRoot, "test", "candidate", func() ([]ExpectedCheck, error) {
 		derived = true
 		return nil, errors.New("derivation must not run")
 	}, false)
@@ -2214,16 +2178,16 @@ func TestCheckVerifyMergedCacheWithoutChecksSkipsDerivation(t *testing.T) {
 	}
 }
 
-// TestCheckVerifyMergedDerivationRunsOnlyForReusableCache pins that the
+// TestCheckVerifyCoverageDerivationRunsOnlyForReusableCache pins that the
 // derivation runs exactly once for a base-fresh cache with per-check evidence,
 // and that a derivation failure fails closed as STALE with the provider's
 // error as the reason.
-func TestCheckVerifyMergedDerivationRunsOnlyForReusableCache(t *testing.T) {
+func TestCheckVerifyCoverageDerivationRunsOnlyForReusableCache(t *testing.T) {
 	repoRoot := t.TempDir()
-	writeMergedVerifyCache(t, repoRoot)
+	writePromoteVerifyCache(t, repoRoot)
 
 	calls := 0
-	result, err := CheckVerifyMerged(repoRoot, "test", "candidate", func() ([]ExpectedCheck, error) {
+	result, err := CheckVerifyCoverage(repoRoot, "test", "candidate", func() ([]ExpectedCheck, error) {
 		calls++
 		return nil, errors.New("cannot derive required verify checks: boom")
 	}, false)
@@ -3663,17 +3627,19 @@ func TestRewriteCachesToStablePromotedCachesPassStableChecks(t *testing.T) {
 	validateCache := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\nresult: pass\nblocking: false\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n  - path: docs/specs/units/candidate/evidence/unit_test.md\n    hash: sha256:" + evidenceHash + "\n    chunker: buzhash-v1\n    chunks:\n      - cid: sha256:fixture\n        start: 1\n        end: 1\n---\nAll checks passed.\n"
 	writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(validateCache), 0644)
 
-	// Candidate-layer verify cache (merged: alignment + quality checks).
+	// Candidate-layer verify cache.
 	specEntry, err := BuildEvidenceEntry(repoRoot, "docs/specs/units/candidate/unit_test.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	specEntry.Checks = []CheckEntry{{Check: "test.core", Lens: "alignment"}}
+	specEntry.Checks = []CheckEntry{
+		{Check: "item:test:test.core", Lens: "alignment"},
+		{Check: "unit:test", Lens: "alignment"},
+	}
 	srcEntry, err := BuildEvidenceEntry(repoRoot, "src/a.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	srcEntry.Checks = []CheckEntry{{Check: "src/a.go", Lens: "quality"}}
 	if _, err := writeCacheFixture(t, repoRoot, "unit", unit, CacheWrite{
 		Command:   "verify",
 		Unit:      unit,

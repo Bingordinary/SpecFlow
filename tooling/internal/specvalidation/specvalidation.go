@@ -9,17 +9,13 @@
 //  6. Body layer-path check (candidate-layer spec paths)
 //  7. Region locatability (section and acceptance item regions are splittable and locatable)
 //  8. Surface associations (declarations resolve; file sharing is allowed)
-//  9. Prose path hygiene (source paths in narrative text — WARNING, advisory)
-//  10. Environment agnosticism (dev-machine paths, local addresses, credentials)
-//  11. Reserved content headings (changelog/revision sections — guide §15.1)
-//  12. Process traces (change-history narration — WARNING, guide §15.1)
-//  13. Test doubles (test-double names in the spec — WARNING, guide §15.3)
-//  14. verification_method shape (one-sentence method — guide §15.3)
-//  15. Promise model (three-section shape, promise schema, coverage, and promise graph)
-//  16. Narrative coverage (direct-content narrative blocks are sourced by a
-//     promise/item source or declared non_behavior_blocks)
-//  17. Evidence keys (every evidence-record `##` section declares exactly one
-//     resolving `item:` key, and the removed affects.appendices field is rejected)
+//  9. Promise model (three-section shape, promise schema, coverage, and promise graph)
+//
+// 10. Evidence keys (every evidence-record section declares exactly one resolving item key)
+//
+// Prose style, environment wording, changelog headings, process traces, test-double
+// names, verification_method phrasing, and narrative coverage are not part of
+// the SpecFlow standard and are not mechanically judged.
 package specvalidation
 
 import (
@@ -64,7 +60,7 @@ type Result struct {
 	Checks []CheckResult
 }
 
-// ValidateCandidate runs all 17 checks on the given unit's candidate spec.
+// ValidateCandidate runs the mechanical candidate-spec checks on the given unit's candidate spec.
 func ValidateCandidate(repoRoot, unitName string) *Result {
 	r := &Result{Unit: unitName}
 
@@ -76,14 +72,7 @@ func ValidateCandidate(repoRoot, unitName string) *Result {
 	r.Checks = append(r.Checks, checkLayerPaths(repoRoot, unitName))
 	r.Checks = append(r.Checks, checkRegionLocatability(repoRoot, unitName))
 	r.Checks = append(r.Checks, checkSurfaceAssociations(repoRoot, unitName))
-	r.Checks = append(r.Checks, checkProseHygiene(repoRoot, unitName))
-	r.Checks = append(r.Checks, checkEnvironmentAgnosticism(repoRoot, unitName))
-	r.Checks = append(r.Checks, checkReservedContentHeadings(repoRoot, unitName))
-	r.Checks = append(r.Checks, checkProcessTraces(repoRoot, unitName))
-	r.Checks = append(r.Checks, checkTestDoubles(repoRoot, unitName))
-	r.Checks = append(r.Checks, checkVerificationMethodShape(repoRoot, unitName))
 	r.Checks = append(r.Checks, checkPromiseModel(repoRoot, unitName))
-	r.Checks = append(r.Checks, checkNarrativeCoverage(repoRoot, unitName))
 	r.Checks = append(r.Checks, CheckEvidenceKeys(repoRoot, unitName))
 
 	r.Passed = len(r.Failures()) == 0

@@ -262,8 +262,8 @@ func TestPlanVerifyRejectsAllPendingImplementationSurface(t *testing.T) {
 }
 
 // TestPlanVerifyAllowsAllPendingWithDeclaredCodeFile pins the boundary: a
-// declared affects.files code file keeps the quality lens verifiable, so the
-// plan still runs and the pending item judgments stay with Step 6.
+// declared affects.files code file keeps the implementation surface present,
+// so the plan still runs and the pending item judgments stay with Step 2.
 func TestPlanVerifyAllowsAllPendingWithDeclaredCodeFile(t *testing.T) {
 	repoRoot := newRepo(t)
 	extra := "    affects:\n      files:\n        - src/declared.go\n  - id: auth.pending\n    promise: auth.core\n    source: [Narrative]\n    description: Later.\n    verification_type: testable\n    verification_surface: api\n    implementation_surface: <pending>\n    verification_method: test\n    pass_condition: Later.\n    runnable: no\n"
@@ -274,8 +274,11 @@ func TestPlanVerifyAllowsAllPendingWithDeclaredCodeFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if run.CoverageByKey("code:src/declared.go") == nil {
-		t.Fatalf("expected the declared code file's quality key, got %v", run.Coverage)
+	if run.CoverageByKey("item:auth:auth.pending") == nil || run.CoverageByKey("unit:auth") == nil {
+		t.Fatalf("expected item and unit-scan coverage, got %v", run.Coverage)
+	}
+	if len(run.Surfaces) == 0 {
+		t.Fatalf("declared code surface missing from plan: %+v", run.Surfaces)
 	}
 }
 
@@ -305,7 +308,7 @@ func TestPlanVerifyRejectsSpecDocumentImplementationSurface(t *testing.T) {
 // invariant is enforced on affects.files at planning too: like
 // implementation_surface, the field declares implementation code, so a spec
 // document is rejected before any run state is written and never becomes a
-// code (quality) surface (#88).
+// verify code surface (#88).
 func TestPlanVerifyRejectsSpecDocumentAffectsFiles(t *testing.T) {
 	repoRoot := newRepo(t)
 	extra := "    affects:\n      files:\n        - docs/specs/units/stable/unit_auth.md\n"

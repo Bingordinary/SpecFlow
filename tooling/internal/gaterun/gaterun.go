@@ -1,5 +1,5 @@
 // Package gaterun fixes the immutable input snapshot and the coverage set of a
-// quality-gate run. A promote-consumable gate cache is written by the sequence
+// gate run. A promote-consumable gate cache is written by the sequence
 //
 //	gate-plan → decide session batches → gate-submit (per session) → gate-finalize
 //
@@ -95,25 +95,19 @@ const (
 	// reviewed file, or the final cross synthesis. The values are shared with
 	// the protocol-section mapping so a session kind cannot drift from the
 	// standard it binds.
-	SessionKindChecks       = judgments.ProtocolSessionChecks
-	SessionKindItem         = judgments.ProtocolSessionItem
-	SessionKindUnit         = judgments.ProtocolSessionUnit
-	SessionKindDesign       = judgments.ProtocolSessionDesign
-	SessionKindCode         = judgments.ProtocolSessionCode
-	SessionKindArchitecture = judgments.ProtocolSessionArchitecture
-	SessionKindCross        = judgments.ProtocolSessionCross
+	SessionKindChecks = judgments.ProtocolSessionChecks
+	SessionKindItem   = judgments.ProtocolSessionItem
+	SessionKindUnit   = judgments.ProtocolSessionUnit
+	SessionKindCross  = judgments.ProtocolSessionCross
 
-	// Lens tags distinguish the two judgment stances the merged `verify` gate
-	// carries: `alignment` treats the spec as authority (acceptance items) and
-	// `quality` treats the spec as rationale (declared code files). A reviewer
-	// session never mixes lenses.
+	// LensAlignment is the verify gate's only judgment tag: behavioral
+	// alignment. Validate markers carry no lens.
 	LensAlignment = "alignment"
-	LensQuality   = "quality"
 
-	// ClarityCheck is the unit validate check key of the clarity check
-	// (Check 10): read the unit spec and report what is unclear,
-	// underspecified, or internally contradictory.
-	ClarityCheck = "10"
+	// ConsistencyCheck is the unit validate check key of the internal
+	// consistency check (Check 10): read the unit spec and report
+	// cross-section contradictions.
+	ConsistencyCheck = "10"
 
 	// CrossKey is the reserved check key of the cross-check.
 	CrossKey = "cross"
@@ -186,20 +180,18 @@ type Surface struct {
 
 // CoverageKey is one unit of judgment in a gate run: the key that must receive
 // exactly one verdict, tagged with its lens and the reviewer report kind it
-// maps to. A verify item key maps to the item report kind; a reviewed file key
-// to the file report kind; a validate group key (including clarity) to the
-// checks report kind. The agent decides how to batch coverage keys into
-// reviewer sessions; the planner only fixes the set.
+// maps to. A verify item key maps to the item report kind; a verify unit-scan
+// key maps to the unit report kind; a validate group key maps to the checks
+// report kind. The agent decides how to batch coverage keys into reviewer
+// sessions; the planner only fixes the set.
 type CoverageKey struct {
 	Key      string   `json:"key"`
 	Lens     string   `json:"lens,omitempty"`
 	Kind     string   `json:"kind"`
-	File     string   `json:"file,omitempty"`
 	Unit     string   `json:"unit,omitempty"`
 	Item     string   `json:"item,omitempty"`
 	ReadRefs []string `json:"read_refs,omitempty"`
 	Source   string   `json:"source,omitempty"`
-	Task     string   `json:"task,omitempty"`
 }
 
 // SessionSpec is one materialized reviewer session spec: the immutable read
@@ -259,12 +251,6 @@ type Finding struct {
 	SourceKey       string   `json:"source_key,omitempty"`
 	AffectedKeys    []string `json:"affected_keys,omitempty"`
 	AffectedObjects []string `json:"affected_objects,omitempty"`
-	// OwnedBy is the unit whose behavior the finding belongs to, set by the
-	// cross synthesis's ownership records. Empty means unassigned: the finding
-	// drives this unit's gate. A finding owned by another unit is deferred —
-	// recorded and routed to the owner's verify run, not blocking this run (see
-	// framework/verification_scope.md §Coverage Model → Deferred findings).
-	OwnedBy string `json:"owned_by,omitempty"`
 }
 
 // WithSeverity sets a validated P0-P3 grade in either direction, rewriting the
@@ -301,16 +287,6 @@ func (finding Finding) WithMinimumSeverity(minimum string) Finding {
 	return finding.WithSeverity(minimum)
 }
 
-// FindingOwnership is the cross synthesis's evidence-backed ownership record
-// for one terminal retained finding: the recorded ownership statement that
-// routes a finding to another unit. A finding without a record is unassigned.
-type FindingOwnership struct {
-	FindingID    string `json:"finding_id"`
-	OwnerUnit    string `json:"owner_unit"`
-	EvidencePath string `json:"evidence_path"`
-	Reason       string `json:"reason"`
-}
-
 // FindingDisposition is the cross result's decision for one input finding.
 type FindingDisposition struct {
 	FindingID string `json:"finding_id"`
@@ -331,15 +307,14 @@ type ScanRowResult struct {
 // gate-finalize consume this structure, never a coordinator-supplied
 // restatement of the result.
 type SessionResult struct {
-	FailedObjects      map[string]string    `json:"failed_objects,omitempty"`
-	Clauses            clauses.Set          `json:"rule_clauses,omitempty"`
-	SessionID          string               `json:"session_id"`
-	Kind               string               `json:"kind"`
-	Verdicts           map[string]string    `json:"verdicts,omitempty"`
-	Findings           []Finding            `json:"findings,omitempty"`
-	EffectiveStatus    map[string]string    `json:"effective_status,omitempty"`
-	QualityConclusions map[string]string    `json:"quality_conclusions,omitempty"`
-	Dispositions       []FindingDisposition `json:"dispositions,omitempty"`
+	FailedObjects   map[string]string    `json:"failed_objects,omitempty"`
+	Clauses         clauses.Set          `json:"rule_clauses,omitempty"`
+	SessionID       string               `json:"session_id"`
+	Kind            string               `json:"kind"`
+	Verdicts        map[string]string    `json:"verdicts,omitempty"`
+	Findings        []Finding            `json:"findings,omitempty"`
+	EffectiveStatus map[string]string    `json:"effective_status,omitempty"`
+	Dispositions    []FindingDisposition `json:"dispositions,omitempty"`
 	// Rows carries a unit-scan session's checklist row results. A full run
 	// reports every catalog row; a row-scoped delta reports only the rows its
 	// plan assigned. SaveJudgment turns them into the record's row pins.
@@ -349,17 +324,9 @@ type SessionResult struct {
 	// evidence. Only unit validate check sessions carry them; gate-finalize
 	// retains the not-fixed findings and writes the dispositions into the
 	// cache's GATE_JUDGMENTS for audit.
-	BaselineDispositions    []FindingDisposition `json:"baseline_dispositions,omitempty"`
-	Ownerships              []FindingOwnership   `json:"ownerships,omitempty"`
-	Analysis                map[string]string    `json:"analysis,omitempty"`
-	ReportDigest            string               `json:"report_digest"`
-	Observations            []Finding            `json:"observations,omitempty"`
-	ObservationDispositions []FindingDisposition `json:"observation_dispositions,omitempty"`
-	// SpecBasis records, per design key, the spec anchors the report declared
-	// as the rationale its judgment relied on: narrative-block headings and
-	// promise entry ids. The design record's spec pins are derived from these
-	// anchors (framework/unit_verify_checklist.md §Output Format → Spec basis).
-	SpecBasis map[string][]string `json:"spec_basis,omitempty"`
+	BaselineDispositions []FindingDisposition `json:"baseline_dispositions,omitempty"`
+	Analysis             map[string]string    `json:"analysis,omitempty"`
+	ReportDigest         string               `json:"report_digest"`
 	// CodeBasis records, per verify item key, the code anchors the report
 	// declared as the implementation regions its judgment relied on
 	// (`path#symbol`). The item record's code pins are derived from these
@@ -412,30 +379,12 @@ type JudgmentBaseline struct {
 	// to any of them re-runs the synthesis — and with it the unit's
 	// relationship conclusions — instead of carrying them silently.
 	SynthesisEvidence []EvidencePin `json:"synthesis_evidence,omitempty"`
-	// DeferredFindings records the run's findings whose ownership points at
-	// another unit. They are audit state, not carry state: routing lives in the
-	// deferred-findings ledger, and a later run of this unit must not re-dispose
-	// them (see framework/validation_cache.md §Format → Deferred-findings ledger).
-	DeferredFindings []Finding `json:"deferred_findings,omitempty"`
 	// BaselineDispositions records how the recovering run disposed the failure
 	// record's injected findings: audit state for the written cache, not carry
 	// state — the not-fixed findings themselves are retained in Findings with
 	// their baseline grades, so the next recovery plan re-injects them
 	// (framework/verification_scope.md §Delta Runs → Failure recovery).
 	BaselineDispositions []FindingDisposition `json:"baseline_dispositions,omitempty"`
-}
-
-// DeferredFinding is one pending verify finding routed to this run's unit by
-// another unit's verify synthesis. The plan loads it from the deferred-
-// findings ledger, the cross synthesis must dispose it, and gate-finalize
-// consumes the ledger entry it resolved (see framework/verification_scope.md
-// §Coverage Model → Deferred findings).
-type DeferredFinding struct {
-	SourceUnit   string  `json:"source_unit"`
-	SourceRun    string  `json:"source_run"`
-	EvidencePath string  `json:"evidence_path"`
-	Reason       string  `json:"reason"`
-	Finding      Finding `json:"finding"`
 }
 
 // Rejection kinds distinguish a defective report the reviewer can fix from an
@@ -527,8 +476,8 @@ type Run struct {
 	Clauses       clauses.Set `json:"rule_clauses,omitempty"`
 	RunID         string      `json:"run_id"`
 	SchemaVersion int         `json:"schema_version,omitempty"`
-	// Protocol is the gate-wide judging standard used by shared-task
-	// fingerprinting and rule validate (which has no partial run). Verify
+	// Protocol is the gate-wide judging standard used by rule validate (which
+	// has no partial run). Verify
 	// binds each judgment record to its session class and the final synthesis
 	// to the cache's `cross` entry; unit validate records per-group Standards.
 	Protocol string `json:"protocol,omitempty"`
@@ -612,10 +561,6 @@ type Run struct {
 	// framework/verification_scope.md §Delta Runs → Failure recovery).
 	BaselineFindings []Finding `json:"baseline_findings,omitempty"`
 
-	// DeferredFindings are the pending deferrals this run's unit must dispose,
-	// loaded from the deferred-findings ledger at plan time (verify unit runs;
-	// gate-finalize writes the ledger for the same gate/kind).
-	DeferredFindings []DeferredFinding `json:"deferred_findings,omitempty"`
 	// Notices records plan-time disclosures (delta scope derivation, carried
 	// checks, conservative degradations) for gate-status and the plan output.
 	Notices []string `json:"notices,omitempty"`
@@ -1200,18 +1145,6 @@ func planUnlocked(repoRoot, gate, targetKind, targetName, target, mode string, e
 	run.RequiredFiles = required
 	run.Notices = notices
 
-	// A verify run consumes the unit's pending deferrals: findings another
-	// unit's verify synthesis routed here by recorded ownership. Loading
-	// them at plan time makes them part of the run's immutable input — the
-	// final synthesis must dispose every one of them, exactly like a carried
-	// judgment.
-	if gate == GateVerify && targetKind == TargetKindUnit {
-		deferred, derr := loadDeferredFindings(repoRoot, targetName)
-		if derr != nil {
-			return nil, derr
-		}
-		run.DeferredFindings = deferred
-	}
 	if opts.Preview {
 		return run, nil
 	}
@@ -1232,9 +1165,6 @@ func planUnlocked(repoRoot, gate, targetKind, targetName, target, mode string, e
 	run.CreatedAt = now.UTC().Format(timestampLayout)
 	if gate == GateVerify && targetKind == TargetKindUnit {
 		run.Notices = append(run.Notices, "evidence discovery: the alignment sessions (item sessions and the unit-level scan) read the spec-declared surface (implementation_surface, affects.files, cited affects.evidence_files, rules); the coordinator supplies related tests, callers, callees and dependencies through `--inputs-file`, and a reviewer that needs another file reports a missing read ref so the run can be extended with `specflowctl gate-extend --run "+run.RunID+" --paths <path>` — extending keeps every accepted session, while a new gate-plan would replace the run")
-		if notice := stubScanNotice(repoRoot, run); notice != "" {
-			run.Notices = append(run.Notices, notice)
-		}
 	}
 	// The unit-scan catalog is plan-time state: the mission carries it as the
 	// assigned row set, and submission validates against it. Deriving it here,
@@ -1246,16 +1176,10 @@ func planUnlocked(repoRoot, gate, targetKind, targetName, target, mode string, e
 			return nil, cerr
 		}
 	}
-	// The plan is published in one write, after every in-memory derivation —
-	// including a verify run's shared public tasks — has completed. A visible
-	// run state whose code coverage keys carry no task is a plan no submission
-	// can ever complete, so it must never be representable on disk: an
-	// interruption here leaves no run state at all, and any shared task files
-	// already written are reclaimed by the sweep (issue #80).
+	// The plan is published in one write after every in-memory derivation has
+	// completed, so an interruption leaves no partial run state on disk.
 	if gate == GateVerify {
-		if err := prepareSharedChecks(repoRoot, run); err != nil {
-			return nil, err
-		}
+		prepareCoverageSources(run)
 	}
 	// Accepted judgments from a replaced run are durable independently of that
 	// run. Import every key whose evidence pins still hold as an accepted
@@ -1277,9 +1201,8 @@ func planUnlocked(repoRoot, gate, targetKind, targetName, target, mode string, e
 	if err := writeRun(repoRoot, run); err != nil {
 		return nil, err
 	}
-	// Every new plan is a cleanup point: runs of targets that no longer exist,
-	// shared task files no surviving run references, and the durable
-	// per-target records of retired targets are discarded. The sweep is
+	// Every new plan is a cleanup point: runs of targets that no longer exist
+	// and the durable per-target records of retired targets are discarded. The sweep is
 	// best-effort — a plan is not failed by leftover state.
 	if _, err := SweepOrphanedState(repoRoot); err != nil {
 		run.Notices = append(run.Notices, "orphaned-state cleanup failed: "+err.Error())
@@ -1370,7 +1293,7 @@ func (d *Derivation) resolveRun(gate, targetKind, targetName, target, mode strin
 		}
 	case gate == GateVerify && targetKind == TargetKindUnit:
 		// Verify binds its judging standard per session class: a Step or
-		// Quality Lens edit re-runs exactly the classes that apply it, while a
+		// Step edit re-runs exactly the classes that apply it, while a
 		// shared-document edit re-runs every class
 		// (framework/validation_cache.md §Standard binding).
 		standards = map[string]string{}
@@ -1533,9 +1456,6 @@ func Load(repoRoot, runID string) (*Run, error) {
 		return nil, err
 	}
 	if err := validateCoverage(run, run.Coverage); err != nil {
-		return nil, fmt.Errorf("gate run %s has an invalid coverage set: %w", runID, err)
-	}
-	if err := validatePlannedVerify(run); err != nil {
 		return nil, fmt.Errorf("gate run %s has an invalid coverage set: %w", runID, err)
 	}
 	if run.Gate == GateVerify && run.SchemaVersion != 2 {
@@ -2368,7 +2288,7 @@ func deriveRuleValidate(repoRoot, ruleID, target string) ([]Ref, error) {
 // before anything expands; the affects.files role check leaves the existence
 // tolerance above untouched. An all-<pending> spec that resolves no code file
 // has no verifiable object either: every item judgment is already a mechanical
-// MISMATCH and the quality lens has nothing to read, so the plan is rejected
+// MISMATCH and the spec has no verifiable object, so the plan is rejected
 // here rather than executed for a predetermined result.
 func (d *Derivation) codeSurfaces(specContent string) ([]Surface, error) {
 	repoRoot := d.root
@@ -2383,9 +2303,8 @@ func (d *Derivation) codeSurfaces(specContent string) ([]Surface, error) {
 		return nil, fmt.Errorf("declared implementation_surface is not a usable code surface — fix the acceptance items before planning a verify run: %s", specvalidation.FormatSurfaceProblems(problems))
 	}
 	// affects.files declares implementation code too, so a spec document is not
-	// a usable value there either — otherwise the document enters the quality
-	// lens as a code surface and promote rewrites the very path its cache
-	// recorded. Only the field-role rule applies here: a missing affects.files
+	// a usable value there either — otherwise the document enters the verify
+	// code surface and promote rewrites the very path its cache recorded. Only the field-role rule applies here: a missing affects.files
 	// path stays tolerated as a divergence (see the note on codeSurfaces).
 	if problems := specvalidation.CheckAffectsFilesSpecDocuments(repoRoot, specContent); len(problems) > 0 {
 		return nil, fmt.Errorf("declared affects.files is not a usable code surface — fix the acceptance items before planning a verify run: %s", specvalidation.FormatSurfaceProblems(problems))
@@ -2393,7 +2312,7 @@ func (d *Derivation) codeSurfaces(specContent string) ([]Surface, error) {
 	// An item-less spec is already rejected by the promise model. The other
 	// degenerate plan is a spec whose items all still carry the design-first
 	// placeholder: without any resolved code file, every coverage key is either
-	// a predetermined MISMATCH (the item keys) or absent (the quality keys).
+	// a predetermined MISMATCH (the item keys).
 	itemIDs := specvalidation.ExtractAcceptanceItemIDs(specContent)
 	surfaceValues := specvalidation.ExtractImplementationSurfaces(specContent)
 	allPending := len(itemIDs) > 0 && len(surfaceValues) == len(itemIDs)
@@ -2437,7 +2356,7 @@ func (d *Derivation) codeSurfaces(specContent string) ([]Surface, error) {
 			}
 		}
 		if !hasCodeFile {
-			return nil, fmt.Errorf("verify plan has no verifiable object: all %d acceptance items still declare implementation_surface: %s, and no declared code file resolves — backfill each item with its real code path before planning a verify run (framework/spec_writing_guide.md §7); a partially backfilled spec still plans, and verify Step 6 judges each remaining %s item as MISMATCH", len(itemIDs), specvalidation.SurfacePending, specvalidation.SurfacePending)
+			return nil, fmt.Errorf("verify plan has no verifiable object: all %d acceptance items still declare implementation_surface: %s, and no declared code file resolves — backfill each item with its real code path before planning a verify run (framework/spec_writing_guide.md §7); a partially backfilled spec still plans, and verify reports each remaining %s item as MISMATCH", len(itemIDs), specvalidation.SurfacePending, specvalidation.SurfacePending)
 		}
 	}
 	return surfaces, nil

@@ -35,10 +35,7 @@ type gateOutcome struct {
 	ActionableCount    int
 	NeedsDecisionCount int
 	Findings           []gaterun.Finding
-	DeferredFindings   []gaterun.Finding
-	Ownerships         []gaterun.FindingOwnership
 	EffectiveStatus    map[string]string
-	QualityConclusions map[string]string
 	SynthesisDigest    string
 	// BaselineDispositions records how the recovering run disposed the
 	// injected baseline findings; written into GATE_JUDGMENTS for audit.
@@ -247,9 +244,7 @@ func finalizeGateRun(absRoot, runID, now string, stdout io.Writer) error {
 		}
 		body.WriteString(strings.TrimRight(rep.text, "\n"))
 	}
-	retainedFindings := make([]gaterun.Finding, 0, len(outcome.Findings)+len(outcome.DeferredFindings))
-	retainedFindings = append(retainedFindings, outcome.Findings...)
-	retainedFindings = append(retainedFindings, outcome.DeferredFindings...)
+	retainedFindings := append([]gaterun.Finding(nil), outcome.Findings...)
 	retainedDetails, err := retainedFindingDetails(reports, retainedFindings)
 	if err != nil {
 		return err
@@ -272,7 +267,7 @@ func finalizeGateRun(absRoot, runID, now string, stdout io.Writer) error {
 	// The synthesis's supplied-evidence pins are only load-bearing when the
 	// final synthesis is a real conclusion of this run: an accepted cross
 	// session produced relationship verdicts, dispositions, findings or a
-	// final quality assessment. Without one, the supplied evidence is
+	// final synthesis. Without one, the supplied evidence is
 	// background reading and pinning it would make a change un-actionable.
 	// Only verify reuse is conclusion-bound; a validate cache is judged by its
 	// whole-file list, so it writes no synthesis pins.
@@ -321,7 +316,6 @@ func finalizeGateRun(absRoot, runID, now string, stdout io.Writer) error {
 		FilePresence:         validateFilePresence(absRoot, run),
 		SynthesisDigest:      outcome.SynthesisDigest,
 		SynthesisEvidence:    synthesisPins,
-		DeferredFindings:     outcome.DeferredFindings,
 		BaselineDispositions: outcome.BaselineDispositions,
 	})
 	if err != nil {
@@ -509,9 +503,6 @@ func finalizeGateRun(absRoot, runID, now string, stdout io.Writer) error {
 		if err := validationcache.WritePromiseStateFile(promiseStatePath, *promiseState); err != nil {
 			return fmt.Errorf("%v — the cache at %s was written and is valid, but the promise state could not be recorded; re-run gate-finalize --run %s", err, relToRepo(absRoot, writtenPath), run.RunID)
 		}
-	}
-	if err := updateDeferredLedger(absRoot, run, outcome); err != nil {
-		return fmt.Errorf("%v — the cache at %s was written and is valid, but the deferred-findings ledger could not be updated; re-run gate-finalize --run %s", err, relToRepo(absRoot, writtenPath), run.RunID)
 	}
 	// Storage collection rides the same transaction as cache publication:
 	// the just-published cache defines the live-reference set this pass
@@ -830,9 +821,8 @@ func crossReport(reports []reportRef) *reportRef {
 }
 
 // runHasBlockingFindings reports whether the run carries a blocking P0/P1
-// finding (or a pending deferral, which the synthesis must dispose). P2/P3
-// advisories do not require a final synthesis for either gate
-// (framework/severity_policy.md §11).
+// finding. P2/P3 advisories do not require a final synthesis for either gate
+// (framework/severity_policy.md §10.2).
 func runHasBlockingFindings(run *gaterun.Run, reports []reportRef) bool {
 	blocking := func(findings []gaterun.Finding) bool {
 		for _, finding := range findings {
@@ -855,14 +845,14 @@ func runHasBlockingFindings(run *gaterun.Run, reports []reportRef) bool {
 			return true
 		}
 	}
-	return len(run.DeferredFindings) > 0
+	return false
 }
 
 // requiresFinalSynthesis reports whether the run must carry an accepted final
 // synthesis before it can finalize. Any assigned relationship requires one.
 // Unit validate and verify also require one for blocking P0/P1 findings;
 // their P2/P3 findings are non-blocking advisories presented directly
-// (framework/severity_policy.md §11), and a moved final-synthesis standard
+// (framework/severity_policy.md §10.2), and a moved final-synthesis standard
 // forces the synthesis too. Rule validate never synthesizes.
 func requiresFinalSynthesis(run *gaterun.Run, hasBlockingFindings bool) bool {
 	if run.TargetKind == gaterun.TargetKindRule {
@@ -877,114 +867,10 @@ func requiresFinalSynthesis(run *gaterun.Run, hasBlockingFindings bool) bool {
 	return hasBlockingFindings
 }
 
-// updateDeferredLedger synchronizes the repository's deferred-findings ledger
-// with one finalized verify run. It (1) consumes the owner-side entries the run
-// disposed — every pending deferral loaded at plan time is an input finding the
-// final synthesis must dispose — and (2) supersedes this unit's own older
-// deferrals for files the run re-reviewed, then (3) records this run's new
-// deferrals. The write is idempotent: a retried finalize re-applies the same
-// removals and upserts the same entries by finding id.
-func updateDeferredLedger(absRoot string, run *gaterun.Run, outcome *gateOutcome) error {
-	if run.Gate != gaterun.GateVerify || run.TargetKind != gaterun.TargetKindUnit {
-		return nil
-	}
-	ledger, err := validationcache.ReadDeferredLedger(absRoot)
-	if err != nil {
-		return err
-	}
-	current := map[string]bool{}
-	for _, ck := range run.Coverage {
-		for _, key := range run.ReportKeys(ck) {
-			current[key] = true
-		}
-	}
-	consumed := map[string]bool{}
-	for _, deferred := range run.DeferredFindings {
-		consumed[deferred.Finding.ID] = true
-	}
-	var kept []validationcache.DeferredEntry
-	for _, entry := range ledger.Entries {
-		if entry.OwnerUnit == run.TargetName && consumed[entry.FindingID] {
-			continue
-		}
-		if entry.SourceUnit == run.TargetName && entryCoversCurrent(entry, current) {
-			continue
-		}
-		kept = append(kept, entry)
-	}
-	ownershipByID := map[string]gaterun.FindingOwnership{}
-	for _, ownership := range outcome.Ownerships {
-		ownershipByID[ownership.FindingID] = ownership
-	}
-	for _, finding := range outcome.DeferredFindings {
-		ownership, ok := ownershipByID[finding.ID]
-		if !ok {
-			return fmt.Errorf("deferred finding %q has no ownership record", finding.ID)
-		}
-		entry := validationcache.DeferredEntry{
-			FindingID:    finding.ID,
-			OwnerUnit:    ownership.OwnerUnit,
-			SourceUnit:   run.TargetName,
-			SourceRun:    run.RunID,
-			Severity:     finding.Severity,
-			Resolution:   finding.Resolution,
-			Text:         finding.Text,
-			Detail:       finding.Detail,
-			SourceKey:    finding.SourceKey,
-			AffectedKeys: append([]string(nil), finding.AffectedKeys...),
-			EvidencePath: ownership.EvidencePath,
-			Reason:       ownership.Reason,
-		}
-		replaced := false
-		for i := range kept {
-			if kept[i].FindingID == entry.FindingID {
-				kept[i] = entry
-				replaced = true
-				break
-			}
-		}
-		if !replaced {
-			kept = append(kept, entry)
-		}
-	}
-	if sameDeferredEntries(kept, ledger.Entries) {
-		return nil
-	}
-	return validationcache.WriteDeferredLedger(absRoot, validationcache.DeferredLedger{Entries: kept})
-}
-
-// sameDeferredEntries reports whether two entry slices are equal in order and
-// content — a finalize that changes nothing must not rewrite the ledger.
-func sameDeferredEntries(a, b []validationcache.DeferredEntry) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if !reflect.DeepEqual(a[i], b[i]) {
-			return false
-		}
-	}
-	return true
-}
-
-// entryCoversCurrent reports whether any of the entry's affected keys was
-// re-reviewed by the run (its current coverage report keys).
-func entryCoversCurrent(entry validationcache.DeferredEntry, current map[string]bool) bool {
-	if current[entry.SourceKey] {
-		return true
-	}
-	for _, key := range entry.AffectedKeys {
-		if current[key] {
-			return true
-		}
-	}
-	return false
-}
-
 // retainedFindingDetails returns the renderable block of every terminal
 // retained finding whose canonical detail is not already present in a current
-// session report — a finding carried over from the baseline, deferred by this
-// run's final synthesis, or routed in from another unit's verify run. Every
+// session report — a finding carried over from the baseline or carried through
+// a partial run. Every
 // terminal retained finding keeps its complete block in the human-readable
 // body exactly once; a finding already rendered by a session report is skipped.
 func retainedFindingDetails(reports []reportRef, retained []gaterun.Finding) ([]string, error) {
@@ -1011,7 +897,7 @@ func retainedFindingDetails(reports []reportRef, retained []gaterun.Finding) ([]
 }
 
 func validateConsumedDigests(absRoot string, run *gaterun.Run, spec *gaterun.SessionSpec, state *gaterun.SessionState, states []*gaterun.SessionState) error {
-	if spec.Kind != gaterun.SessionKindCross && spec.Kind != gaterun.SessionKindDesign {
+	if spec.Kind != gaterun.SessionKindCross {
 		return nil
 	}
 	expected := consumedResultDigests(absRoot, run, spec, states)
@@ -1075,7 +961,7 @@ func deriveGateOutcome(run *gaterun.Run, reports []reportRef) (*gateOutcome, err
 			return nil, err
 		}
 	} else {
-		// A clean run: coverage is closed by alignment/quality sessions and no
+		// A clean run: coverage is closed by alignment sessions and no
 		// final synthesis is required. Every status is derived from the
 		// sessions' verdicts plus the carried baseline statuses, and the
 		// mechanical synthesis digest covers the derived status map.
@@ -1167,7 +1053,7 @@ func deriveGateOutcome(run *gaterun.Run, reports []reportRef) (*gateOutcome, err
 		return nil, errors.New("rule validate grades findings P0/P1 only; P2/P3 adjudication belongs to unit validate")
 	}
 	// P2/P3 findings are non-blocking advisories for unit validate
-	// (framework/severity_policy.md §11): they are counted and recorded, and
+	// (framework/severity_policy.md §10.2): they are counted and recorded, and
 	// they never drive Result or blocking.
 	return out, nil
 }
@@ -1223,7 +1109,7 @@ func mergeBaselineFindings(run *gaterun.Run, reports []reportRef, out *gateOutco
 // status the cache records.
 func statusForVerdict(verdict string) string {
 	switch verdict {
-	case "FAIL", "MISMATCH", "unacceptable":
+	case "FAIL", "MISMATCH":
 		return "fail"
 	default:
 		return "pass"
@@ -1301,19 +1187,10 @@ func deriveCrossOutcome(run *gaterun.Run, reports []reportRef, cross *reportRef,
 	if err != nil {
 		return fmt.Errorf("gate-finalize rejected invalid cross synthesis: %w", err)
 	}
-	if len(cross.result.Ownerships) > 0 && run.Gate != gaterun.GateVerify {
-		return fmt.Errorf("gate-finalize rejected invalid ownership synthesis: ownership records belong to unit verify — the %s gate has no ownership dimension", run.Gate)
-	}
-	retained, err = applyOwnerships(retained, cross.result.Ownerships)
-	if err != nil {
-		return fmt.Errorf("gate-finalize rejected invalid ownership synthesis: %w", err)
-	}
-	out.Findings, out.DeferredFindings = splitDeferred(retained, run.TargetName)
-	out.Ownerships = cross.result.Ownerships
+	out.Findings = retained
 	for key, status := range cross.result.EffectiveStatus {
 		out.EffectiveStatus[key] = status
 	}
-	out.QualityConclusions = cross.result.QualityConclusions
 	out.SynthesisDigest = cross.result.ReportDigest
 	return nil
 }
@@ -1421,7 +1298,7 @@ func validateGroupTouchesPromise(run *gaterun.Run, ck gaterun.CoverageKey, chang
 }
 
 // verifyCoverageTouchesPromise reports whether a verify alignment conclusion
-// depends on one of the changed provider promises. Quality-lens conclusions
+// depends on one of the changed provider promises. Verify conclusions
 // do not pin provider contracts.
 func verifyCoverageTouchesPromise(absRoot string, run *gaterun.Run, ck gaterun.CoverageKey, changed map[string]bool, specText *string, specLoaded *bool) bool {
 	switch ck.Kind {
@@ -1676,16 +1553,7 @@ func assembleEntries(absRoot string, run *gaterun.Run) ([]validationcache.FileEn
 			if carried[key] {
 				continue
 			}
-			ref := gaterun.TargetMainFile(run)
-			if ck.Kind == gaterun.SessionKindCode {
-				// A public check's artifact is its own file: the check key is
-				// `code:<file>` and the coverage key carries the file path.
-				ref = ck.File
-				if ref == "" {
-					ref = strings.TrimPrefix(key, "code:")
-				}
-			}
-			if err := attach(ref, key, run.LensForReportKey(key)); err != nil {
+			if err := attach(gaterun.TargetMainFile(run), key, run.LensForReportKey(key)); err != nil {
 				return nil, err
 			}
 		}
@@ -1777,7 +1645,7 @@ func applyFailureStatuses(run *gaterun.Run, status map[string]string, entries []
 }
 
 // sortCheckKeys orders check keys numerically first (validate "1"-"10"), then
-// lexically (verify item ids, quality file paths, "cross").
+// lexically (verify item ids, unit ids, "cross").
 func sortCheckKeys(keys []string) {
 	sort.Slice(keys, func(i, j int) bool {
 		ni, ei := strconv.Atoi(keys[i])
@@ -1885,11 +1753,6 @@ func publishUnitJudgments(root string, run *gaterun.Run, reports []reportRef, ou
 		}
 	}
 	for _, ck := range coverage {
-		// Public observations are independent facts, published at acceptance.
-		// Unit-specific synthesis must not rewrite them.
-		if ck.Kind == gaterun.SessionKindCode {
-			continue
-		}
 		if skip[ck.Key] {
 			// A salvaged run publishes no judgment record for a key whose
 			// evidence basis the drift invalidated: the record could only pin
@@ -1947,15 +1810,7 @@ func publishUnitJudgments(root string, run *gaterun.Run, reports []reportRef, ou
 			// original item was ALIGNED or was carried without re-execution.
 			report += "\n\nFinal synthesis:\n" + cross.text
 		}
-		var refs []judgments.Binding
-		if ck.Kind == gaterun.SessionKindDesign {
-			public, ok := run.Records["code:"+ck.File]
-			if !ok {
-				return fmt.Errorf("no public record for %s", ck.File)
-			}
-			refs = append(refs, public)
-		}
-		ref, err := gaterun.SaveJudgment(root, run, ck, &canonical, report, refs, carriedUnitRows)
+		ref, err := gaterun.SaveJudgment(root, run, ck, &canonical, report, nil, carriedUnitRows)
 		if err != nil {
 			return err
 		}
@@ -1974,12 +1829,6 @@ func keyJudgmentResult(ck gaterun.CoverageKey, original *gaterun.SessionResult) 
 	status, ok := original.EffectiveStatus[ck.Key]
 	if !ok {
 		status = statusForVerdict(verdict)
-	}
-	if ck.Kind != gaterun.SessionKindCode {
-		// A design record documents dispositions, not the public facts — the
-		// facts live in the file's public record (a co-batched session's
-		// result carries them, but they must not leak into unit records).
-		result.Observations = nil
 	}
 	result.Verdicts = map[string]string{ck.Key: verdict}
 	result.EffectiveStatus = map[string]string{ck.Key: status}
@@ -2006,8 +1855,6 @@ func finalizedKeyResult(ck gaterun.CoverageKey, original *gaterun.SessionResult,
 		} else if verdict != "CANNOT_DETERMINE" {
 			verdict = "MISMATCH"
 		}
-	} else if conclusion, finalized := outcome.QualityConclusions[ck.Key]; finalized {
-		verdict = conclusion
 	}
 	result.Verdicts = map[string]string{ck.Key: verdict}
 	result.EffectiveStatus = map[string]string{ck.Key: status}

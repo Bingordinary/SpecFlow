@@ -32,7 +32,27 @@ func fixture(t *testing.T) (string, Record) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return root, Record{Version: RecordVersion, Kind: Code, Subject: "contracts.js", Coverage: []string{"code:contracts.js"}, Inputs: []string{"contracts.js"}, Dependencies: []Dependency{{Path: "contracts.js", Hash: hash}}, Protocol: testProtocol(t), Verdict: "FACTS", Result: json.RawMessage(`{"observations":[]}`), Report: "facts", ReportDigest: Digest([]byte("facts")), SourceRun: "20260101-000000-abcdef"}
+	return root, Record{
+		Version:      RecordVersion,
+		Kind:         Unit,
+		Unit:         "auth",
+		Subject:      "auth",
+		Coverage:     []string{"unit:auth"},
+		Inputs:       []string{"contracts.js"},
+		Dependencies: []Dependency{{Path: "contracts.js", Hash: hash}},
+		Rows: []RowPin{{
+			ID:      "decl:promise:auth.core",
+			Kind:    RowKindDeclaration,
+			Verdict: RowMatch,
+			Deps:    []Dependency{{Path: "contracts.js", Hash: hash}},
+		}},
+		Protocol:     testProtocol(t),
+		Verdict:      "ALIGNED",
+		Result:       json.RawMessage(`{"effective_status":{"unit:auth":"pass"}}`),
+		Report:       "aligned",
+		ReportDigest: Digest([]byte("aligned")),
+		SourceRun:    "20260101-000000-abcdef",
+	}
 }
 func TestConcurrentImmutablePublication(t *testing.T) {
 	root, r := fixture(t)
@@ -78,13 +98,12 @@ func TestWholeFileChangeAndTransitiveInvalidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	design := r
-	design.Kind = Design
-	design.Unit = "auth"
-	design.Subject = "contracts.js"
-	design.References = []Binding{{Reference: public, Layer: "candidate"}}
-	design.SourceRun = "20260101-000001-abcdef"
-	ref, err := Save(root, design)
+	dependent := r
+	dependent.Unit = "auth"
+	dependent.Subject = "auth"
+	dependent.References = []Binding{{Reference: public, Layer: "candidate"}}
+	dependent.SourceRun = "20260101-000001-abcdef"
+	ref, err := Save(root, dependent)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,16 +164,24 @@ func TestStableBindingResolvesPromisePinsInStableScope(t *testing.T) {
 	// A candidate-run record promoted into a stable confirmation: the record
 	// keeps the candidate-era Scope, while the stable binding must resolve the
 	// published stable provider.
+	promiseDep := Dependency{Promise: "auth.login_api", Fingerprint: fingerprint, Scope: specvalidation.PromiseScopeAll}
 	r := Record{
 		Version:      RecordVersion,
-		Kind:         Code,
-		Subject:      "contracts.js",
-		Coverage:     []string{"item:web:web.session"},
+		Kind:         Unit,
+		Unit:         "web",
+		Subject:      "web",
+		Coverage:     []string{"unit:web"},
 		Inputs:       []string{"contracts.js"},
-		Dependencies: []Dependency{{Promise: "auth.login_api", Fingerprint: fingerprint, Scope: specvalidation.PromiseScopeAll}},
+		Dependencies: []Dependency{promiseDep},
+		Rows: []RowPin{{
+			ID:      "decl:promise:web.session",
+			Kind:    RowKindDeclaration,
+			Verdict: RowMatch,
+			Deps:    []Dependency{promiseDep},
+		}},
 		Protocol:     testProtocol(t),
 		Verdict:      "ALIGNED",
-		Result:       json.RawMessage(`{"effective_status":{"item:web:web.session":"pass"}}`),
+		Result:       json.RawMessage(`{"effective_status":{"unit:web":"pass"}}`),
 		Report:       "aligned",
 		ReportDigest: Digest([]byte("aligned")),
 		SourceRun:    "20260101-000000-abcdef",
@@ -225,11 +252,11 @@ func TestProtocolInstalledContentInvalidatesRecords(t *testing.T) {
 		}
 	}
 	writeStandard("A judgment stands.", "Fixture.")
-	codeProtocol, perr := VerifySessionFingerprint(root, ProtocolSessionCode)
+	unitProtocol, perr := VerifySessionFingerprint(root, ProtocolSessionUnit)
 	if perr != nil {
 		t.Fatal(perr)
 	}
-	r.Protocol = codeProtocol
+	r.Protocol = unitProtocol
 	ref, err := Save(root, r)
 	if err != nil {
 		t.Fatal(err)
@@ -266,6 +293,7 @@ func TestCurrentItemDecisionChecksCanonicalFindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.Kind, r.Unit, r.Subject, r.Verdict = Item, "auth", "auth.core", "MISMATCH"
+	r.Rows = nil
 	r.SpecContext, err = SpecContext(root, "auth", "stable")
 	if err != nil {
 		t.Fatal(err)
@@ -322,6 +350,7 @@ func TestCurrentItemDecisionsRemainSeparateAcrossSpecContexts(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.Kind, r.Unit, r.Subject, r.Verdict = Item, "auth", "auth.core", "ALIGNED"
+	r.Rows = nil
 	r.Result = json.RawMessage(`{"effective_status":{"item:auth:auth.core":"pass"}}`)
 	var err error
 	r.SpecContext, err = SpecContext(root, "auth", "stable")
@@ -380,6 +409,7 @@ func TestBoundStableContextCannotBypassItsCurrentDecision(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.Kind, r.Unit, r.Subject, r.Verdict = Item, "auth", "auth.core", "ALIGNED"
+	r.Rows = nil
 	r.Result = json.RawMessage(`{"effective_status":{"item:auth:auth.core":"pass"}}`)
 	var err error
 	r.SpecContext, err = SpecContext(root, "auth", "stable")

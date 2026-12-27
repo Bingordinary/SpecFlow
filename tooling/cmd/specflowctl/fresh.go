@@ -215,7 +215,7 @@ func writeCandidateFreshSection(stdout io.Writer, absRoot string) error {
 // writeStableFreshSection reports the confirmation and drift state of every
 // stable target. Stable targets have no promote gate — the report shows the
 // two confirmation states (validate: dependencies/rules, verify: code
-// alignment and quality) plus the baseline drift comparison
+// behavioral alignment) plus the baseline drift comparison
 // (OK / CHANGED / MISSING).
 func writeStableFreshSection(stdout io.Writer, absRoot string) error {
 	unitNames, err := stableUnitNames(absRoot)
@@ -559,7 +559,6 @@ func writeUnitFreshDetail(stdout io.Writer, absRoot, unitName string) error {
 	if advice := gateAdvice("verify", "unit", absRoot, unitName, vfStatus, vfRepair, vfFailure); advice != "" {
 		fmt.Fprintf(stdout, "  %s\n", advice)
 	}
-	writeDeferredFindingsNote(stdout, absRoot, unitName)
 
 	aStatus, aDetail := checkEvidenceGate(absRoot, unitName)
 	if aStatus != gateOK {
@@ -709,7 +708,6 @@ func writeUnitStableFreshDetail(stdout io.Writer, absRoot, unitName string) erro
 	if advice := gateAdvice("verify", "unit", absRoot, unitName, vfStatus, vfRepair, vfFailure); advice != "" {
 		fmt.Fprintf(stdout, "  %s\n", advice)
 	}
-	writeDeferredFindingsNote(stdout, absRoot, unitName)
 
 	promiseReport, promiseErr := computePromiseState(absRoot, unitName, "stable")
 	if promiseErr != nil {
@@ -823,7 +821,7 @@ func checkStableUnitGate(derivation *gaterun.Derivation, repoRoot, unitName, com
 		// No compatibility: a stable confirmation cache must carry per-check
 		// evidence; a cache without `checks` is invalid. When the stable
 		// spec's coverage can be derived, its expected keys must be present.
-		result, err = checkStableUnitVerifyMerged(derivation, repoRoot, unitName)
+		result, err = checkStableUnitVerifyCoverage(derivation, repoRoot, unitName)
 	default:
 		return gateStale, fmt.Sprintf("unknown gate %q", command), false, false
 	}
@@ -843,26 +841,6 @@ func checkStableRuleGate(repoRoot, ruleID string) (gateStatus, string, bool, boo
 	return classifyGate(result), result.Reason, result.RepairOnly, result.FailureRecord
 }
 
-// writeDeferredFindingsNote reports the unit's pending deferred findings —
-// verify findings another unit's final synthesis routed here by recorded
-// ownership. The next verify of this unit (either layer) disposes them; a
-// malformed ledger is reported instead of silently ignored.
-func writeDeferredFindingsNote(stdout io.Writer, repoRoot, unitName string) {
-	ledger, err := validationcache.ReadDeferredLedger(repoRoot)
-	if err != nil {
-		fmt.Fprintf(stdout, "  Note: %v\n", err)
-		return
-	}
-	pending := ledger.PendingForUnit(unitName)
-	if len(pending) == 0 {
-		return
-	}
-	fmt.Fprintf(stdout, "  Note: %d deferred finding(s) pending from other units — the next verify@%s disposes them:\n", len(pending), unitName)
-	for _, entry := range pending {
-		fmt.Fprintf(stdout, "    [%s] %s — from %s run %s: %s\n", entry.Severity, entry.FindingID, entry.SourceUnit, entry.SourceRun, entry.Text)
-	}
-}
-
 // checkUnitGate classifies one of the unit gates (validate/verify) and
 // returns the promote-identical reason text.
 func checkUnitGate(derivation *gaterun.Derivation, repoRoot, unitName, command string) (gateStatus, string, bool, bool) {
@@ -874,10 +852,10 @@ func checkUnitGate(derivation *gaterun.Derivation, repoRoot, unitName, command s
 	case "validate":
 		result, err = validationcache.CheckValidate(repoRoot, unitName)
 	case "verify":
-		// Use the same merged verify check promote runs, so a fresh report and
-		// a promote run never disagree: the verify cache must cover both the
-		// alignment and quality lenses.
-		result, err = checkUnitVerifyMerged(derivation, repoRoot, unitName, "candidate")
+		// Use the same verify cache check promote runs, so a fresh report and
+		// a promote run never disagree: the verify cache must cover the expected
+		// behavioral-alignment checks.
+		result, err = checkUnitVerifyCoverage(derivation, repoRoot, unitName, "candidate")
 	default:
 		return gateStale, fmt.Sprintf("unknown gate %q", command), false, false
 	}
@@ -887,14 +865,14 @@ func checkUnitGate(derivation *gaterun.Derivation, repoRoot, unitName, command s
 	return classifyGate(result), result.Reason, result.RepairOnly, result.FailureRecord
 }
 
-// checkUnitVerifyMerged applies the merged-cache promote requirement: the
+// checkUnitVerifyCoverage applies the verify-cache promote requirement: the
 // verify cache must exist, be full mode, not block, be dependency-fresh, and
-// cover every alignment key and every quality key of the current target. The
+// cover every expected behavioral-alignment key of the current target. The
 // expected keys are derived lazily — a missing or stale cache is classified
 // without deriving them — and the derivation re-uses gate-plan's resolution
 // (ExpectedChecks), so promote, fresh and the planner never disagree.
-func checkUnitVerifyMerged(derivation *gaterun.Derivation, repoRoot, unitName, target string) (validationcache.CheckResult, error) {
-	return validationcache.CheckVerifyMerged(repoRoot, unitName, target, func() ([]validationcache.ExpectedCheck, error) {
+func checkUnitVerifyCoverage(derivation *gaterun.Derivation, repoRoot, unitName, target string) (validationcache.CheckResult, error) {
+	return validationcache.CheckVerifyCoverage(repoRoot, unitName, target, func() ([]validationcache.ExpectedCheck, error) {
 		expected, err := derivation.ExpectedChecks(unitName, target)
 		if err != nil {
 			// Coverage cannot be derived (e.g. the spec is missing). The
@@ -907,14 +885,14 @@ func checkUnitVerifyMerged(derivation *gaterun.Derivation, repoRoot, unitName, t
 	}, false)
 }
 
-// checkStableUnitVerifyMerged applies the no-compatibility requirement to a
+// checkStableUnitVerifyCoverage applies the no-compatibility requirement to a
 // stable-layer confirmation cache: the cache must carry per-check evidence
 // (a cache without `checks` is invalid), and when the stable spec's
-// coverage can be derived its expected keys must be present. The both-lens
-// requirement is the promote requirement and does not apply to a stable
+// coverage can be derived its expected keys must be present. The full-coverage
+// key requirement is the promote requirement and does not apply to a stable
 // confirmation.
-func checkStableUnitVerifyMerged(derivation *gaterun.Derivation, repoRoot, unitName string) (validationcache.CheckResult, error) {
-	return validationcache.CheckVerifyMerged(repoRoot, unitName, "stable", func() ([]validationcache.ExpectedCheck, error) {
+func checkStableUnitVerifyCoverage(derivation *gaterun.Derivation, repoRoot, unitName string) (validationcache.CheckResult, error) {
+	return validationcache.CheckVerifyCoverage(repoRoot, unitName, "stable", func() ([]validationcache.ExpectedCheck, error) {
 		expected, err := derivation.ExpectedChecks(unitName, "stable")
 		if err != nil {
 			return nil, fmt.Errorf("cannot derive stable verify checks: %w", err)

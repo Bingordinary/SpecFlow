@@ -22,9 +22,6 @@ func TestSlotEncodesEachKind(t *testing.T) {
 		context string
 		want    string
 	}{
-		{"public code", Code, "", "contracts/runtime.go", "", protocol + "/code/_/contracts/runtime.go/_"},
-		{"unit design", Design, "eval", "eval/api/serve.go", "", protocol + "/design/eval/eval/api/serve.go/_"},
-		{"architecture", Architecture, "eval", "eval", "", protocol + "/architecture/eval/_/_"},
 		{"unit scan", Unit, "eval", "eval", "", protocol + "/unit/eval/_/_"},
 		{"item", Item, "eval", "eval.chat_attachments", context, protocol + "/item/eval/" + ItemSubjectKey("eval.chat_attachments") + "/" + context},
 	}
@@ -49,14 +46,11 @@ func TestSlotRejectsUnsafeOrIncompleteParts(t *testing.T) {
 		subject  string
 		context  string
 	}{
-		{"traversal protocol", "..", Code, "", "a.go", ""},
+		{"traversal protocol", "..", Unit, "", "a.go", ""},
 		{"unknown kind", protocol, "verdict", "", "a.go", ""},
-		{"traversal in subject", protocol, Code, "", "../outside.go", ""},
-		{"absolute subject", protocol, Code, "", "/etc/passwd", ""},
-		{"dot subject", protocol, Code, "", ".", ""},
-		{"separator in unit", protocol, Design, "eval/other", "a.go", ""},
-		{"traversal unit", protocol, Design, "..", "a.go", ""},
-		{"empty subject for code", protocol, Code, "", "  ", ""},
+		{"separator in unit", protocol, Unit, "eval/other", "a.go", ""},
+		{"traversal unit", protocol, Unit, "..", "a.go", ""},
+		{"empty item subject", protocol, Item, "eval", "  ", ""},
 		{"non-fingerprint context", protocol, Item, "eval", "eval.item", "not-a-context"},
 	}
 	for _, tc := range cases {
@@ -71,12 +65,12 @@ func TestSlotRejectsUnsafeOrIncompleteParts(t *testing.T) {
 // under a key it does not claim.
 func TestSlotIsDerivedFromTheRecord(t *testing.T) {
 	protocol := testProtocolFingerprint(t)
-	r := &Record{Protocol: protocol, Kind: Design, Unit: "eval", Subject: "eval/api/serve.go"}
-	got, err := SlotOf(r)
+	unit := &Record{Protocol: protocol, Kind: Unit, Unit: "eval", Subject: "eval"}
+	got, err := SlotOf(unit)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := Slot(protocol, Design, "eval", "eval/api/serve.go", "")
+	want, err := Slot(protocol, Unit, "eval", "eval", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,11 +96,11 @@ func TestSlotIsDerivedFromTheRecord(t *testing.T) {
 // compute the same directory without reading the store.
 func TestSlotIsStableForTheSameKey(t *testing.T) {
 	protocol := testProtocolFingerprint(t)
-	first, err := Slot(protocol, Code, "", "eval/api/serve.go", "")
+	first, err := Slot(protocol, Unit, "eval", "eval", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := Slot(protocol, Code, "", "eval/api/serve.go", "")
+	second, err := Slot(protocol, Unit, "eval", "eval", "")
 	if err != nil {
 		t.Fatal(err)
 	}

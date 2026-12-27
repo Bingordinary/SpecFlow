@@ -141,12 +141,6 @@ func submitGateSession(absRoot, runID, sessionID string, keys []string, reportPa
 	if err := terminalSessionStateError(sessionID, state, keys); err != nil {
 		return err
 	}
-	// Only a live assignment may take the shared tasks: every terminal state
-	// returns above, before the task claim, so a refused batch can never
-	// re-claim the tasks its split must take over.
-	if err := gaterun.ClaimShared(absRoot, run, keys); err != nil {
-		return reject(gaterun.RejectionKindInput, err.Error())
-	}
 	for _, dep := range spec.DependsOn {
 		depState, derr := gaterun.LoadSessionState(absRoot, run, dep)
 		if derr != nil {
@@ -185,18 +179,10 @@ func submitGateSession(absRoot, runID, sessionID string, keys []string, reportPa
 			RejectionReason: detail,
 			ResultDigest:    digest,
 		})
-		// The session is terminal and never publishes its public tasks, so the
-		// claim it holds must end with it; otherwise the documented in-run split
-		// cannot mission those keys again. Release before recording the session,
-		// so a failed write leaves the assignment recoverable (a claim-less
-		// pending session can be claimed again), never the reverse.
-		if relErr := gaterun.ReleaseShared(absRoot, run, keys); relErr != nil {
-			return relErr
-		}
 		if saveErr := gaterun.SaveSessionState(absRoot, run, state); saveErr != nil {
 			return saveErr
 		}
-		return fmt.Errorf("gate-submit: session %q declared it is over capacity (%s) — split these keys into smaller sessions of the same lens and mission each; this assignment is terminal: %s", sessionID, detail, gateList(keys))
+		return fmt.Errorf("gate-submit: session %q declared it is over capacity (%s) — split these keys into smaller sessions of the same report kind and mission each; this assignment is terminal: %s", sessionID, detail, gateList(keys))
 	}
 	body, decisions, err := run.ClauseReport(absRoot, spec, report)
 	if err != nil {
@@ -209,10 +195,6 @@ func submitGateSession(absRoot, runID, sessionID string, keys []string, reportPa
 	parsed, perr := parseSessionReport(absRoot, run, spec, body)
 	if perr != nil {
 		return reject(rejectionKindFor(perr), perr.Error())
-	}
-	normalizeDeclaredPaths(absRoot, parsed)
-	if derr := validateReviewDependencies(absRoot, run, spec, parsed); derr != nil {
-		return reject(rejectionKindFor(derr), derr.Error())
 	}
 	if derr := validateSessionSemantics(absRoot, run, spec, parsed, body); derr != nil {
 		return reject(rejectionKindFor(derr), derr.Error())
@@ -298,7 +280,7 @@ func terminalSessionStateError(sessionID string, state *gaterun.SessionState, ke
 	case gaterun.SessionNotRequired:
 		return fmt.Errorf("session %q is not_required (terminal) — it accepts no submissions; plan a new run if the result must change", sessionID)
 	case gaterun.SessionOverCapacity:
-		return fmt.Errorf("session %q is over_capacity (terminal) — its assigned batch must be split into smaller sessions of the same lens, not re-submitted: %s", sessionID, gateList(keys))
+		return fmt.Errorf("session %q is over_capacity (terminal) — its assigned batch must be split into smaller sessions of the same report kind, not re-submitted: %s", sessionID, gateList(keys))
 	}
 	return nil
 }
@@ -319,17 +301,6 @@ func overCapacityDeclaration(report string) (string, bool) {
 		return strings.TrimSpace(first), true
 	}
 	return "", true
-}
-
-// normalizeDeclaredPaths rewrites every parsed declaration path — ownership
-// evidence — to its canonical repo-relative spelling before validation and
-// persistence, so the run snapshot and the stored session result speak one
-// path form (see framework/validation_cache.md §Format: `./` prefixes,
-// absolute paths, and platform separators in a recorded path are equivalent).
-func normalizeDeclaredPaths(absRoot string, parsed *parsedReport) {
-	for i := range parsed.Ownerships {
-		parsed.Ownerships[i].EvidencePath = gaterun.CanonicalDeclPath(absRoot, parsed.Ownerships[i].EvidencePath)
-	}
 }
 
 // checkBaselineDispositions validates a validate check session's dispositions
@@ -369,9 +340,6 @@ func checkBaselineDispositions(run *gaterun.Run, spec *gaterun.SessionSpec, pars
 }
 
 func validateSessionSemantics(absRoot string, run *gaterun.Run, spec *gaterun.SessionSpec, parsed *parsedReport, report string) error {
-	if len(parsed.Ownerships) > 0 && spec.Kind != gaterun.SessionKindCross {
-		return errors.New("ownership records belong to the final synthesis")
-	}
 	switch spec.Kind {
 	case gaterun.SessionKindItem:
 		// A verify session authors its own alignment verdicts and, for each
@@ -418,7 +386,7 @@ func validateSessionSemantics(absRoot string, run *gaterun.Run, spec *gaterun.Se
 		if run.Gate == gaterun.GateValidate && run.TargetKind == gaterun.TargetKindUnit {
 			for _, finding := range parsed.Findings {
 				if finding.Severity == "P3" && !factAnchorRe.MatchString(finding.Detail) {
-					return fmt.Errorf("validate P3 finding [%s] %s carries no non-empty fact_anchor detail line (framework/severity_policy.md §10/§11.3)", finding.Severity, finding.Text)
+					return fmt.Errorf("validate P3 finding [%s] %s carries no non-empty fact_anchor detail line (framework/severity_policy.md §10.2)", finding.Severity, finding.Text)
 				}
 			}
 		}
@@ -443,26 +411,6 @@ func validateSessionSemantics(absRoot string, run *gaterun.Run, spec *gaterun.Se
 				return fmt.Errorf("validate check %q verdict must match its own P0/P1 findings", key)
 			}
 		}
-	case gaterun.SessionKindDesign, gaterun.SessionKindArchitecture:
-		// The conclusion mapping is mechanical for its P0/P1 half: the
-		// conclusion, the gate_findings entries, and the report's P0/P1
-		// findings must agree (see framework/unit_verify_checklist.md
-		// §Output Format). The P2/P3/none distinction stays
-		// author-declared — it has no machine carrier.
-		for key, verdict := range parsed.Verdicts {
-			var findings []gaterun.Finding
-			for _, finding := range parsed.Findings {
-				if finding.SourceKey == key {
-					findings = append(findings, finding)
-				}
-			}
-			unacceptable := verdict == "unacceptable"
-			blocking := blockingFindingCount(findings) > 0
-			gateBlocking := gateFindingsDeclareBlocking(parsed.FileGateFindings[key])
-			if unacceptable != blocking || unacceptable != gateBlocking {
-				return fmt.Errorf("quality file %q conclusion, gate_findings, and its own P0/P1 findings must agree", key)
-			}
-		}
 	case gaterun.SessionKindCross:
 		return validateCrossSynthesis(absRoot, run, spec, parsed)
 	}
@@ -472,7 +420,7 @@ func validateSessionSemantics(absRoot string, run *gaterun.Run, spec *gaterun.Se
 // expectedLogicalKeys lists a cross run's non-cross logical keys in sorted
 // order. A rejected cross finding names them so the reviewer sees the accepted
 // spellings — the run's report keys (validate check numbers; verify coverage
-// keys such as item:<unit>:<item> or code:<file>) and relationship:<name> keys
+// keys such as item:<unit>:<item> or unit:<unit>) and relationship:<name> keys
 // — instead of having to guess or read tooling source.
 func expectedLogicalKeys(status map[string]bool) []string {
 	keys := make([]string, 0, len(status))
@@ -512,9 +460,6 @@ func validateCrossSynthesis(absRoot string, run *gaterun.Run, spec *gaterun.Sess
 	for _, result := range run.CarriedResults {
 		inputFindings = append(inputFindings, resultFindings(&result)...)
 	}
-	for _, deferred := range run.DeferredFindings {
-		inputFindings = append(inputFindings, deferred.Finding)
-	}
 	// A `not fixed` baseline disposition is blocking material the final
 	// synthesis never sees — the finding keeps its baseline grade and bypasses
 	// re-disposition — but its check keys must still derive `fail`, or the
@@ -549,36 +494,8 @@ func validateCrossSynthesis(absRoot string, run *gaterun.Run, spec *gaterun.Sess
 			return fmt.Errorf("new cross finding %q must name at least one affected non-cross logical key", finding.ID)
 		}
 	}
-	retained, err = validateOwnerships(absRoot, run, spec, parsed, retained)
-	if err != nil {
-		return err
-	}
 	if err := validateCrossItemFindingLinks(run.Gate, parsed, retained); err != nil {
 		return err
-	}
-	qualityKeys := map[string]bool{}
-	for key := range expectedStatus {
-		if run.Gate == gaterun.GateVerify && (strings.HasPrefix(key, "design:") || strings.HasPrefix(key, "architecture:")) {
-			qualityKeys[key] = true
-			conclusion, ok := parsed.QualityConclusions[key]
-			if !ok {
-				return fmt.Errorf("cross report is missing Quality conclusion for %q", key)
-			}
-			var findings []gaterun.Finding
-			for _, finding := range retained {
-				if findingKeySet(finding)[key] && gateDriving(finding, run.TargetName) {
-					findings = append(findings, finding)
-				}
-			}
-			if (conclusion == "unacceptable") != (blockingFindingCount(findings) > 0) {
-				return fmt.Errorf("Quality conclusion for %q must agree with its finalized P0/P1 findings", key)
-			}
-		}
-	}
-	for key := range parsed.QualityConclusions {
-		if !qualityKeys[key] {
-			return fmt.Errorf("cross report declares unexpected Quality conclusion for %q", key)
-		}
 	}
 	wantStatus := make(map[string]string, len(expectedStatus))
 	for key := range expectedStatus {
@@ -591,9 +508,7 @@ func validateCrossSynthesis(absRoot string, run *gaterun.Run, spec *gaterun.Sess
 			if !expectedStatus[key] || key == gaterun.CrossKey {
 				return fmt.Errorf("retained finding %q affects invalid logical key %q; name one of the run's logical keys: %s", finding.ID, key, strings.Join(expectedLogicalKeys(expectedStatus), ", "))
 			}
-			if gateDriving(finding, run.TargetName) {
-				wantStatus[key] = "fail"
-			}
+			wantStatus[key] = "fail"
 		}
 	}
 	for key := range baselineNotFixed {
@@ -616,7 +531,7 @@ func validateCrossSynthesis(absRoot string, run *gaterun.Run, spec *gaterun.Sess
 	}
 	var canonicalCrossFindings []gaterun.Finding
 	for _, finding := range retained {
-		if newIDs[finding.ID] && gateDriving(finding, run.TargetName) {
+		if newIDs[finding.ID] {
 			canonicalCrossFindings = append(canonicalCrossFindings, finding)
 		}
 	}
@@ -624,16 +539,16 @@ func validateCrossSynthesis(absRoot string, run *gaterun.Run, spec *gaterun.Sess
 	if crossVerdict == "FAIL" {
 		wantCrossStatus = "fail"
 		if !blockingCross {
-			return errors.New("Cross-check FAIL requires at least one new P0/P1 cross finding owned by this unit or unassigned")
+			return errors.New("Cross-check FAIL requires at least one new P0/P1 cross finding")
 		}
 	}
 	if crossVerdict == "PASS" && blockingCross {
-		return errors.New("Cross-check PASS contradicts a retained gate-driving P0/P1 cross finding")
+		return errors.New("Cross-check PASS contradicts a retained P0/P1 cross finding")
 	}
 
 	// The effective-status map is tool-derived closure over the retained
 	// finding set: the session authors dispositions, new findings,
-	// relationship results and quality conclusions, and the tooling computes
+	// relationship results, and the tooling computes
 	// every status from them. The derived map is stored with the accepted
 	// result, so gate-finalize consumes exactly what was validated here and
 	// an executor-authored status can never reach the cache.
@@ -688,63 +603,6 @@ func validateCrossItemFindingLinks(gate string, parsed *parsedReport, retained [
 	return nil
 }
 
-// validateOwnerships applies the final synthesis's ownership records to the
-// terminal retained findings. Quality-lens findings whose recorded ownership
-// belongs to another unit are the deferrable class. Each record must
-// cite evidence inside the cross session's read refs, covered by a `cross`
-// dependency-scope declaration, and name a unit that exists in the repository
-// — a deferral to a nonexistent unit would route the finding nowhere, so it
-// fails closed here.
-func validateOwnerships(absRoot string, run *gaterun.Run, spec *gaterun.SessionSpec, parsed *parsedReport, findings []gaterun.Finding) ([]gaterun.Finding, error) {
-	if len(parsed.Ownerships) > 0 && run.Gate != gaterun.GateVerify {
-		return nil, fmt.Errorf("ownership records belong to unit verify — the %s gate has no ownership dimension", run.Gate)
-	}
-	canonical, err := applyOwnerships(findings, parsed.Ownerships)
-	if err != nil {
-		return nil, err
-	}
-	findingByID := make(map[string]gaterun.Finding, len(canonical))
-	for _, finding := range canonical {
-		findingByID[finding.ID] = finding
-	}
-	for _, ownership := range parsed.Ownerships {
-		finding := findingByID[ownership.FindingID]
-		keys := findingKeySet(finding)
-		if len(keys) == 0 {
-			return nil, fmt.Errorf("ownership record for finding %q has no coverage key", finding.ID)
-		}
-		if err := ownershipRoutingTarget(run, finding.ID, keys); err != nil {
-			return nil, err
-		}
-		if !run.SessionAllowsDeclaration(absRoot, spec, ownership.EvidencePath) {
-			return nil, fmt.Errorf("ownership record for finding %q cites %q outside session %q's read refs", ownership.FindingID, ownership.EvidencePath, spec.SessionID)
-		}
-		if err := specpaths.ValidateTargetName("unit", ownership.OwnerUnit); err != nil {
-			return nil, fmt.Errorf("ownership record for finding %q: %w", ownership.FindingID, err)
-		}
-		if specpaths.ResolveUnitFile(absRoot, ownership.OwnerUnit) == "" {
-			return nil, fmt.Errorf("ownership record for finding %q names unit %q, which exists in no layer — a deferral must route to a real unit", ownership.FindingID, ownership.OwnerUnit)
-		}
-	}
-	return canonical, nil
-}
-
-// ownershipKeyScope is the shared explanation for findings whose keys cannot
-// be deferred: only quality-lens findings are routable.
-const ownershipKeyScope = "ownership records are quality-lens-only"
-
-// ownershipRoutingTarget classifies a finding's logical keys for ownership
-// routing. A quality finding — every key a quality-lens key — is deferrable;
-// any other key (an item or relationship key) is not.
-func ownershipRoutingTarget(run *gaterun.Run, findingID string, keys map[string]bool) error {
-	for key := range keys {
-		if run.LensForReportKey(key) != gaterun.LensQuality {
-			return fmt.Errorf("%s — finding %q affects non-quality key %q", ownershipKeyScope, findingID, key)
-		}
-	}
-	return nil
-}
-
 func verdictCount(verdicts map[string]string, token string) int {
 	count := 0
 	for _, verdict := range verdicts {
@@ -767,23 +625,18 @@ func blockingFindingCount(findings []gaterun.Finding) int {
 
 func sessionResult(spec *gaterun.SessionSpec, parsed *parsedReport, digest string) *gaterun.SessionResult {
 	return &gaterun.SessionResult{
-		SessionID:               spec.SessionID,
-		Kind:                    spec.Kind,
-		Verdicts:                parsed.Verdicts,
-		Findings:                parsed.Findings,
-		Observations:            parsed.Observations,
-		ObservationDispositions: parsed.ObservationDispositions,
-		EffectiveStatus:         parsed.EffectiveStatus,
-		QualityConclusions:      parsed.QualityConclusions,
-		Dispositions:            parsed.Dispositions,
-		BaselineDispositions:    parsed.BaselineDispositions,
-		Ownerships:              parsed.Ownerships,
-		Analysis:                parsed.Analysis,
-		SpecBasis:               parsed.SpecBasis,
-		CodeBasis:               parsed.CodeBasis,
-		RelationshipConsumed:    parsed.RelationshipConsumed,
-		Rows:                    parsed.Rows,
-		ReportDigest:            digest,
+		SessionID:            spec.SessionID,
+		Kind:                 spec.Kind,
+		Verdicts:             parsed.Verdicts,
+		Findings:             parsed.Findings,
+		EffectiveStatus:      parsed.EffectiveStatus,
+		Dispositions:         parsed.Dispositions,
+		BaselineDispositions: parsed.BaselineDispositions,
+		Analysis:             parsed.Analysis,
+		CodeBasis:            parsed.CodeBasis,
+		RelationshipConsumed: parsed.RelationshipConsumed,
+		Rows:                 parsed.Rows,
+		ReportDigest:         digest,
 	}
 }
 
@@ -855,79 +708,4 @@ func writeGateSubmitUsage(w io.Writer) {
 	fmt.Fprintln(w, "  --keys K1,K2     the coverage keys assigned to this session (required)")
 	fmt.Fprintln(w, "  --report PATH    file holding the session report (required)")
 	fmt.Fprintln(w, "  --repo-root PATH Repository root path (default: .)")
-}
-
-func validateReviewDependencies(root string, run *gaterun.Run, spec *gaterun.SessionSpec, parsed *parsedReport) error {
-	if run.Gate != gaterun.GateVerify {
-		return nil
-	}
-	if spec.Kind == gaterun.SessionKindDesign {
-		observations := map[string]gaterun.Finding{}
-		for _, f := range parsed.Observations {
-			observations[f.ID] = f
-		}
-		for _, key := range spec.CheckKeys {
-			ck := run.CoverageByKey(key)
-			if ck == nil || ck.Kind != gaterun.SessionKindDesign {
-				continue
-			}
-			publicKey := gaterun.DesignPublicKey(*ck)
-			if stringInList(spec.CheckKeys, publicKey) {
-				// Co-batched: this report's own code block supplied the
-				// facts. Re-attribute its observations to this design key so
-				// a retained observation becomes this unit's own finding
-				// rather than the code key's.
-				for id, f := range observations {
-					if f.SourceKey == publicKey {
-						f.SourceKey = key
-						observations[id] = f
-					}
-				}
-				continue
-			}
-			result, err := gaterun.PublicResultForDesignKey(root, run, *ck)
-			if err != nil {
-				return err
-			}
-			for _, f := range result.Observations {
-				f.SourceKey = key
-				observations[f.ID] = f
-			}
-		}
-		// A public observation owns its finding block: the block is published
-		// in the code block (or in the carried public record), and the design
-		// block records the observation once through its disposition. Snapshot
-		// this report's design findings before the retain path appends to them,
-		// so a finding that restates an observation is rejected here instead of
-		// being stored as a second copy of the same defect and left for
-		// synthesis to merge (issue #112).
-		designFindings := append([]gaterun.Finding(nil), parsed.Findings...)
-		seen := map[string]bool{}
-		for _, d := range parsed.ObservationDispositions {
-			f, ok := observations[d.FindingID]
-			if !ok || seen[d.FindingID] || strings.TrimSpace(d.Reason) == "" {
-				return fmt.Errorf("invalid or duplicate public observation disposition %s", d.FindingID)
-			}
-			seen[d.FindingID] = true
-			for _, existing := range designFindings {
-				if existing.SourceKey == f.SourceKey && findingStatement(existing.Text) == findingStatement(f.Text) {
-					return fmt.Errorf("design finding %s restates public observation %s — a design block disposes a public observation and never re-authors its finding block; keep that finding block in the block that published the observation and put only new design findings in the design block", existing.ID, d.FindingID)
-				}
-			}
-			if d.Action == "retained" {
-				// A retained observation is a new finding for this unit.
-				// Continue the report-order counter so its id never reuses
-				// the code block's observation numbers or this session's own
-				// finding numbers.
-				parsed.FindingNumber++
-				f.ID = fmt.Sprintf("%s/%s/F%d", run.RunID, spec.SessionID, parsed.FindingNumber)
-				f.Detail += "\nPublic observation: " + d.FindingID + "\nUnit design reason: " + d.Reason
-				parsed.Findings = append(parsed.Findings, f)
-			}
-		}
-		if len(seen) != len(observations) {
-			return fmt.Errorf("design report must dispose every public observation with unit-specific evidence")
-		}
-	}
-	return nil
 }

@@ -249,10 +249,10 @@ func checkSurfaceAssociations(repoRoot, unitName string) CheckResult {
 	if _, err := SurfaceAudit(repoRoot); err != nil {
 		return CheckResult{Name: name, Status: Fail, Details: err.Error()}
 	}
-	return CheckResult{Name: name, Status: Pass, Details: "file associations are valid; shared agreements are judged by Check 7 step 7"}
+	return CheckResult{Name: name, Status: Pass, Details: "file associations are valid; shared agreements are judged by Check 7"}
 }
 
-// FormatSurfaceAudit displays associations, including confirmed stable designs.
+// FormatSurfaceAudit displays the audited file associations by unit layer.
 func FormatSurfaceAudit(report *SurfaceAuditReport) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Surface associations — %d unit layer(s), %d shared file(s)\n", len(report.Units), len(report.SharedFiles))

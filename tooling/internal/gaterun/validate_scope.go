@@ -279,9 +279,9 @@ func (d *Derivation) selectValidateObjectScope(run *Run, state JudgmentBaseline,
 			return fileExists(filepath.Join(d.root, filepath.FromSlash(path))) != base
 		case ref == "global:graph":
 			return graphStructureChanged
-		case ref == "global:narrative-coherence":
+		case ref == "global:narrative-consistency":
 			return anySectionChanged
-		case ref == "global:goal-means", ref == "global:cross-behavior-interactions":
+		case ref == "global:design-executability":
 			return anyItemOrPromiseChanged || anySectionChanged
 		}
 		return false

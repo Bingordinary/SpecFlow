@@ -15,15 +15,17 @@ func gcRecord(t *testing.T, root, subject, protocol string, refs []judgments.Bin
 	report := "report " + subject
 	ref, err := judgments.Save(root, judgments.Record{
 		Version:      judgments.RecordVersion,
-		Kind:         judgments.Code,
+		Kind:         judgments.Item,
+		Unit:         "auth",
 		Subject:      subject,
-		Coverage:     []string{"code:" + subject},
+		SpecContext:  judgments.Digest([]byte("spec-" + subject)),
+		Coverage:     []string{"item:auth:" + subject},
 		Inputs:       []string{subject},
 		Dependencies: []judgments.Dependency{{Path: subject, Hash: "deadbeef"}},
 		References:   refs,
 		Protocol:     protocol,
-		Verdict:      "FACTS",
-		Result:       json.RawMessage(`{"observations":[]}`),
+		Verdict:      "ALIGNED",
+		Result:       json.RawMessage(`{"verdicts":{}}`),
 		Report:       report,
 		ReportDigest: judgments.Digest([]byte(report)),
 		SourceRun:    "20260101-000000-gctest",
@@ -92,7 +94,7 @@ func writeCacheBaseline(t *testing.T, root string, refs ...judgments.Reference) 
 	t.Helper()
 	records := map[string]judgments.Binding{}
 	for i, ref := range refs {
-		records["code:"+string(rune('a'+i))] = judgments.Binding{Reference: ref, Layer: TargetCandidate, Source: "reused"}
+		records["item:auth:"+string(rune('a'+i))] = judgments.Binding{Reference: ref, Layer: TargetCandidate, Source: "reused"}
 	}
 	payload := mustJSON(t, map[string]any{
 		"schema_version":   1,
@@ -108,7 +110,7 @@ func writeCacheBaseline(t *testing.T, root string, refs ...judgments.Reference) 
 
 func TestCollectJudgmentsRemovesExactlyUnreachableStaleProtocolRecords(t *testing.T) {
 	root := t.TempDir()
-	current := testCodeProtocol(t, root)
+	current := testItemProtocol(t, root)
 	stale := "stale-protocol-fingerprint"
 
 	live := gcRecord(t, root, "live.js", current, nil)
@@ -184,7 +186,7 @@ func TestCollectJudgmentsRemovesExactlyUnreachableStaleProtocolRecords(t *testin
 
 func TestCollectJudgmentsRemovesInvalidationMarkerOfCollectedRecord(t *testing.T) {
 	root := t.TempDir()
-	live := gcRecord(t, root, "live.js", testCodeProtocol(t, root), nil)
+	live := gcRecord(t, root, "live.js", testItemProtocol(t, root), nil)
 	orphan := gcRecord(t, root, "orphan.js", "stale-protocol-fingerprint", nil)
 	writeCacheBaseline(t, root, live)
 	if err := judgments.Invalidate(root, orphan, "contradicted by newer evidence"); err != nil {
@@ -259,7 +261,7 @@ func TestCollectJudgmentsFailsClosedOnDamagedCacheBaseline(t *testing.T) {
 // records on disk.
 func writeRetiredRunState(t *testing.T, root, runID, status string, records map[string]judgments.Binding) {
 	t.Helper()
-	coverage := []CoverageKey{{Key: "code:reused.js", Kind: SessionKindCode, Lens: LensQuality, Task: "task-0001"}}
+	coverage := []CoverageKey{{Key: "item:auth:reused.js", Kind: SessionKindItem, Lens: LensAlignment}}
 	payload := mustJSON(t, map[string]any{
 		"run_id": runID, "schema_version": 1, "protocol": "retired-protocol-fingerprint",
 		"gate": GateVerify, "target_kind": TargetKindUnit, "target_name": "auth",
@@ -289,7 +291,7 @@ func TestCollectJudgmentsProtectsRecordsOfUnlistableOpenRun(t *testing.T) {
 	// listing loader would turn "skipped for display" into "skipped for
 	// liveness" and strand the run state with a dangling reference.
 	writeRetiredRunState(t, root, "20260101-000000-a11d01", StatusOpen, map[string]judgments.Binding{
-		"code:bound.js": {Reference: bound, Layer: TargetCandidate, Source: "executed"},
+		"item:auth:bound.js": {Reference: bound, Layer: TargetCandidate, Source: "executed"},
 	})
 
 	collected, err := CollectJudgments(root)
@@ -304,41 +306,6 @@ func TestCollectJudgmentsProtectsRecordsOfUnlistableOpenRun(t *testing.T) {
 	}
 	if _, err := judgments.Load(root, orphan); err == nil {
 		t.Fatal("orphan survived collection")
-	}
-}
-
-func TestCollectJudgmentsProtectsRecordsReachedThroughOpenRunTasks(t *testing.T) {
-	root := t.TempDir()
-	reached := gcRecord(t, root, "reached.js", "stale-protocol-fingerprint", nil)
-
-	// The open run binds the record only through a shared task file — a
-	// reference path the run.json's records section does not name.
-	run := &Run{
-		RunID: "20260101-000000-cafe02", Gate: GateValidate, TargetKind: TargetKindUnit,
-		TargetName: "auth", Target: TargetCandidate, Status: StatusOpen, Mode: ModeFull,
-		Coverage: []CoverageKey{{Key: "code:reached.js", Kind: SessionKindCode, Task: "task-0001"}},
-	}
-	if err := writeRun(root, run); err != nil {
-		t.Fatal(err)
-	}
-	task := mustJSON(t, sharedTask{ID: "task-0001", Owner: run.RunID, Key: "code:reached.js", Inputs: []string{"reached.js"}, Record: &reached})
-	p := filepath.Join(root, "meta", "gate_runs", "shared", "task-0001.json")
-	if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p, task, 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	collected, err := CollectJudgments(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if collected.Count != 0 {
-		t.Fatalf("collected %+v, want the task-reached record to survive", collected)
-	}
-	if _, err := judgments.Load(root, reached); err != nil {
-		t.Fatalf("record reached through an open run's task file was collected: %v", err)
 	}
 }
 

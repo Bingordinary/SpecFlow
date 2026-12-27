@@ -38,13 +38,13 @@ checks:
     units:
       - kind: section
         level: 2
-        suffix: clarity
+        suffix: consistency
         reads: [section, evidence_sections_for_items_sourced_by_section]
       - kind: evidence
-        suffix: clarity
+        suffix: consistency
         reads: [evidence, structure]
       - kind: global
-        key: global:narrative-coherence
+        key: global:narrative-consistency
         reads: [all_sections, all_items, all_promises, unit]
 
   - id: "2"
@@ -56,10 +56,7 @@ checks:
         suffix: design
         reads: [section, items_sourced_by_section, promises_sourced_by_section, evidence_sections_for_items_sourced_by_section]
       - kind: global
-        key: global:goal-means
-        reads: [all_sections, all_items, all_promises, unit, evidence]
-      - kind: global
-        key: global:cross-behavior-interactions
+        key: global:design-executability
         reads: [all_sections, all_items, all_promises, unit, evidence]
 
   - id: "3"
@@ -96,12 +93,6 @@ checks:
         reads: [item, sources]
       - kind: contradiction
         reads: [item, item, all_promises, sources]
-      - kind: promise
-        suffix: contract
-        reads: [promise, sources]
-      - kind: promise
-        suffix: source
-        reads: [promise, sources]
       - kind: promise
         suffix: coverage
         reads: [promise, items_for_promise]

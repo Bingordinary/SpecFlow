@@ -128,13 +128,12 @@ var grFrameworkFixtureSections = map[string][]struct {
 		{2, "Check 2 — Design soundness"},
 		{2, "Check 3 — Scope integrity"},
 		{2, "Check 4 — Evidence-driven vs design-driven consistency"},
-		{2, "Check 5 — Acceptance coverage & correctness"},
+		{2, "Check 5 — Acceptance coverage & verifiability"},
 		{2, "Check 6 — Affects-source validity"},
 		{2, "Check 7 — Cross-unit consistency"},
 		{2, "Check 8 — Constraint alignment"},
 		{2, "Check 9 — File associations (mechanical)"},
 		{2, "Check 10 — Clarity"},
-		{2, "Extraction re-verification (Check 2 Step 1, Check 5)"},
 		{3, "Severity handling"},
 	},
 	"rule_validate_checklist.md": {
@@ -151,14 +150,9 @@ var grFrameworkFixtureSections = map[string][]struct {
 	"unit_verify_checklist.md": {
 		{2, "Prerequisite — Read all unit files"},
 		{2, "Target-layer applicability"},
-		{2, "Quality Lens Standard"},
-		{4, "Dimension 8: Architectural Design Quality"},
 		{2, "Step 1 — Structural alignment"},
 		{2, "Step 2 — Acceptance alignment"},
-		{2, "Step 3 — Scope accuracy"},
-		{2, "Step 4 — Retirement verification"},
 		{2, "Step 5 — Implementation integrity & surplus detection"},
-		{2, "Step 6 — Stub & Placeholder Scan"},
 		{2, "Step 7 — First-principles divergence analysis"},
 	},
 	"verification_scope.md": {
@@ -267,12 +261,12 @@ func grSessionKeys(run *gaterun.Run, sessionID string) []string {
 	sessionID = strings.TrimPrefix(strings.TrimPrefix(sessionID, "detect:"), "analysis:")
 	if run.Gate == gaterun.GateVerify {
 		for _, ck := range run.Coverage {
-			if ck.Kind == gaterun.SessionKindItem && ck.Item == sessionID || ck.Kind == gaterun.SessionKindDesign && ck.File == sessionID {
+			if ck.Kind == gaterun.SessionKindItem && ck.Item == sessionID {
 				return []string{ck.Key}
 			}
 		}
 		for _, key := range run.CarriedKeys {
-			if key == "item:"+run.TargetName+":"+sessionID || key == "design:"+run.TargetName+":"+sessionID {
+			if key == "item:"+run.TargetName+":"+sessionID {
 				return []string{key}
 			}
 		}
@@ -292,9 +286,6 @@ func grAdaptReport(run *gaterun.Run, report string) string {
 		old := ""
 		if strings.HasPrefix(key, "item:"+run.TargetName+":") {
 			old = strings.TrimPrefix(key, "item:"+run.TargetName+":")
-		}
-		if strings.HasPrefix(key, "design:"+run.TargetName+":") {
-			old = strings.TrimPrefix(key, "design:"+run.TargetName+":")
 		}
 		if old == "" {
 			continue
@@ -403,10 +394,9 @@ func grCompleteFindingDetails(report string) string {
 	return strings.Join(out, "\n")
 }
 
-// grAutoSubmitRemaining covers the coverage keys a fixture does not judge
-// itself: every uncovered quality-lens key and the unit-level alignment scan.
-// Acceptance-item keys stay explicit — a test asserting an item's verdict owns
-// its report.
+// grAutoSubmitRemaining covers the unit-level scan a verify fixture does not
+// judge itself. Acceptance-item keys stay explicit — a test asserting an item's
+// verdict owns its report.
 func grAutoSubmitRemaining(t *testing.T, repoRoot, runID string) {
 	t.Helper()
 	run, err := gaterun.Load(repoRoot, runID)
@@ -417,7 +407,7 @@ func grAutoSubmitRemaining(t *testing.T, repoRoot, runID string) {
 		return
 	}
 	for _, ck := range run.Coverage {
-		if ck.Lens != gaterun.LensQuality && ck.Kind != gaterun.SessionKindUnit {
+		if ck.Kind != gaterun.SessionKindUnit {
 			continue
 		}
 		states, err := gaterun.LoadSessionStates(repoRoot, run)
@@ -431,65 +421,11 @@ func grAutoSubmitRemaining(t *testing.T, repoRoot, runID string) {
 		if _, ok := covered[ck.Key]; ok {
 			continue
 		}
-		report := grDefaultQualityReport(run, ck)
-		if ck.Kind == gaterun.SessionKindUnit {
-			report = grVerifyUnitScanReport(t, repoRoot, run, ck.Key)
-		}
-		path := grWriteFile(t, t.TempDir(), "quality-report.md", report)
+		report := grVerifyUnitScanReport(t, repoRoot, run, ck.Key)
+		path := grWriteFile(t, t.TempDir(), "unit-scan-report.md", report)
 		var stdout, stderr bytes.Buffer
 		if err := runGateSubmit([]string{"--repo-root", repoRoot, "--run", runID, "--session", gaterun.SessionID([]string{ck.Key}), "--keys", gateList([]string{ck.Key}), "--report", path}, &stdout, &stderr); err != nil {
 			t.Fatalf("auto submit %s: %v", ck.Key, err)
-		}
-	}
-}
-func grDefaultQualityReport(run *gaterun.Run, ck gaterun.CoverageKey) string {
-	if ck.Kind == gaterun.SessionKindCode {
-		// Public code checks carry no Dependency scope lines: their whole
-		// public evidence surface is recorded by the tooling.
-		return "File: " + ck.Key + "\nconclusion: FACTS\nfacts: no potential problems in fixture\n"
-	}
-	if ck.Kind == gaterun.SessionKindArchitecture {
-		report := strings.Replace(grQualityArchitecture(ck.Key, "acceptable"), "File:", "Unit:", 1)
-		report += ck.Key + ": " + run.RequiredFiles[0] + ": Description\n"
-		for _, surface := range run.Surfaces {
-			for _, file := range surface.Entries {
-				report += ck.Key + ": " + file.Path + ": all\n"
-			}
-		}
-		return report
-	}
-	return grQualityArchitecture(ck.Key, "acceptable") + ck.Key + ": " + run.RequiredFiles[0] + ": Description\n" + ck.Key + ": " + ck.File + ": all\n"
-}
-func grPreparePublic(t *testing.T, root string, run *gaterun.Run, keys []string) {
-	inBatch := map[string]bool{}
-	for _, key := range keys {
-		inBatch[key] = true
-	}
-	for _, key := range keys {
-		ck := run.CoverageByKey(key)
-		if ck == nil || ck.Kind != gaterun.SessionKindDesign {
-			continue
-		}
-		public := run.CoverageByKey("code:" + ck.File)
-		if public == nil || inBatch[public.Key] {
-			// A co-batched pair supplies its own public record.
-			continue
-		}
-		states, err := gaterun.LoadSessionStates(root, run)
-		if err != nil {
-			t.Fatal(err)
-		}
-		covered, _, err := gaterun.CoverageProgress(run, states)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, ok := covered[public.Key]; ok {
-			continue
-		}
-		path := grWriteFile(t, t.TempDir(), "public-report.md", grDefaultQualityReport(run, *public))
-		var out, errOut bytes.Buffer
-		if err := runGateSubmit([]string{"--repo-root", root, "--run", run.RunID, "--session", public.Key, "--keys", public.Key, "--report", path}, &out, &errOut); err != nil {
-			t.Fatal(err)
 		}
 	}
 }
@@ -507,7 +443,6 @@ func grSubmitRaw(t *testing.T, repoRoot, runID, sessionID, report string) (strin
 		return "", err
 	}
 	keys := grSessionKeys(run, sessionID)
-	grPreparePublic(t, repoRoot, run, keys)
 	report = grAdaptReport(run, report)
 	if err := os.WriteFile(path, []byte(report), 0644); err != nil {
 		t.Fatal(err)
@@ -545,7 +480,6 @@ func grSubmitKeys(t *testing.T, repoRoot, runID string, keys []string, report st
 	for i, key := range keys {
 		keys[i] = grSessionKeys(run, key)[0]
 	}
-	grPreparePublic(t, repoRoot, run, keys)
 	report = grAdaptReport(run, report)
 	report = grCompleteFindingDetails(report)
 	if err := os.WriteFile(path, []byte(report), 0644); err != nil {
@@ -741,9 +675,6 @@ func grWithRelationshipEvidence(run *gaterun.Run, report string) string {
 // the run id printed in the session context (gate-mission's `Run:` line), so
 // report authors copy it instead of inventing ids.
 func grRunFindingID(runID, sessionID string, n int) string {
-	if unit, ok := grFixtureUnits.Load(runID); ok && strings.Contains(sessionID, "/") && !strings.Contains(sessionID, ":") {
-		sessionID = "design:" + unit.(string) + ":" + sessionID
-	}
 	if !strings.Contains(sessionID, ":") && strings.Contains(sessionID, ".") && !strings.Contains(sessionID, "/") {
 		sessionID = "item:" + strings.Split(sessionID, ".")[0] + ":" + sessionID
 	}
@@ -783,82 +714,11 @@ func grCompleteCrossReport(t *testing.T, repoRoot string, run *gaterun.Run, repo
 			}
 		}
 	}
-	grCompleteQualityConclusions(run, states, &b)
 	return b.String()
 }
 
-// grCompleteQualityConclusions authors the default final quality assessments
-// for fixtures. Tests may supply explicit conclusions to exercise a different
-// reviewer decision or an invalid contract.
-func grCompleteQualityConclusions(run *gaterun.Run, states []*gaterun.SessionState, b *strings.Builder) {
-	if run.Gate != gaterun.GateVerify {
-		return
-	}
-	conclusions := map[string]string{}
-	var input []gaterun.Finding
-	consume := func(result *gaterun.SessionResult) {
-		for key, verdict := range result.Verdicts {
-			if strings.HasPrefix(key, "design:") || strings.HasPrefix(key, "architecture:") {
-				conclusions[key] = verdict
-			}
-		}
-		input = append(input, resultFindings(result)...)
-	}
-	for _, state := range states {
-		if state.Status == gaterun.SessionAccepted && state.Result != nil && state.SessionID != gaterun.CrossKey {
-			consume(state.Result)
-		}
-	}
-	for i := range run.CarriedResults {
-		consume(&run.CarriedResults[i])
-	}
-	for _, deferred := range run.DeferredFindings {
-		input = append(input, deferred.Finding)
-	}
-	parsed := &parsedReport{EffectiveStatus: map[string]string{}}
-	for i, finding := range extractFindings(b.String()) {
-		parsed.Findings = append(parsed.Findings, gaterun.Finding{ID: fmt.Sprintf("%s/cross/F%d", run.RunID, i+1), Severity: finding.severity, SourceKey: gaterun.CrossKey})
-	}
-	retained := input
-	if err := parseCrossSynthesis(b.String(), parsed); err == nil {
-		if resolved, err := resolveCrossFindings(input, parsed.Findings, parsed.Dispositions); err == nil {
-			if owned, err := applyOwnerships(resolved, parsed.Ownerships); err == nil {
-				retained = owned
-			}
-		}
-	}
-	var keys []string
-	for key := range conclusions {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		if strings.Contains(b.String(), "Quality conclusion: "+key+" =") {
-			continue
-		}
-		blocking, attention := false, false
-		for _, finding := range retained {
-			if findingKeySet(finding)[key] && gateDriving(finding, run.TargetName) {
-				attention = true
-				blocking = blocking || finding.Severity == "P0" || finding.Severity == "P1"
-			}
-		}
-		verdict := conclusions[key]
-		if blocking {
-			verdict = "unacceptable"
-		} else if attention && verdict == "acceptable" {
-			verdict = "needs_attention"
-		} else if verdict == "unacceptable" {
-			verdict = "acceptable"
-		}
-		fmt.Fprintf(b, "Quality conclusion: %s = %s — fixture final assessment\n", key, verdict)
-	}
-}
-
-// grClarityReport builds the clarity group's standard checks report for check
-// 10, declaring the unit spec's Description section.
 func grClarityReport(specPath, verdict string) string {
-	return fmt.Sprintf("10. Clarity: %s — %s\n\ncheck-10: %s: Description\n", verdict, "clarity fixture judgment", specPath)
+	return fmt.Sprintf("10. Internal consistency: %s — %s\n\ncheck-10: %s: Description\n", verdict, "clarity fixture judgment", specPath)
 }
 
 // grSubmitClarity submits the document group's session (checks 1 and 10) when
@@ -881,9 +741,9 @@ func grSubmitClarity(t *testing.T, repoRoot, runID, specPath string) {
 	if state.Status == gaterun.SessionAccepted {
 		return
 	}
-	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
-		"1":                  {specPath + ": all"},
-		gaterun.ClarityCheck: {specPath + ": all"},
+	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
+		"1":                      {specPath + ": all"},
+		gaterun.ConsistencyCheck: {specPath + ": all"},
 	}))
 }
 
@@ -915,9 +775,9 @@ func grSubmitValidateSessions(t *testing.T, repoRoot, runID, specPath string, ex
 	desc := specPath + ": Description"
 	accept := specPath + ": Acceptance Items"
 	front := specPath + ": frontmatter"
-	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
-		"1":                  append([]string{front, desc}, extraScopes...),
-		gaterun.ClarityCheck: {specPath + ": all"},
+	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
+		"1":                      append([]string{front, desc}, extraScopes...),
+		gaterun.ConsistencyCheck: {specPath + ": all"},
 	})+grBaselineLines(t, repoRoot, runID, "document"))
 	grSubmitOK(t, repoRoot, runID, "design", grValidateReport([]string{"2", "3", "4"}, map[string][]string{
 		"2": {desc},
@@ -956,9 +816,9 @@ func grSubmitPlannedValidateSessions(t *testing.T, repoRoot, runID, specPath str
 	accept := specPath + ": Acceptance Items"
 	front := specPath + ": frontmatter"
 	reports := map[string]string{
-		"document": grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
-			"1":                  {front, desc},
-			gaterun.ClarityCheck: {specPath + ": all"},
+		"document": grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
+			"1":                      {front, desc},
+			gaterun.ConsistencyCheck: {specPath + ": all"},
 		}),
 		"design": grValidateReport([]string{"2", "3", "4"}, map[string][]string{
 			"2": {desc},
@@ -1018,20 +878,6 @@ func grVerifyDecisionMismatchReport(item, specPath, codeFile, severity string) s
 		fmt.Sprintf("%s: %s: acceptance_item:%s\n%s: %s: all\n", item, specPath, item, item, codeFile)
 }
 
-func grQualityArchitecture(file, conclusion string) string {
-	gateFindings := "none"
-	if strings.HasPrefix(conclusion, "unacceptable") {
-		gateFindings = "[P1] gate-level architectural boundary defect"
-	}
-	return fmt.Sprintf("File: %s\nspec_requirements: requirements checked — fixture design evidence\nSpec basis: Narrative\nSpec basis: Promises\nArchitecture assessment:\n  conclusion: %s\n  module_boundaries: sound — reviewed module boundary\n  responsibility_organization: sound — reviewed responsibility placement\n  dependency_clarity: sound — reviewed dependency direction\n  abstraction_level: sound — reviewed abstraction level\n  extension_landing_points: sound — reviewed extension seams\n  engineering_patterns: sound — reviewed engineering patterns\n  gate_findings: %s\n\nSuppressed by spec (0):\n", file, conclusion, gateFindings)
-}
-
-// grQualityReport builds a complete quality file session report with an
-// acceptable conclusion and spec + file scope lines.
-func grQualityReport(file, specPath string) string {
-	return fmt.Sprintf("%s\n%s: %s: Description\n%s: %s: all\n", grQualityArchitecture(file, "acceptable"), file, specPath, file, file)
-}
-
 func grReadCache(t *testing.T, repoRoot, rel string) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(rel)))
@@ -1056,7 +902,7 @@ func grReadJudgmentBaseline(t *testing.T, repoRoot, targetKind, targetName, gate
 
 func grContainsString(values []string, want string) bool {
 	for _, value := range values {
-		if value == want || strings.HasPrefix(value, "item:") && strings.HasSuffix(value, ":"+want) || strings.HasPrefix(value, "design:") && strings.HasSuffix(value, ":"+want) {
+		if value == want || strings.HasPrefix(value, "item:") && strings.HasSuffix(value, ":"+want) {
 			return true
 		}
 	}
@@ -1129,11 +975,11 @@ func TestValidateClarityGroupIsNormalCheck(t *testing.T) {
 		t.Fatalf("document session must read the unit main spec, got %v", spec.ReadRefs)
 	}
 
-	noFinding := "1. Structural integrity: PASS — checked\n10. Clarity: FAIL — ambiguous\n\ncheck-1: " + main + ": all\ncheck-10: " + main + ": Description\n"
+	noFinding := "1. Structural integrity: PASS — checked\n10. Internal consistency: FAIL — ambiguous\n\ncheck-1: " + main + ": all\ncheck-10: " + main + ": Description\n"
 	if _, err := grSubmit(t, repoRoot, runID, "document", noFinding); err == nil || !strings.Contains(err.Error(), "requires at least one P0/P1 finding") {
 		t.Fatalf("expected a clarity FAIL without a finding to be rejected, got %v", err)
 	}
-	withFinding := "1. Structural integrity: PASS — checked\n10. Clarity: FAIL — ambiguous\n\n[P1] clarity — the spec is ambiguous (actionable)\nFinding affects: " + grRunFindingID(runID, "document", 1) + " = 10\n\ncheck-1: " + main + ": all\ncheck-10: " + main + ": Description\n"
+	withFinding := "1. Structural integrity: PASS — checked\n10. Internal consistency: FAIL — ambiguous\n\n[P1] clarity — the spec is ambiguous (actionable)\nFinding affects: " + grRunFindingID(runID, "document", 1) + " = 10\n\ncheck-1: " + main + ": all\ncheck-10: " + main + ": Description\n"
 	grSubmitOK(t, repoRoot, runID, "document", withFinding)
 }
 
@@ -1374,11 +1220,11 @@ func TestGateRunValidateGroupStandardMoveRerunsOnlyThatGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := "## Check 5 — Acceptance coverage & correctness\n\nFixture."
+	old := "## Check 5 — Acceptance coverage & verifiability\n\nFixture."
 	if !strings.Contains(string(data), old) {
 		t.Fatalf("fixture checklist has no Check 5 section:\n%s", data)
 	}
-	edited := strings.Replace(string(data), old, "## Check 5 — Acceptance coverage & correctness\n\nFixture edited.", 1)
+	edited := strings.Replace(string(data), old, "## Check 5 — Acceptance coverage & verifiability\n\nFixture edited.", 1)
 	if err := os.WriteFile(docPath, []byte(edited), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -1411,7 +1257,7 @@ func TestGateRunValidateGroupStandardMoveRerunsOnlyThatGroup(t *testing.T) {
 	if got := strings.Join(groups, ","); got != "acceptance" {
 		t.Fatalf("coverage = %s, want acceptance", got)
 	}
-	for _, key := range []string{"1", "2", "3", "4", "6", "7", "8", "9", gaterun.ClarityCheck} {
+	for _, key := range []string{"1", "2", "3", "4", "6", "7", "8", "9", gaterun.ConsistencyCheck} {
 		if !stringInList(run.CarriedKeys, key) {
 			t.Fatalf("check %s must carry under the unchanged group standards, carried=%v", key, run.CarriedKeys)
 		}
@@ -1457,7 +1303,7 @@ func TestGateRunFrameworkMechanismEditsKeepFresh(t *testing.T) {
 		{"spec_writing_guide.md", "## Guide Scope\n", "## Guide Scope\n\nFramework guide wording changed.\n"},
 		{"core/promise_model.md", "## Validation command\n", "## Validation command\n\nCommand wording changed.\n"},
 		{"verification_scope.md", "## Output Format\n", "## Output Format\n\nResult presentation changed.\n"},
-		{"severity_policy.md", "### 7. Finding Output Format\n", "### 7. Finding Output Format\n\nFinding presentation changed.\n"},
+
 		{"severity_policy.md", "### 5.1 Report Finding Block\n", "### 5.1 Report Finding Block\n\nGovernance report block changed.\n"},
 		{"shared_judgments.md", "### Association display\n", "### Association display\n\nAssociation display changed.\n"},
 		{"shared_judgments.md", "### Report and record shape\n", "### Report and record shape\n\nReport shape changed.\n"},
@@ -1618,11 +1464,12 @@ func TestGateFinalizeCollectsStaleProtocolOrphans(t *testing.T) {
 		t.Helper()
 		report := "stale report " + subject
 		ref, err := judgments.Save(repoRoot, judgments.Record{
-			Version: judgments.RecordVersion, Kind: judgments.Code, Subject: subject,
-			Coverage: []string{"code:" + subject}, Inputs: []string{subject},
+			Version: judgments.RecordVersion, Kind: judgments.Item, Unit: "auth", Subject: subject,
+			SpecContext: judgments.Digest([]byte("spec-" + subject)),
+			Coverage:    []string{"item:auth:" + subject}, Inputs: []string{subject},
 			Dependencies: []judgments.Dependency{{Path: subject, Hash: "deadbeef"}},
-			Protocol:     "pre-update-protocol-fingerprint", Verdict: "FACTS",
-			Result: json.RawMessage(`{"observations":[]}`), Report: report,
+			Protocol:     "pre-update-protocol-fingerprint", Verdict: "ALIGNED",
+			Result: json.RawMessage(`{"verdicts":{}}`), Report: report,
 			ReportDigest: judgments.Digest([]byte(report)), SourceRun: "20250101-000000-aaaaaa",
 		})
 		if err != nil {
@@ -1660,7 +1507,7 @@ func TestGateRunRecordsWholeFileEvidence(t *testing.T) {
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
 	main := "docs/specs/units/candidate/unit_auth.md"
-	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1": {main + ": all"},
 		"3": {main + ": all"},
 		"6": {main + ": all"},
@@ -1745,7 +1592,7 @@ func TestGateRunLogicalReference(t *testing.T) {
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "self", "--target", "candidate")
 	main := "docs/specs/units/candidate/unit_self.md"
-	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1": {main + ": frontmatter", main + ": Description"},
 		"3": {main + ": Acceptance Items"},
 		"6": {main + ": Acceptance Items"},
@@ -1799,7 +1646,7 @@ func TestGateRunGlobalRuleUsesStableTruth(t *testing.T) {
 	}
 
 	main := filepath.ToSlash(strings.TrimPrefix(mainPath, repoRoot+string(filepath.Separator)))
-	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1": {main + ": frontmatter", main + ": Description"},
 		"3": {main + ": Acceptance Items"},
 		"6": {main + ": Acceptance Items"},
@@ -1863,7 +1710,7 @@ func TestGateRunGlobalRuleWithBoundRuleStaysFresh(t *testing.T) {
 	}
 
 	main := filepath.ToSlash(strings.TrimPrefix(mainPath, repoRoot+string(filepath.Separator)))
-	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1": {main + ": frontmatter", main + ": Description"},
 		"3": {main + ": Acceptance Items"},
 		"6": {main + ": Acceptance Items"},
@@ -1927,7 +1774,7 @@ func TestGateRunValidateExtendedRuleStaysFresh(t *testing.T) {
 	}
 
 	main := filepath.ToSlash(strings.TrimPrefix(mainPath, repoRoot+string(filepath.Separator)))
-	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1": {main + ": frontmatter", main + ": Description"},
 		"3": {main + ": Acceptance Items"},
 		"6": {main + ": Acceptance Items"},
@@ -2068,34 +1915,6 @@ func TestGateRunRuleCacheExcludesConsumerUnits(t *testing.T) {
 	}
 }
 
-// ------------------------------------------------------------
-// Co-batched code+design sessions
-// ------------------------------------------------------------
-
-// grCoBatchedPairedReport is one paired co-batched report: a file's public
-// facts block and its unit design block in one session.
-func grCoBatchedPairedReport() string {
-	return "File: code:src/auth.go\n" +
-		"conclusion: FACTS\n" +
-		"facts: no potential problems in fixture\n" +
-		"\n" +
-		"File: design:auth:src/auth.go\n" +
-		"spec_requirements: fixture design evidence\n" +
-		"Spec basis: Narrative\nSpec basis: Promises\n" +
-		"Spec basis: Narrative\nSpec basis: Promises\n" +
-		"Architecture assessment:\n" +
-		"  conclusion: acceptable\n" +
-		"  module_boundaries: sound — reviewed module boundary\n" +
-		"  responsibility_organization: sound — reviewed responsibility placement\n" +
-		"  dependency_clarity: sound — reviewed dependency direction\n" +
-		"  abstraction_level: sound — reviewed abstraction level\n" +
-		"  extension_landing_points: sound — reviewed extension seams\n" +
-		"  engineering_patterns: sound — reviewed engineering patterns\n" +
-		"  gate_findings: none\n" +
-		"\n" +
-		"Suppressed by spec (0):\n"
-}
-
 // grSubmitPrinted submits one session report using the exact session id and
 // --keys list a mission printed, mirroring the coordinator's command.
 func grSubmitPrinted(t *testing.T, repoRoot, runID, sessionID, keys, report string) error {
@@ -2104,11 +1923,6 @@ func grSubmitPrinted(t *testing.T, repoRoot, runID, sessionID, keys, report stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	parsed, err := parseGateList(keys)
-	if err != nil {
-		return err
-	}
-	grPreparePublic(t, repoRoot, run, parsed)
 	report = grAdaptReport(run, report)
 	path := filepath.Join(t.TempDir(), "report.md")
 	if err := os.WriteFile(path, []byte(report), 0644); err != nil {
@@ -2117,74 +1931,6 @@ func grSubmitPrinted(t *testing.T, repoRoot, runID, sessionID, keys, report stri
 	var stdout, stderr bytes.Buffer
 	return runGateSubmit([]string{"--repo-root", repoRoot, "--run", runID, "--session", sessionID, "--keys", keys, "--report", path}, &stdout, &stderr)
 }
-
-// TestGateRunCoBatchedCodeAndDesign submits one paired report carrying a
-// file's public facts block and its unit design block; the public record
-// publishes at acceptance and finalize binds the design record to it.
-func TestGateRunCoBatchedCodeAndDesign(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
-	grWriteSpec(t, repoRoot, "auth")
-	main := "docs/specs/units/candidate/unit_auth.md"
-	grWriteFile(t, repoRoot, "src/auth.go", "package auth\n")
-
-	runID := grPlan(t, repoRoot, "--gate", "verify", "--unit", "auth", "--target", "candidate")
-	grSubmitOK(t, repoRoot, runID, "auth.core", grVerifyItemReport("auth.core", main, "src/auth.go"))
-
-	keys := []string{"code:src/auth.go", "design:auth:src/auth.go"}
-	grSubmitKeys(t, repoRoot, runID, keys, grCoBatchedPairedReport())
-
-	run, err := gaterun.Load(repoRoot, runID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	binding, ok := run.Records["code:src/auth.go"]
-	if !ok || binding.Source != "executed" {
-		t.Fatalf("paired submit must publish the public record, got %+v", binding)
-	}
-	designCk := run.CoverageByKey("design:auth:src/auth.go")
-	if designCk == nil {
-		t.Fatal("design coverage key missing")
-	}
-	public, err := gaterun.PublicResultForDesignKey(repoRoot, run, *designCk)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if public.Verdicts["code:src/auth.go"] != "facts" {
-		t.Fatalf("expected the published public record, got %+v", public.Verdicts)
-	}
-	record, err := judgments.Load(repoRoot, binding.Reference)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pinned := false
-	for _, dep := range record.Dependencies {
-		if dep.Path == "src/auth.go" && dep.Hash != "" {
-			pinned = true
-		}
-	}
-	if !pinned {
-		t.Fatalf("expected the tool-recorded whole-file evidence for the public code check, got %+v", record.Dependencies)
-	}
-
-	grSubmitOK(t, repoRoot, runID, "cross", grCrossReport(main, "Description"))
-	grFinalizeOK(t, repoRoot, runID, "--result", "pass")
-
-	res, err := validationcache.CheckVerify(repoRoot, "auth")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.Fresh {
-		t.Fatalf("expected verify cache fresh, got: %s", res.Reason)
-	}
-	cache := grReadCache(t, repoRoot, "docs/specs/meta/validation/unit/auth/verify_result.md")
-	if !strings.Contains(cache, `check: "code:src/auth.go"`) {
-		t.Fatalf("expected the public code check in the cache checks mapping:\n%s", cache)
-	}
-}
-
-// ------------------------------------------------------------
-// Failure records and result consistency
-// ------------------------------------------------------------
 
 func TestGateRunFailureRecordDerivesStatus(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
@@ -2265,7 +2011,7 @@ func TestGateCrossFailureForcesDerivedFailure(t *testing.T) {
 	// A relationship re-checks only when its consumed keys re-ran: the failed
 	// state_machine_coherence re-synthesizes, while the passing relationships
 	// whose consumed keys all carried keep their recorded verdicts.
-	if got := strings.Join(repair.CarriedKeys, ","); got != "architecture:auth,code:src/auth.go,design:auth:src/auth.go,item:auth:auth.logout,relationship:contract_consistency,relationship:data_definition_drift,relationship:error_code_conflict,unit:auth" {
+	if got := strings.Join(repair.CarriedKeys, ","); got != "item:auth:auth.logout,relationship:contract_consistency,relationship:data_definition_drift,relationship:error_code_conflict,unit:auth" {
 		t.Fatalf("expected unaffected keys and unconsumed relationships to be carried, got %s", got)
 	}
 	if !grContainsString(repair.Relationships, "state_machine_coherence") {
@@ -2289,14 +2035,20 @@ func TestGateVerifyMismatchRequiresStructuredType(t *testing.T) {
 
 	runID := grPlan(t, repoRoot, "--gate", "verify", "--unit", "auth", "--target", "candidate")
 	noType := grVerifyItemBody("auth.core", "MISMATCH", "broken at src/auth.go:1") + "auth.core: " + main + ": Acceptance Items\n"
-	if _, err := grSubmit(t, repoRoot, runID, "auth.core", noType); err == nil || !strings.Contains(err.Error(), "requires a type suffix") {
-		t.Fatalf("expected the missing MISMATCH type rejection, got %v", err)
+	if _, err := grSubmit(t, repoRoot, runID, "auth.core", noType); err == nil || !strings.Contains(err.Error(), "requires a type suffix from `acceptance`") {
+		t.Fatalf("expected the missing MISMATCH type rejection naming acceptance, got %v", err)
 	}
 	badType := grVerifyItemBody("auth.core", "MISMATCH (banana)", "broken at src/auth.go:1") + "auth.core: " + main + ": Acceptance Items\n"
-	if _, err := grSubmit(t, repoRoot, runID, "auth.core", badType); err == nil || !strings.Contains(err.Error(), "requires a type suffix") {
-		t.Fatalf("expected the unknown MISMATCH type rejection, got %v", err)
+	if _, err := grSubmit(t, repoRoot, runID, "auth.core", badType); err == nil || !strings.Contains(err.Error(), "requires a type suffix from `acceptance`") {
+		t.Fatalf("expected the unknown MISMATCH type rejection naming acceptance, got %v", err)
 	}
-	good := grVerifyItemBody("auth.core", "MISMATCH (structural)", "broken at src/auth.go:1") + grVerifyAnalysisFields("auth.core") + "auth.core: " + main + ": Acceptance Items\n"
+	for _, retired := range []string{"structural", "scope", "stub"} {
+		body := grVerifyItemBody("auth.core", "MISMATCH ("+retired+")", "broken at src/auth.go:1") + "auth.core: " + main + ": Acceptance Items\n"
+		if _, err := grSubmit(t, repoRoot, runID, "auth.core", body); err == nil || !strings.Contains(err.Error(), "requires a type suffix from `acceptance`") {
+			t.Fatalf("expected retired MISMATCH type %q to be rejected naming acceptance, got %v", retired, err)
+		}
+	}
+	good := grVerifyItemBody("auth.core", "MISMATCH (acceptance)", "broken at src/auth.go:1") + grVerifyAnalysisFields("auth.core") + "auth.core: " + main + ": Acceptance Items\n"
 	grSubmitOK(t, repoRoot, runID, "auth.core", good)
 }
 func TestGateFindingsRequireResolutionLabel(t *testing.T) {
@@ -2485,7 +2237,7 @@ func TestResolveCrossFindingsRegradeLowersWithEvidence(t *testing.T) {
 	}
 }
 
-// TestGateVerifyMismatchFindingIsSelfContained pins the merged verify-item
+// TestGateVerifyMismatchFindingIsSelfContained pins the verify-item
 // contract: a MISMATCH session composes one run-scoped finding whose detail
 // carries the shared finding block (problem, evidence, impact, fix, root cause,
 // direction), and the final synthesis mission carries that finding as a compact
@@ -2570,7 +2322,7 @@ func TestVerifyItemBindsOnlyItsOwnResultInDelta(t *testing.T) {
 	// The item edit re-runs the edited item and the judgments that pin the
 	// whole spec; the per-file design judgment and the private code record
 	// stay carried.
-	for _, want := range []string{"code:src/auth.go", "item:auth:auth.logout"} {
+	for _, want := range []string{"item:auth:auth.logout"} {
 		if !grContainsString(deltaRun.CarriedKeys, want) {
 			t.Fatalf("expected %s carried over, got %v", want, deltaRun.CarriedKeys)
 		}
@@ -2586,59 +2338,6 @@ func TestVerifyItemBindsOnlyItsOwnResultInDelta(t *testing.T) {
 	}
 	if len(state.ConsumedResultDigests) != 0 {
 		t.Fatalf("expected a verify item to bind no other result, got %v", state.ConsumedResultDigests)
-	}
-}
-
-// TestRerunOfCodeKeyForcesExecution is the #80 `--rerun` regression: an
-// unchanged public `code:<file>` key named with `--rerun` must execute, not be
-// silently reused.
-func TestRerunOfCodeKeyForcesExecution(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
-	specPath := grWriteSpecItems(t, repoRoot, "auth", "none", "none", []string{"auth.login"})
-	main := "docs/specs/units/candidate/unit_auth.md"
-	grWriteFile(t, repoRoot, "src/auth.go", "package auth\n\nfunc Login() {}\n")
-
-	fullID := grPlan(t, repoRoot, "--gate", "verify", "--unit", "auth", "--target", "candidate")
-	grSubmitOK(t, repoRoot, fullID, "auth.login", grVerifyItemRegionReport("auth.login", main, "src/auth.go"))
-	grSubmitOK(t, repoRoot, fullID, "cross", fmt.Sprintf("Cross-check: 3/3 PASS — consistent\n\ncross: %s: acceptance_items\n", main))
-	grFinalizeOK(t, repoRoot, fullID)
-
-	data, _ := os.ReadFile(specPath)
-	edited := strings.Replace(string(data), "Given a caller, When the behavior runs, Then it is accepted.", "Given a caller, When the behavior runs, Then it is accepted, revised.", 1)
-	if err := os.WriteFile(specPath, []byte(edited), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	deltaID := grPlan(t, repoRoot, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--mode", "delta", "--rerun", "code:src/auth.go")
-	assertCodeKeyForcedToExecute(t, repoRoot, deltaID, "code:src/auth.go")
-}
-
-// assertCodeKeyForcedToExecute pins the single forced-key semantics: the public
-// key is marked executed with its own task, is not satisfied by a reused
-// record, and stays uncovered until its own report is accepted.
-func assertCodeKeyForcedToExecute(t *testing.T, repoRoot, runID, key string) {
-	t.Helper()
-	run := mustLoadRun(t, repoRoot, runID)
-	ck := run.CoverageByKey(key)
-	if ck == nil {
-		t.Fatalf("%s missing from coverage: %v", key, coverageKeysOf(run))
-	}
-	if ck.Source != "executed" || ck.Task == "" {
-		t.Fatalf("%s must execute with its own task, got source=%q task=%q", key, ck.Source, ck.Task)
-	}
-	if _, bound := run.Records[key]; bound {
-		t.Fatalf("%s must not be satisfied by a reused record: %+v", key, run.Records[key])
-	}
-	states, err := gaterun.LoadSessionStates(repoRoot, run)
-	if err != nil {
-		t.Fatal(err)
-	}
-	covered, _, err := gaterun.CoverageProgress(run, states)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := covered[key]; ok {
-		t.Fatalf("%s must still require execution, not be already covered", key)
 	}
 }
 
@@ -2680,7 +2379,7 @@ func TestGateRunValidateCandidateFailWritesFailureRecord(t *testing.T) {
 	grFinalizeOK(t, repoRoot, seedRun, "--result", "pass")
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
-	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1": {main + ": Description"},
 		"3": {main + ": Acceptance Items"},
 		"6": {main + ": Acceptance Items"},
@@ -2738,7 +2437,7 @@ func TestGateRunValidateFullFailRecoveryFlow(t *testing.T) {
 	main := "docs/specs/units/candidate/unit_auth.md"
 
 	fullRun := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
-	grSubmitOK(t, repoRoot, fullRun, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+	grSubmitOK(t, repoRoot, fullRun, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1": {main + ": Description"},
 		"3": {main + ": Acceptance Items"},
 		"6": {main + ": Acceptance Items"},
@@ -2766,7 +2465,7 @@ func TestGateRunValidateFullFailRecoveryFlow(t *testing.T) {
 	}
 	// Check 4 has no catalog object, so it re-runs with its design group; it
 	// is not a carry candidate. The object-backed pass checks carry.
-	for _, key := range []string{"1", "3", "5", "6", "7", "8", "9", gaterun.ClarityCheck} {
+	for _, key := range []string{"1", "3", "5", "6", "7", "8", "9", gaterun.ConsistencyCheck} {
 		if !stringInList(recovery.CarriedKeys, key) {
 			t.Fatalf("pass check %s must carry, got %v", key, recovery.CarriedKeys)
 		}
@@ -2850,7 +2549,7 @@ func TestGateSubmitValidation(t *testing.T) {
 		t.Fatalf("expected a missing-verdict rejection, got %v", err)
 	}
 	// A FAIL verdict with no P0/P1 finding is inconsistent.
-	failWithoutFinding := "1. Structural integrity: FAIL — broken\n10. Clarity: PASS — ok\n"
+	failWithoutFinding := "1. Structural integrity: FAIL — broken\n10. Internal consistency: PASS — ok\n"
 	if _, err := grSubmit(t, repoRoot, runID, "document", failWithoutFinding); err == nil || !strings.Contains(err.Error(), "P0/P1 finding") {
 		t.Fatalf("expected a FAIL-without-finding rejection, got %v", err)
 	}
@@ -2870,7 +2569,7 @@ func TestGateSubmitValidation(t *testing.T) {
 	if state.Status != gaterun.SessionAccepted {
 		t.Fatalf("expected the structural session accepted, got %q", state.Status)
 	}
-	if _, err := grSubmit(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+	if _, err := grSubmit(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1": {main + ": Description"},
 		"3": {main + ": Acceptance Items"},
 		"6": {main + ": Acceptance Items"},
@@ -3098,10 +2797,10 @@ func TestGateRunSnapshotDivergences(t *testing.T) {
 	grWriteFile(t, repoRoot, "src/auth.go", "package auth\n")
 	grWriteFile(t, repoRoot, "tests/auth_test.go", "package tests\n")
 
-	// verifySortedKeys lists every merged verify key of the fixture: the drift
+	// verifySortedKeys lists every verify key of the fixture: the drift
 	// in these cases is in material every session reads (the declared surface,
 	// or an extra input), so every key is invalidated.
-	verifySortedKeys := "architecture:auth,code:src/auth.go,design:auth:src/auth.go,item:auth:auth.core,unit:auth"
+	verifySortedKeys := "item:auth:auth.core,unit:auth"
 	// validateSortedKeys lists every unit validate report key: every group
 	// reads the unit's own spec files, so a spec or evidence-record edit invalidates
 	// all of them.
@@ -3248,7 +2947,7 @@ func TestGateRunSalvagesLogicalRefLayerMove(t *testing.T) {
 	main := "docs/specs/units/candidate/unit_self.md"
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "self", "--target", "candidate")
-	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1": {main + ": Description"},
 		"3": {main + ": Acceptance Items"},
 		"6": {main + ": Acceptance Items"},
@@ -3308,7 +3007,7 @@ func TestGateRunSalvageRepairRecovery(t *testing.T) {
 	// A full run finishes executing while a parallel session promotes the
 	// dependency unit with a changed contract.
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "self", "--target", "candidate")
-	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1": {main + ": Description"},
 		"3": {main + ": Acceptance Items"},
 		"6": {main + ": Acceptance Items"},
@@ -3425,14 +3124,11 @@ func TestGateRunSalvagesRemovedSurfaceFile(t *testing.T) {
 	if !strings.Contains(cache, "  - path: src/auth.go") {
 		t.Fatalf("expected the removed file to keep its plan-time evidence entry, got:\n%s", cache)
 	}
-	if !strings.Contains(cache, `  - "code:src/auth.go"`) {
-		t.Fatalf("expected the removed file's key to be invalidated, got:\n%s", cache)
+	if !strings.Contains(cache, `  - "item:auth:auth.core"`) {
+		t.Fatalf("expected the item reading the removed file to be invalidated, got:\n%s", cache)
 	}
-	if strings.Contains(cache, `  - "code:src/other.go"`) {
-		t.Fatalf("an unaffected key must not be invalidated, got:\n%s", cache)
-	}
-	if !strings.Contains(cache, `check: "code:src/other.go"`) {
-		t.Fatalf("expected the unaffected code key to stay covered, got:\n%s", cache)
+	if !strings.Contains(cache, `  - "unit:auth"`) {
+		t.Fatalf("expected the unit scan reading the removed file to be invalidated, got:\n%s", cache)
 	}
 
 	res, err := validationcache.CheckVerify(repoRoot, "auth")
@@ -3575,7 +3271,7 @@ func TestGateRunPeerEditDoesNotStaleValidateCache(t *testing.T) {
 	accept := main + ": Acceptance Items"
 
 	fullRun := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
-	grSubmitOK(t, repoRoot, fullRun, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+	grSubmitOK(t, repoRoot, fullRun, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1": {main + ": frontmatter", desc},
 		"3": {accept},
 		"6": {accept},
@@ -3757,8 +3453,8 @@ func TestGateRunRepairFlow(t *testing.T) {
 	if got := coverageKeysOf(run); strings.Join(got, ",") != "item:auth:auth.login" {
 		t.Fatalf("expected the failed item, got %v", got)
 	}
-	if strings.Join(run.CarriedKeys, ",") != "architecture:auth,code:src/auth.go,design:auth:src/auth.go,item:auth:auth.logout,unit:auth" {
-		t.Fatalf("expected auth.logout and the quality key carried over, got %v", run.CarriedKeys)
+	if strings.Join(run.CarriedKeys, ",") != "item:auth:auth.logout,unit:auth" {
+		t.Fatalf("expected auth.logout and the unit scan carried over, got %v", run.CarriedKeys)
 	}
 	repairMission := missionJSON(t, repoRoot, repairRun, "auth.login")
 	if repairMission.Mode != "repair" || strings.Join(repairMission.Sessions[0].CheckKeys, ",") != "item:auth:auth.login" {
@@ -3795,7 +3491,7 @@ func TestGateStatusReportsProgress(t *testing.T) {
 	grWriteSpec(t, repoRoot, "auth")
 	main := "docs/specs/units/candidate/unit_auth.md"
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
-	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1": {main + ": Description"},
 		"3": {main + ": Acceptance Items"},
 		"6": {main + ": Acceptance Items"},
@@ -4179,7 +3875,7 @@ func TestGateRunLogicalRefItemRegionLayerMove(t *testing.T) {
 	main := "docs/specs/units/candidate/unit_self.md"
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "self", "--target", "candidate")
-	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1": {main + ": frontmatter", main + ": Description"},
 		"3": {main + ": Acceptance Items"},
 		"6": {main + ": Acceptance Items"},
@@ -4373,7 +4069,7 @@ func TestValidateSessionExcludesAffectsFiles(t *testing.T) {
 		}
 	}
 
-	report := "1. Structural integrity: PASS — ok\n10. Clarity: PASS — ok\n\n" +
+	report := "1. Structural integrity: PASS — ok\n10. Internal consistency: PASS — ok\n\n" +
 		"check-1: " + specPath + ": Description\n" +
 		"check-10: " + specPath + ": Description\n"
 	grSubmitOK(t, repoRoot, runID, "document", report)
@@ -4418,7 +4114,7 @@ func TestGateSubmitNormalizesDeclarationPaths(t *testing.T) {
 	desc := "./" + main + ": Description"
 	accept := "./" + main + ": Acceptance Items"
 	front := "./" + main + ": frontmatter"
-	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
+	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1": {front, desc, main + ": Description"},
 		"3": {accept},
 		"6": {accept},
@@ -4517,48 +4213,6 @@ func TestGateSubmitAcceptsLeadingWhitespaceBeforeVerdicts(t *testing.T) {
 	grSubmitOK(t, repoRoot, runID, "auth.core", "\n\n"+grVerifyItemReport("auth.core", main, "src/auth.go"))
 	grSubmitOK(t, repoRoot, runID, "cross", "\n"+grCrossReport(main, "Description"))
 	grFinalizeOK(t, repoRoot, runID)
-}
-
-// TestParseGateFindingsGrammar verifies the whole-line `gate_findings`
-// grammar: only `none` or one or more bracketed P0/P1 entries may satisfy the
-// conclusion mapping. Mixed content such as `none [P1] x` or entries carrying
-// P2/P3 are rejected.
-func TestParseGateFindingsGrammar(t *testing.T) {
-	cases := []struct {
-		content  string
-		blocking bool
-		wantErr  bool
-	}{
-		{"none", false, false},
-		{"[P1] src/auth.go:1 — boundary defect", true, false},
-		{"[P0] a — first; [P1] b — second", true, false},
-		{"none [P1] x", false, true},
-		{"[P1] x; [P3] y", false, true},
-		{"[P1] x;", false, true},
-		{"[P1]", false, true},
-		{"", false, true},
-	}
-	for _, tc := range cases {
-		got, blocking, err := parseGateFindings(tc.content)
-		if tc.wantErr {
-			if err == nil {
-				t.Fatalf("parseGateFindings(%q): expected an error", tc.content)
-			}
-			continue
-		}
-		if err != nil {
-			t.Fatalf("parseGateFindings(%q): %v", tc.content, err)
-		}
-		if blocking != tc.blocking {
-			t.Fatalf("parseGateFindings(%q): blocking=%t want %t", tc.content, blocking, tc.blocking)
-		}
-		if strings.TrimSpace(got) == "" {
-			t.Fatalf("parseGateFindings(%q): empty normalized content", tc.content)
-		}
-	}
-	if _, err := extractGateFindings("  gate_findings: none [P1] x\n"); err == nil {
-		t.Fatal("expected a mixed gate_findings line to be rejected")
-	}
 }
 
 // TestGateDeltaFinalizesWithCarriedItemRegion guards the item-region pin: an
@@ -4683,7 +4337,7 @@ func TestGateDeltaNewEvidenceStaysFresh(t *testing.T) {
 	// readable background material. No conclusion depends on it, so the cache
 	// stays fresh and nothing is re-run.
 	grWriteFile(t, repoRoot, "context/notes.md", "extra context\n")
-	if check, err := checkUnitVerifyMerged(freshDerivation(t, repoRoot), repoRoot, "auth", "candidate"); err != nil || !check.Fresh {
+	if check, err := checkUnitVerifyCoverage(freshDerivation(t, repoRoot), repoRoot, "auth", "candidate"); err != nil || !check.Fresh {
 		t.Fatalf("new evidence that no conclusion depends on must not stale the cache: %+v %v", check, err)
 	}
 }
@@ -4871,9 +4525,9 @@ func TestGatePlanRecoveryRejudgesBlockingDecisions(t *testing.T) {
 	main := "docs/specs/units/candidate/unit_auth.md"
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
-	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
-		"1":                  {main + ": Description"},
-		gaterun.ClarityCheck: {main + ": all"},
+	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
+		"1":                      {main + ": Description"},
+		gaterun.ConsistencyCheck: {main + ": all"},
 	}))
 	decisionOne := grRunFindingID(runID, "design", 1)
 	decisionTwo := grRunFindingID(runID, "design", 2)
@@ -4968,9 +4622,9 @@ func TestGatePlanRecoveryRejudgesBlockingDecisions(t *testing.T) {
 	accept := main + ": Acceptance Items"
 	front := main + ": frontmatter"
 	reports := map[string]string{
-		"document": grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
-			"1":                  {front, desc},
-			gaterun.ClarityCheck: {main + ": all"},
+		"document": grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
+			"1":                      {front, desc},
+			gaterun.ConsistencyCheck: {main + ": all"},
 		}),
 		"design": grValidateReport([]string{"2", "3", "4"}, map[string][]string{
 			"2": {desc},
@@ -5024,9 +4678,9 @@ func TestGatePlanFullRunRejudgesBlockingDecisionFailureRecord(t *testing.T) {
 	main := "docs/specs/units/candidate/unit_auth.md"
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
-	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ClarityCheck}, map[string][]string{
-		"1":                  {main + ": Description"},
-		gaterun.ClarityCheck: {main + ": all"},
+	grSubmitOK(t, repoRoot, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
+		"1":                      {main + ": Description"},
+		gaterun.ConsistencyCheck: {main + ": all"},
 	}))
 	decisionID := grRunFindingID(runID, "design", 1)
 	designReport := "2. Design soundness: FAIL — needs the user's choice\n" +
@@ -5217,7 +4871,7 @@ func TestGateRepairDegradesOnConflictingStatusMap(t *testing.T) {
 	if !grNoticeContains(run.Notices, "invalid per-check status map") || !grNoticeContains(run.Notices, "item:auth:auth.two=conflicting") {
 		t.Fatalf("expected a conflicting status map to degrade the plan, got notices %v", run.Notices)
 	}
-	want := "item:auth:auth.one,item:auth:auth.two,unit:auth,code:src/auth.go,design:auth:src/auth.go,architecture:auth"
+	want := "item:auth:auth.one,item:auth:auth.two,unit:auth"
 	if got := strings.Join(coverageKeysOf(run), ","); got != want {
 		t.Fatalf("expected the degraded full coverage set %q, got %q", want, got)
 	}
@@ -5292,7 +4946,7 @@ func TestGateRepairDegradesOnCarriedStatusInFullRecord(t *testing.T) {
 	if !grNoticeContains(run.Notices, "invalid per-check status map") || !grNoticeContains(run.Notices, "auth.one=carried") {
 		t.Fatalf("expected a carried status in a full record to degrade the plan, got notices %v", run.Notices)
 	}
-	want := "item:auth:auth.one,item:auth:auth.two,unit:auth,code:src/one.go,design:auth:src/one.go,code:src/two.go,design:auth:src/two.go,architecture:auth"
+	want := "item:auth:auth.one,item:auth:auth.two,unit:auth"
 	if got := strings.Join(coverageKeysOf(run), ","); got != want {
 		t.Fatalf("expected the degraded full coverage set %q, got %q", want, got)
 	}
@@ -5343,8 +4997,7 @@ func grVerifyCrossReport(runID, main string, passed int, severity, verdict strin
 		fmt.Fprintf(&b, "Finding affects: %s/cross/F1 = auth.core\n", runID)
 	}
 	fmt.Fprintf(&b, "cross: %s: Description\n", main)
-	fmt.Fprintf(&b, "Effective status: src/auth.go = pass\nEffective status: code:src/auth.go = pass\nEffective status: architecture:auth = pass\n")
-	b.WriteString("Quality conclusion: design:auth:src/auth.go = acceptable — fixture final assessment\nQuality conclusion: architecture:auth = acceptable — fixture final assessment\n")
+
 	if severity != "" {
 		fmt.Fprintf(&b, "Effective status: auth.core = fail\n")
 	} else {
@@ -5626,91 +5279,6 @@ func grBuildSessionSpec(root string, run *gaterun.Run, keys []string) (*gaterun.
 	return gaterun.BuildSessionSpec(root, run, mapped)
 }
 
-// TestGateSubmitJoinsQualityUnitsAcrossFiles pins the joining rule: the tooling
-// computes one quality unit per reviewed file, but the coordinator joins the
-// units of one lens into a session, so one verify quality session may hold the
-// code and design keys of several files. Joining whole units — not just their
-// code keys — is what the docs promise; only splitting a session's key set
-// needs the over-capacity reason, because joining never widens the read
-// surface.
-func TestGateSubmitJoinsQualityUnitsAcrossFiles(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
-	grWriteSpecItems(t, repoRoot, "auth", "none", "none", []string{"auth.core"})
-	grWriteFile(t, repoRoot, "src/a.go", "package auth\n")
-	grWriteFile(t, repoRoot, "src/b.go", "package auth\n")
-	runID := grPlan(t, repoRoot, "--gate", "verify", "--unit", "auth", "--target", "candidate")
-	run := mustLoadRun(t, repoRoot, runID)
-
-	// The computed unit per reviewed file pairs its code key with its design key.
-	var units [][]string
-	for _, unit := range gaterun.PartitionBatches(run, coverageKeysOf(run)) {
-		isPair := len(unit) == 2 && strings.HasPrefix(unit[0], "code:") && strings.HasPrefix(unit[1], "design:")
-		if isPair {
-			units = append(units, unit)
-		}
-	}
-	if len(units) != 2 {
-		t.Fatalf("expected one quality unit per reviewed file, got %v", units)
-	}
-
-	// Join both units into one session: every file's public block plus its
-	// design block travel in the same report.
-	var joined []string
-	report := ""
-	for _, unit := range units {
-		var code, design string
-		for _, key := range unit {
-			joined = append(joined, key)
-			if strings.HasPrefix(key, "code:") {
-				code = key
-			} else {
-				design = key
-			}
-		}
-		report += "File: " + code + "\n" +
-			"conclusion: FACTS\n" +
-			"facts: no potential problems in fixture\n" +
-			"\n" +
-			"File: " + design + "\n" +
-			"spec_requirements: fixture design evidence\n" +
-			"Spec basis: Narrative\nSpec basis: Promises\n" +
-			"Architecture assessment:\n" +
-			"  conclusion: acceptable\n" +
-			"  module_boundaries: sound — reviewed module boundary\n" +
-			"  responsibility_organization: sound — reviewed responsibility placement\n" +
-			"  dependency_clarity: sound — reviewed dependency direction\n" +
-			"  abstraction_level: sound — reviewed abstraction level\n" +
-			"  extension_landing_points: sound — reviewed extension seams\n" +
-			"  engineering_patterns: sound — reviewed engineering patterns\n" +
-			"  gate_findings: none\n" +
-			"\n" +
-			"Suppressed by spec (0):\n\n"
-	}
-	keys := strings.Join(joined, ",")
-	if err := grSubmitPrinted(t, repoRoot, runID, gaterun.SessionID(joined), keys, report); err != nil {
-		t.Fatalf("a joined multi-file quality session must be accepted, got %v", err)
-	}
-
-	states, err := gaterun.LoadSessionStates(repoRoot, run)
-	if err != nil {
-		t.Fatal(err)
-	}
-	covered, _, err := gaterun.CoverageProgress(run, states)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, key := range joined {
-		if _, ok := covered[key]; !ok {
-			t.Fatalf("expected the joined session to cover %q", key)
-		}
-	}
-}
-
-// TestGateSubmitOverCapacitySplitsBatch: a session that declares it cannot
-// carry its assigned batch is recorded as over_capacity, not as a defective
-// report. Its keys stay uncovered, re-submitting the same assignment is
-// refused, and gate-status names those keys for a split instead of re-printing
-// the batch the session already refused.
 func TestGateSubmitOverCapacitySplitsBatch(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
 	grWriteSpecItems(t, repoRoot, "auth", "none", "none", []string{"auth.core", "auth.second"})
@@ -5766,7 +5334,7 @@ func TestGateSubmitOverCapacitySplitsBatch(t *testing.T) {
 		t.Fatal(herr)
 	}
 	out := stdout.String()
-	if !strings.Contains(out, "split these keys into smaller sessions of the same lens") || !strings.Contains(out, items[0]) {
+	if !strings.Contains(out, "split these keys into smaller sessions of the same report kind") || !strings.Contains(out, items[0]) {
 		t.Fatalf("expected a split hint naming the refused keys, got:\n%s", out)
 	}
 	if !strings.Contains(out, "1 over capacity") {
@@ -5799,100 +5367,6 @@ func TestGateSubmitOverCapacitySplitsBatch(t *testing.T) {
 	}
 }
 
-// TestGateSubmitOverCapacityReleasesSharedClaimForSplit is the #106 regression:
-// a quality session that declares its batch too large is terminal, so its
-// public code keys must stay missionable in smaller sessions of the same run;
-// neither a re-submission nor a re-mission of the refused batch may take the
-// claim back.
-func TestGateSubmitOverCapacityReleasesSharedClaimForSplit(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
-	grWriteSpecItems(t, repoRoot, "auth", "none", "none", []string{"auth.core"})
-	grWriteFile(t, repoRoot, "src/a.go", "package auth\n")
-	grWriteFile(t, repoRoot, "src/b.go", "package auth\n")
-	grEnableMissionLayout(t, repoRoot)
-	runID := grPlan(t, repoRoot, "--gate", "verify", "--unit", "auth", "--target", "candidate")
-	run := mustLoadRun(t, repoRoot, runID)
-
-	var quality []string
-	for _, ck := range run.Coverage {
-		if ck.Lens == gaterun.LensQuality && (ck.Kind == gaterun.SessionKindCode || ck.Kind == gaterun.SessionKindDesign) {
-			quality = append(quality, ck.Key)
-		}
-	}
-	if len(quality) != 4 {
-		t.Fatalf("expected two quality code+design pairs, got %v", quality)
-	}
-	submit := func(keys []string, report string) error {
-		t.Helper()
-		path := grWriteFile(t, t.TempDir(), "report.md", report)
-		var out, errOut bytes.Buffer
-		return runGateSubmit([]string{"--repo-root", repoRoot, "--run", runID, "--session", gaterun.SessionID(keys), "--keys", gateList(keys), "--report", path}, &out, &errOut)
-	}
-	submitOverCapacity := func(keys []string) {
-		t.Helper()
-		err := submit(keys, "Session over capacity: the batch exceeds one session\n")
-		if err == nil || !strings.Contains(err.Error(), "over capacity") {
-			t.Fatalf("expected the over-capacity declaration to be recorded, got %v", err)
-		}
-	}
-	mission := func(keys ...string) {
-		t.Helper()
-		var out, errOut bytes.Buffer
-		if err := runGateMission([]string{"--repo-root", repoRoot, "--run", runID, "--keys", gateList(keys), "--format", "prompt"}, &out, &errOut); err != nil {
-			t.Fatalf("split mission %v must run after the over-capacity declaration: %v (%s)", keys, err, errOut.String())
-		}
-	}
-
-	// The quality batch is the case the framework's split promise could not
-	// execute: its code keys carry the shared-task claim.
-	submitOverCapacity(quality)
-
-	// Re-submitting the refused batch, or missioning it again, must be refused
-	// without taking the claim back: either would leave the task reserved by a
-	// session that can never submit, and the split would fail again.
-	if err := submit(quality, "Session over capacity: the batch exceeds one session\n"); err == nil || !strings.Contains(err.Error(), "over_capacity") {
-		t.Fatalf("re-submitting a refused batch must stay terminal, got %v", err)
-	}
-	var refusedOut, refusedErr bytes.Buffer
-	if err := runGateMission([]string{"--repo-root", repoRoot, "--run", runID, "--keys", strings.Join(quality, ","), "--format", "prompt"}, &refusedOut, &refusedErr); err == nil || !strings.Contains(err.Error(), "over_capacity") {
-		t.Fatalf("missioning a refused batch must be refused instead of re-claiming its tasks, got %v", err)
-	}
-
-	pair := []string{"code:src/a.go", "design:auth:src/a.go"}
-	mission(pair...)
-
-	// A split session may itself turn out over capacity: the release must work
-	// for every round, not only the first.
-	submitOverCapacity(pair)
-	mission("code:src/a.go")
-
-	code := run.CoverageByKey("code:src/a.go")
-	if err := grSubmitPrinted(t, repoRoot, runID, gaterun.SessionID([]string{code.Key}), code.Key, grDefaultQualityReport(run, *code)); err != nil {
-		t.Fatalf("the split code session must be accepted: %v", err)
-	}
-
-	var statusJSON, errOut bytes.Buffer
-	if err := runGateStatus([]string{"--repo-root", repoRoot, "--run", runID, "--format", "json"}, &statusJSON, &errOut); err != nil {
-		t.Fatal(err)
-	}
-	var view gateRunView
-	if err := json.Unmarshal(statusJSON.Bytes(), &view); err != nil {
-		t.Fatal(err)
-	}
-	if containsString(view.SplitRequiredKeys, code.Key) {
-		t.Fatalf("the accepted split key must leave split_required_keys: %v", view.SplitRequiredKeys)
-	}
-	if !containsString(view.SplitRequiredKeys, "design:auth:src/a.go") {
-		t.Fatalf("the refused remainder must stay split-required: %v", view.SplitRequiredKeys)
-	}
-}
-
-// TestGateSubmitOverCapacityRequiresSplittableBatch: the over-capacity
-// declaration is the recovery signal for a batch that can be reduced. A
-// single-key batch — the unit-level scan, a lone item, or the final cross
-// synthesis — is atomic and has no smaller batch, so the
-// mission does not offer the declaration and gate-submit rejects its text as a
-// defective report instead of recording an unrecoverable terminal session.
 func TestGateSubmitOverCapacityRequiresSplittableBatch(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
 	grWriteSpecItems(t, repoRoot, "auth", "none", "none", []string{"auth.core"})

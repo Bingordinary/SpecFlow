@@ -6,12 +6,12 @@ import (
 )
 
 // Focus is a subset of the execution queue, never a different definition of
-// complete coverage. A design key must receive its public facts first.
+// complete coverage.
 func (r *Run) FocusKeys() []string {
 	var keys []string
 	for _, ck := range r.Coverage {
 		for _, id := range r.Focus {
-			if ck.Kind == SessionKindDesign && id == "code:"+ck.File || id == ck.Key || stringInSlice(r.ReportKeys(ck), id) || ck.Kind == SessionKindCode && id == "design:"+r.TargetName+":"+ck.File {
+			if id == ck.Key || stringInSlice(r.ReportKeys(ck), id) {
 				keys = append(keys, ck.Key)
 				break
 			}

@@ -1,6 +1,6 @@
 # Batch Gate Runs (`@all`)
 
-`validate@all`, `revalidate@all`, `verify@all`, and `reverify@all` drive the normal quality gates over every applicable current-layer target without a per-target trigger. They add no gate semantics: each target still executes its existing full, delta, or repair protocol and writes its own cache. A target whose plan or checklist preflight rejects before a run starts, or whose run is rejected without a cache under the existing snapshot rules, writes no cache and enters the round's blocker path below. This file owns selection, the review-only single-round protocol, the user-interaction boundary, and the round's re-check boundary.
+`validate@all`, `revalidate@all`, `verify@all`, and `reverify@all` drive the normal gates over every applicable current-layer target without a per-target trigger. They add no gate semantics: each target still executes its existing full, delta, or repair protocol and writes its own cache. A target whose plan or checklist preflight rejects before a run starts, or whose run is rejected without a cache under the existing snapshot rules, writes no cache and enters the round's blocker path below. This file owns selection, the review-only single-round protocol, the user-interaction boundary, and the round's re-check boundary.
 
 A `@all` trigger executes exactly one review-only round over every selected current-layer target: concurrent evaluation against one frozen state, then the count-only round summary and round blockers. No truth file is edited during the round. No finding is fixed, forked, or re-checked in the round. The trigger ends after that round. A later round never starts automatically; it requires a new user-triggered command selected from fresh status, and the user may start it in a new conversation or after compacting the conversation history.
 
@@ -31,7 +31,6 @@ Build the round's work set and execute every target's gate run using its existin
 
 - Each launched target has its own gate run and its own cache; planning, submission, and finalization use the tooling's repository lock for their short state transitions.
 - Reviewer sessions execute concurrently; the coordinator runs the round's targets concurrently and launches independent sessions as soon as their inputs are ready.
-- Concurrent verify runs over a shared public file coordinate through the existing shared-judgment task rules: a run reuses an accepted public task or waits for the assigned run.
 - Do not edit specs, rules, evidence records, or code during the round. Wait until every launched gate run in the round has finalized to a pass cache or a failure record and every round blocker is recorded before the next phase.
 
 A target that cannot produce a pass cache or a failure record in this round is recorded as a **round blocker** with the tool's rejection output or snapshot status, instead of waiting for a cache that will not be written:
@@ -62,7 +61,7 @@ Round blockers:
 **Round summary rules:**
 
 - `Units` and `Rules` partition the selected targets by object type: `selected = pass + fail + blocker`. A target whose only findings are P2/P3 advisories is `pass`; a target whose result is fail is `fail`; a target that writes no cache or result file in the round is `blocker` and appears under `Round blockers:`. Stable-only confirmation targets count as their underlying unit or rule.
-- `Findings` sums the retained non-deferred finding counts across finalized targets, with the P0–P3 counts summed per severity (they equal the total). Round blockers have no result file and are excluded; deferred findings are excluded and stay in the result files.
+- `Findings` sums the retained finding counts across finalized targets, with the P0–P3 counts summed per severity (they equal the total). Round blockers have no result file and are excluded.
 - `Resolution` sums the finalized targets' resolution counts: `Actionable + Needs decision = Findings`; these totals include the report-only P2/P3 advisory resolutions. All findings are report-only in this review-only round; no fix is applied.
 - Round blockers are listed one line each with target, rejection status or reason, and concrete required action; omit the section when there are none. Do not reprint the full tool output.
 - The summary lists no target rows, finding blocks, or per-target report bodies. Read details from the target result files instead.

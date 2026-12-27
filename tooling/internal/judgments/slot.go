@@ -13,9 +13,9 @@ import (
 //	<protocol>/<kind>/<unit>/<subject>/<context>
 //
 // The slot is a function of the record's own identity fields, so a query that
-// already knows the key — "the public code judgment for this file", "the item
-// decision for this acceptance item in the spec content I am binding" — computes
-// the directory instead of reading records to discover which ones apply. The
+// already knows the key — "the item decision for this acceptance item in the
+// spec content I am binding" — computes the directory instead of reading
+// records to discover which ones apply. The
 // directory holds the record files named by content hash, and, for a key with a
 // current decision, a `current` pointer naming the record in force.
 //
@@ -26,10 +26,10 @@ import (
 //     whole stale standard is dropped by removing one directory.
 //   - kind is the record kind, so a caller that wants one kind never walks the
 //     others.
-//   - unit is "_" when the key is not unit-bound (a public code judgment).
-//   - subject is the reviewed repository path for code and design, "_" for a
-//     kind whose subject is its unit, and a digest for an item, whose subject is
-//     free text that need not be a legal path component on every platform.
+//   - unit is "_" when the key is not unit-bound.
+//   - subject is a digest for an item, whose subject is free text that need not
+//     be a legal path component on every platform, and "_" for a unit-scan
+//     record whose subject is its unit.
 //   - context is the spec-context fingerprint an item decision was made in, and
 //     "_" for every kind whose decision is not bound to one spec content.
 func Slot(protocol, kind, unit, subject, context string) (string, error) {
@@ -94,28 +94,17 @@ func nameComponent(name string) (string, error) {
 	return name, nil
 }
 
-// subjectComponent encodes a subject: a repository path for code and design, a
-// digest for free-text item names, and "_" for a kind whose subject is its unit.
+// subjectComponent encodes a subject: a digest for free-text item names, and
+// "_" for a unit-scan record whose subject is its unit.
 func subjectComponent(kind, subject string) (string, error) {
 	switch kind {
-	case Code, Design:
-		if strings.TrimSpace(subject) == "" {
-			return "", fmt.Errorf("a %s judgment requires a subject path", kind)
-		}
-		parts := strings.Split(subject, "/")
-		for _, part := range parts {
-			if !validPathComponent(part) {
-				return "", fmt.Errorf("subject path %q is not a repository-relative path", subject)
-			}
-		}
-		return strings.Join(parts, "/"), nil
 	case Item:
 		if strings.TrimSpace(subject) == "" {
 			return "", fmt.Errorf("an item judgment requires a subject")
 		}
 		return ItemSubjectKey(subject), nil
 	default:
-		// architecture and unit: the subject is the unit, already in the path.
+		// unit: the subject is the unit, already in the path.
 		return "_", nil
 	}
 }

@@ -25,11 +25,8 @@ const Directory = "docs/specs/meta/validation/judgments"
 // ProtocolVersion names the verify review protocol. Bump it when the protocol's
 // read surface or judgment steps change: records filed under another protocol
 // are not current and a verify run must recreate them.
-const ProtocolVersion = "verify-8-quality-conclusions-owned-evidence"
+const ProtocolVersion = "verify-8-alignment-owned-evidence"
 const RecordVersion = 5
-const Code = "code"
-const Design = "design"
-const Architecture = "architecture"
 const Item = "item"
 const Unit = "unit"
 
@@ -194,7 +191,7 @@ var idPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // order a bare id is probed in. A record's kind is part of its identity, so it
 // lives in the path: a caller that wants one kind enumerates that directory
 // instead of reading every record to discover what it is.
-var KindDirectories = []string{Code, Design, Architecture, Item, Unit}
+var KindDirectories = []string{Item, Unit}
 
 func knownKind(kind string) bool {
 	for _, known := range KindDirectories {
@@ -269,7 +266,7 @@ func Prepare(root string, r Record) (PreparedRecord, error) {
 		}
 	}
 	switch r.Kind {
-	case Code, Design, Architecture, Item, Unit:
+	case Item, Unit:
 	default:
 		return PreparedRecord{}, fmt.Errorf("unknown judgment kind %q", r.Kind)
 	}
@@ -793,7 +790,7 @@ func verifyRecordPins(root string, r *Record, ref Reference, layer string, seen 
 		return err
 	}
 	// The record binds the judging standard of its own session class: a Step
-	// or Quality Lens edit re-runs exactly the classes that apply it, while a
+	// or Step edit re-runs exactly the classes that apply it, while a
 	// shared-document edit re-runs every class (framework/validation_cache.md
 	// §Standard binding).
 	expected, err := VerifySessionFingerprint(root, sessionKindOfRecord(r.Kind))
@@ -907,8 +904,8 @@ func verifyRecord(root string, r *Record, ref Reference, layer string, seen map[
 	return nil
 }
 
-// Run-scoped finding ids and task keys do not change the decision. Severity,
-// evidence and ownership do, even when the alignment verdict stays the same.
+// Run-scoped finding ids do not change the decision. Severity, evidence, and
+// finding content do, even when the alignment verdict stays the same.
 func sameItemDecision(a, b *Record) (bool, error) {
 	decision := func(r *Record) (string, error) {
 		var result struct {
@@ -917,7 +914,6 @@ func sameItemDecision(a, b *Record) (bool, error) {
 				Severity string `json:"severity"`
 				Text     string `json:"text"`
 				Detail   string `json:"detail"`
-				OwnedBy  string `json:"owned_by"`
 			} `json:"findings"`
 		}
 		if err := json.Unmarshal(r.Result, &result); err != nil || len(result.EffectiveStatus) != 1 {

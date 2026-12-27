@@ -49,7 +49,7 @@ func TestSurfacesCommandReportsOverlap(t *testing.T) {
 		t.Fatalf("runSurfaces: %v\n%s", err, stderr.String())
 	}
 	out := stdout.String()
-	if !strings.Contains(out, "File judgments:") || !strings.Contains(out, "pkg/a.go") {
+	if !strings.Contains(out, "Surface associations") || !strings.Contains(out, "pkg/a.go") {
 		t.Fatalf("expected overlap in report:\n%s", out)
 	}
 
@@ -92,7 +92,7 @@ func TestSurfacesToleratesUnusableVerifyCache(t *testing.T) {
 	if err := runSurfaces([]string{"--repo-root", repoRoot}, &stdout, &stderr); err != nil {
 		t.Fatalf("surfaces must not be blocked by an unusable verify cache: %v\n%s", err, stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "File judgments:") {
+	if !strings.Contains(stdout.String(), "Surface associations") {
 		t.Fatalf("expected the surfaces report, got:\n%s", stdout.String())
 	}
 }

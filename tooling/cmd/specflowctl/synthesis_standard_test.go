@@ -60,7 +60,7 @@ func TestVerifyDeltaRechecksSynthesisWhenItsStandardMoves(t *testing.T) {
 	editSynthesisStandard(t, root)
 
 	// The cache cannot prove the relationship verdict is current.
-	check, err := checkUnitVerifyMerged(freshDerivation(t, root), root, "auth", "candidate")
+	check, err := checkUnitVerifyCoverage(freshDerivation(t, root), root, "auth", "candidate")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestVerifyDeltaRechecksSynthesisWhenItsStandardMoves(t *testing.T) {
 	if len(run.Coverage) != 0 {
 		t.Fatalf("a synthesis-only re-run must carry every local class, got coverage %v", coverageKeysOf(run))
 	}
-	for _, key := range []string{"unit:auth", "item:auth:auth.core", "code:contracts.js", "design:auth:contracts.js", "architecture:auth"} {
+	for _, key := range []string{"unit:auth", "item:auth:auth.core"} {
 		if !grContainsString(run.CarriedKeys, key) {
 			t.Fatalf("local conclusion %q must carry, got %v", key, run.CarriedKeys)
 		}
@@ -125,7 +125,7 @@ func TestVerifyCacheWithoutSynthesisStandardIsStale(t *testing.T) {
 	if err := os.WriteFile(path, []byte(without), 0644); err != nil {
 		t.Fatal(err)
 	}
-	check, err := checkUnitVerifyMerged(freshDerivation(t, root), root, "auth", "candidate")
+	check, err := checkUnitVerifyCoverage(freshDerivation(t, root), root, "auth", "candidate")
 	if err != nil {
 		t.Fatal(err)
 	}

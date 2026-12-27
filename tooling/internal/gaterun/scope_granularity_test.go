@@ -165,55 +165,6 @@ func TestVerifyItemCodeBasisPinsOnlyDeclaredSymbols(t *testing.T) {
 	}
 }
 
-func TestVerifyArchitecturePinsStructuralSurface(t *testing.T) {
-	root := newRepo(t)
-	writeGoAnchorUnit(t, root)
-	run, err := Plan(root, GateVerify, TargetKindUnit, "auth", TargetCandidate, ModeFull, nil, nil, nil, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	var arch CoverageKey
-	for _, ck := range run.Coverage {
-		if ck.Kind == SessionKindArchitecture {
-			arch = ck
-			break
-		}
-	}
-	if arch.Key == "" {
-		t.Fatalf("missing architecture key: %+v", run.Coverage)
-	}
-	result := SessionResult{Kind: arch.Kind, Verdicts: map[string]string{arch.Key: "acceptable"}, SpecBasis: map[string][]string{arch.Key: {"Narrative"}}}
-	ref, err := SaveJudgment(root, run, arch, &result, "fixture", nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	record, err := judgments.Load(root, ref)
-	if err != nil {
-		t.Fatal(err)
-	}
-	foundStructure := false
-	for _, dep := range record.Dependencies {
-		for _, d := range dep.Deps {
-			if strings.HasPrefix(d, "region:code_structure:") {
-				foundStructure = true
-			}
-		}
-	}
-	if !foundStructure {
-		t.Fatalf("architecture record does not pin code structure: %+v", record.Dependencies)
-	}
-	// A function-body edit keeps the architecture structure valid; a new
-	// declaration changes the structural surface.
-	writeFile(t, root, "src/auth.go", "package auth\n\nfunc Login() string {\n\treturn \"changed\"\n}\n\nfunc Logout() {}\n")
-	if err := judgments.Check(root, ref, TargetCandidate); err != nil {
-		t.Fatalf("function-body edit must not invalidate architecture: %v", err)
-	}
-	writeFile(t, root, "src/auth.go", "package auth\n\nfunc Login() string {\n\treturn \"changed\"\n}\n\nfunc Logout() {}\n\nfunc Session() {}\n")
-	if err := judgments.Check(root, ref, TargetCandidate); err == nil {
-		t.Fatal("a new declaration must invalidate the architecture structure pin")
-	}
-}
-
 func TestVerifyItemCodeBasisPinsTransitiveCallClosure(t *testing.T) {
 	root := newRepo(t)
 	specPath := "docs/specs/units/candidate/unit_auth.md"
@@ -352,7 +303,7 @@ acceptance_item_set:
 	result := SessionResult{Kind: item.Kind, Verdicts: map[string]string{item.Key: "ALIGNED"}, CodeBasis: map[string][]string{item.Key: {"src/auth.go#Login"}}}
 	var firstID string
 	for i := 0; i < 25; i++ {
-		ref, err := emitJudgmentRecordWith(root, run, item, &result, "fixture", nil, nil, nil, func(record judgments.Record) (judgments.Reference, error) {
+		ref, err := emitJudgmentRecord(root, run, item, &result, "fixture", nil, nil, func(record judgments.Record) (judgments.Reference, error) {
 			prepared, err := judgments.Prepare(root, record)
 			if err != nil {
 				return judgments.Reference{}, err
@@ -451,7 +402,7 @@ func TestDeltaSpecStructureChangeRerunsEvidenceStructureObjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"evidence:unit_auth:structure", "evidence:unit_auth:clarity", "global:graph"} {
+	for _, id := range []string{"evidence:unit_auth:structure", "evidence:unit_auth:consistency", "global:graph"} {
 		if !containsRerunObject(run, id) {
 			t.Fatalf("%s must re-run after a spec structural change; rerun=%v", id, run.RerunObjects)
 		}

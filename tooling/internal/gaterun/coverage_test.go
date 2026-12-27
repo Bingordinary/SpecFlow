@@ -28,13 +28,6 @@ func testProtocolFor(t *testing.T, root, gate, targetKind string) string {
 	return judgments.MustProtocol(root, gate, targetKind)
 }
 
-// testCodeProtocol is the deployed standard a public code record binds.
-func testCodeProtocol(t *testing.T, root string) string {
-	t.Helper()
-	testsupport.DeployStandard(t, root)
-	return judgments.MustVerifySessionFingerprint(root, judgments.ProtocolSessionCode)
-}
-
 // testItemProtocol is the deployed standard an acceptance-item record binds.
 func testItemProtocol(t *testing.T, root string) string {
 	t.Helper()
@@ -221,7 +214,7 @@ func writeValidateBaselineFor(t *testing.T, repoRoot, unit string, entries []val
 // mainCheckMarkers lists every validate check as a cache check marker.
 func mainCheckMarkers() []validationcache.CheckEntry {
 	var checks []validationcache.CheckEntry
-	for _, key := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", ClarityCheck} {
+	for _, key := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", ConsistencyCheck} {
 		checks = append(checks, validationcache.CheckEntry{Check: key})
 	}
 	return checks
@@ -392,7 +385,7 @@ func TestLoadCarriedResultsAssociatesCrossFindingWithAffectedKey(t *testing.T) {
 	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
 	entry := evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/unit_auth.md", mainCheckMarkers())
 	statuses := map[string]string{}
-	for _, key := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", ClarityCheck} {
+	for _, key := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", ConsistencyCheck} {
 		statuses[key] = "pass"
 	}
 	judgments, err := json.Marshal(JudgmentBaseline{
@@ -533,7 +526,7 @@ func TestDeltaPlanFailureRecordDerivesRepair(t *testing.T) {
 			t.Fatalf("every Check 5 object must re-run, missing %s in %v", object.ID, run.RerunObjects)
 		}
 	}
-	for _, key := range []string{"1", "2", "3", "4", "6", "7", "8", "9", ClarityCheck} {
+	for _, key := range []string{"1", "2", "3", "4", "6", "7", "8", "9", ConsistencyCheck} {
 		if !stringInSlice(run.CarriedKeys, key) {
 			t.Fatalf("pass check %s must carry, got %v", key, run.CarriedKeys)
 		}
@@ -1091,9 +1084,29 @@ func writeGateBaseline(t *testing.T, repoRoot, command, result, basis string, bl
 	}
 }
 
-// TestVerifyCoverageUnionsLenses verifies a merged verify plan covers the
-// alignment items and the declared code files, each tagged with its lens.
-func TestVerifyCoverageUnionsLenses(t *testing.T) {
+// TestValidateCoverageRejectsRetiredVerifyLens pins the narrowed verify
+// coverage contract: only item and unit-scan keys under the alignment lens
+// are accepted.
+func TestValidateCoverageRejectsRetiredVerifyLens(t *testing.T) {
+	run := &Run{Gate: GateVerify, TargetKind: TargetKindUnit, TargetName: "auth"}
+	for _, tc := range []struct {
+		name string
+		ck   CoverageKey
+	}{
+		{"quality lens", CoverageKey{Key: "code:src/auth.go", Kind: "code", Lens: "quality"}},
+		{"design kind", CoverageKey{Key: "design:auth:src/auth.go", Kind: "design", Lens: LensAlignment}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := validateCoverage(run, []CoverageKey{tc.ck}); err == nil {
+				t.Fatalf("expected %s coverage key to be rejected", tc.name)
+			}
+		})
+	}
+}
+
+// TestVerifyCoverageIsBehavioralAlignment verifies a verify plan covers the
+// acceptance items plus the unit-level scan, all tagged alignment.
+func TestVerifyCoverageIsBehavioralAlignment(t *testing.T) {
 	repoRoot := newRepo(t)
 	writeUnitItemsSpec(t, repoRoot, "auth.core", "auth.aux")
 
@@ -1105,7 +1118,7 @@ func TestVerifyCoverageUnionsLenses(t *testing.T) {
 	for _, ck := range run.Coverage {
 		got[ck.Key] = ck.Lens
 	}
-	want := map[string]string{"item:auth:auth.core": LensAlignment, "item:auth:auth.aux": LensAlignment, "unit:auth": LensAlignment, "code:src/main.go": LensQuality, "design:auth:src/main.go": LensQuality, "architecture:auth": LensQuality}
+	want := map[string]string{"item:auth:auth.core": LensAlignment, "item:auth:auth.aux": LensAlignment, "unit:auth": LensAlignment}
 	if len(got) != len(want) {
 		t.Fatalf("coverage = %v, want %v", got, want)
 	}
@@ -1184,9 +1197,9 @@ func TestValidateSessionCarriesObjectBatch(t *testing.T) {
 	}
 }
 
-// TestBuildSessionSpecRejectsMixedLenses verifies lens purity: a session's
-// assigned key batch must be entirely within one lens.
-func TestBuildSessionSpecRejectsMixedLenses(t *testing.T) {
+// TestBuildSessionSpecRejectsMixedKinds verifies a session's assigned key
+// batch must stay within one report kind.
+func TestBuildSessionSpecRejectsMixedKinds(t *testing.T) {
 	repoRoot := newRepo(t)
 	writeUnitItemsSpec(t, repoRoot, "auth.core")
 
@@ -1194,60 +1207,14 @@ func TestBuildSessionSpecRejectsMixedLenses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := BuildSessionSpec(repoRoot, run, []string{"item:auth:auth.core", "code:src/main.go"}); err == nil || !strings.Contains(err.Error(), "mixes") {
-		t.Fatalf("expected a mixed-lens batch to be rejected, got %v", err)
+	if _, err := BuildSessionSpec(repoRoot, run, []string{"item:auth:auth.core", "unit:auth"}); err == nil || !strings.Contains(err.Error(), "mixes") {
+		t.Fatalf("expected a mixed-kind batch to be rejected, got %v", err)
 	}
-	// Each lens alone is a legal batch.
 	if _, err := BuildSessionSpec(repoRoot, run, []string{"item:auth:auth.core"}); err != nil {
-		t.Fatalf("alignment-only batch rejected: %v", err)
+		t.Fatalf("item batch rejected: %v", err)
 	}
-	if _, err := BuildSessionSpec(repoRoot, run, []string{"code:src/main.go"}); err != nil {
-		t.Fatalf("quality-only batch rejected: %v", err)
-	}
-}
-
-// TestBuildSessionSpecCoBatchesCodeAndDesign verifies the code+design pairing:
-// one session may hold a file's code key and its unit's design key — it is
-// self-contained (no DependsOn for the paired file) and carries the combined
-// instruction context — while every other kind mix stays rejected.
-func TestBuildSessionSpecCoBatchesCodeAndDesign(t *testing.T) {
-	repoRoot := newRepo(t)
-	writeUnitItemsSpec(t, repoRoot, "auth.core")
-
-	run, err := Plan(repoRoot, GateVerify, TargetKindUnit, "auth", TargetCandidate, ModeFull, nil, nil, nil, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	spec, err := BuildSessionSpec(repoRoot, run, []string{"code:src/main.go", "design:auth:src/main.go"})
-	if err != nil {
-		t.Fatalf("code+design pairing rejected: %v", err)
-	}
-	if spec.Kind != SessionKindDesign {
-		t.Fatalf("paired session kind = %q, want %q", spec.Kind, SessionKindDesign)
-	}
-	if len(spec.DependsOn) != 0 {
-		t.Fatalf("paired session depends on %v — it must be self-contained", spec.DependsOn)
-	}
-	combined := false
-	for _, c := range spec.Context {
-		if strings.Contains(c, "Co-batched public+design session") {
-			combined = true
-		}
-	}
-	if !combined {
-		t.Fatalf("paired session lacks the combined context, got %v", spec.Context)
-	}
-	// An unpaired design key in the same batch keeps its dependency.
-	spec, err = BuildSessionSpec(repoRoot, run, []string{"design:auth:src/main.go"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(spec.DependsOn) == 0 {
-		t.Fatal("unpaired design session must still depend on its code session")
-	}
-	// Architecture keys cannot join a pair.
-	if _, err := BuildSessionSpec(repoRoot, run, []string{"code:src/main.go", "architecture:auth"}); err == nil || !strings.Contains(err.Error(), "pair") {
-		t.Fatalf("expected code+architecture mix to be rejected, got %v", err)
+	if _, err := BuildSessionSpec(repoRoot, run, []string{"unit:auth"}); err != nil {
+		t.Fatalf("unit batch rejected: %v", err)
 	}
 }
 
@@ -1280,7 +1247,7 @@ func TestValidateDeltaRerunsOnlyTheGroupWhoseStandardMoved(t *testing.T) {
 	if got := strings.Join(coverageKeysOf(run), ","); got != "acceptance" {
 		t.Fatalf("coverage = %s, want acceptance", got)
 	}
-	for _, key := range []string{"1", "2", "3", "4", "6", "7", "8", "9", ClarityCheck} {
+	for _, key := range []string{"1", "2", "3", "4", "6", "7", "8", "9", ConsistencyCheck} {
 		if !stringInSlice(run.CarriedKeys, key) {
 			t.Fatalf("check %s must carry: its group standard is unchanged, carried=%v", key, run.CarriedKeys)
 		}
@@ -1435,14 +1402,14 @@ func TestVerifyRepairRemovedFailedKeyDegrades(t *testing.T) {
 	if run.Mode != ModeRepair {
 		t.Fatalf("a failure-record baseline must derive the repair, got mode %q", run.Mode)
 	}
-	if got := strings.Join(coverageKeysOf(run), ","); got != "item:auth:auth.core,unit:auth,code:src/main.go,design:auth:src/main.go,architecture:auth" {
+	if got := strings.Join(coverageKeysOf(run), ","); got != "item:auth:auth.core,unit:auth" {
 		t.Fatalf("expected the full current coverage set, got %s", got)
 	}
 	if len(run.CarriedKeys) != 0 {
 		t.Fatalf("a degraded plan carries nothing over, got %v", run.CarriedKeys)
 	}
-	if notice := strings.Join(run.Notices, " "); !strings.Contains(notice, "is not in the current coverage surface — the plan covers the full scope") {
-		t.Fatalf("missing the unmappable-failed-key degradation notice: %v", run.Notices)
+	if notice := strings.Join(run.Notices, " "); !strings.Contains(notice, "the plan covers the full scope") {
+		t.Fatalf("missing the full-scope degradation notice: %v", run.Notices)
 	}
 }
 
@@ -1712,43 +1679,28 @@ func TestCoverageProgressClosure(t *testing.T) {
 
 // TestPartitionBatchesGroupsRunnableSessions pins issue #85's root fix: a hint
 // that batches uncovered keys must emit sessions the tool accepts and can
-// materialize. A verify run's alignment and quality keys never share a batch,
-// and a file's quality `code:<file>` key co-batches its unit's
-// `design:<unit>:<file>` key — the one-pass public+design composition whose
-// design judgment is ready without a separately accepted public record.
+// materialize. Verify keys of different report kinds never share a batch.
 func TestPartitionBatchesGroupsRunnableSessions(t *testing.T) {
 	verify := &Run{
 		RunID: "20261016-130829-d75443",
 		Coverage: []CoverageKey{
 			{Key: "item:auth:auth.core", Kind: SessionKindItem, Lens: LensAlignment},
 			{Key: "unit:auth", Kind: SessionKindUnit, Lens: LensAlignment},
-			{Key: "code:src/auth.go", Kind: SessionKindCode, Lens: LensQuality, File: "src/auth.go"},
-			{Key: "design:auth:src/auth.go", Kind: SessionKindDesign, Lens: LensQuality, File: "src/auth.go"},
 		},
 	}
-	all := []string{"item:auth:auth.core", "unit:auth", "code:src/auth.go", "design:auth:src/auth.go"}
-	want := [][]string{{"item:auth:auth.core"}, {"unit:auth"}, {"code:src/auth.go", "design:auth:src/auth.go"}}
+	all := []string{"item:auth:auth.core", "unit:auth"}
+	want := [][]string{{"item:auth:auth.core"}, {"unit:auth"}}
 	if got := PartitionBatches(verify, all); !reflect.DeepEqual(got, want) {
-		t.Fatalf("verify batches = %v, want the file's code+design co-batched %v", got, want)
+		t.Fatalf("verify batches = %v, want %v", got, want)
 	}
-	// An uncovered design key whose code key is not in the set (already
-	// accepted or carried) stays alone — its public record is ready — and a key
-	// outside the coverage set is ignored rather than rendered into a batch the
-	// tool would reject.
-	if got, want := PartitionBatches(verify, []string{"design:auth:src/auth.go", "unit:auth", "ghost"}), [][]string{{"unit:auth"}, {"design:auth:src/auth.go"}}; !reflect.DeepEqual(got, want) {
+	if got, want := PartitionBatches(verify, []string{"unit:auth", "ghost"}), [][]string{{"unit:auth"}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("subset batches = %v, want %v", got, want)
-	}
-	if got, want := PartitionBatches(verify, []string{"code:src/auth.go", "design:auth:src/auth.go"}), [][]string{{"code:src/auth.go", "design:auth:src/auth.go"}}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("pair batches = %v, want the code+design pair co-batched %v", got, want)
 	}
 }
 
 func buildVerifyBaselineFixture(t *testing.T, root string, entries []validationcache.FileEntry, statuses map[string]string, designAnchors ...[]string) ([]validationcache.FileEntry, JudgmentBaseline) {
 	t.Helper()
-	anchors := []string{"Narrative", "Promises"}
-	if len(designAnchors) > 0 {
-		anchors = designAnchors[0]
-	}
+	_ = designAnchors
 	var extra []string
 	for _, entry := range entries {
 		if strings.HasPrefix(entry.Path, "tests/") {
@@ -1771,14 +1723,11 @@ func buildVerifyBaselineFixture(t *testing.T, root string, entries []validationc
 	state := JudgmentBaseline{SchemaVersion: validationcache.RecordStateSchemaVerify, LogicalStatus: map[string]string{}, SynthesisDigest: "sha256:test", Records: map[string]judgments.Binding{}}
 	var generated []validationcache.FileEntry
 	for _, ck := range coverage {
-		old := ck.File
+		old := ck.Unit
 		if ck.Kind == SessionKindItem {
 			old = ck.Item
 		}
 		verdict := "acceptable"
-		if ck.Kind == SessionKindCode {
-			verdict = "facts"
-		}
 		if ck.Kind == SessionKindItem {
 			verdict = "ALIGNED"
 		}
@@ -1818,18 +1767,10 @@ func buildVerifyBaselineFixture(t *testing.T, root string, entries []validationc
 			}
 			result.Verdicts = map[string]string{ck.Key: AggregateUnitScanVerdict(result.Rows)}
 		}
-		if ck.Kind == SessionKindDesign || ck.Kind == SessionKindArchitecture {
-			result.SpecBasis = map[string][]string{ck.Key: anchors}
-		}
 		for _, p := range coverageReadRefs(root, run, ck) {
 			generated = append(generated, evidenceEntryWithChecks(t, root, p, []validationcache.CheckEntry{{Check: ck.Key, Lens: ck.Lens, Status: status}}))
 		}
-		ref, err := SaveJudgment(root, run, ck, &result, "fixture", func() []judgments.Binding {
-			if ck.Kind == SessionKindDesign {
-				return []judgments.Binding{state.Records["code:"+ck.File]}
-			}
-			return nil
-		}(), nil)
+		ref, err := SaveJudgment(root, run, ck, &result, "fixture", nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1838,44 +1779,10 @@ func buildVerifyBaselineFixture(t *testing.T, root string, entries []validationc
 	return generated, state
 }
 
-func TestLoadDeferredFindingsRebindsQualityKeysAndPreservesSource(t *testing.T) {
-	root := newRepo(t)
-	entry := validationcache.DeferredEntry{
-		FindingID: "source-run/architecture:source/F1", OwnerUnit: "owner",
-		SourceUnit: "source", SourceRun: "source-run", Severity: "P1", Resolution: "needs_decision",
-		Text: "shared boundary violation", Detail: "full finding detail",
-		SourceKey:    "architecture:source",
-		AffectedKeys: []string{"architecture:source", "design:source:shared.go", "code:shared.go", "relationship:shared", "design:source-extra:shared.go", "code:design:source:shared.go"},
-		EvidencePath: "shared.go", Reason: "owner is responsible",
-	}
-	if err := validationcache.WriteDeferredLedger(root, validationcache.DeferredLedger{SchemaVersion: 1, Entries: []validationcache.DeferredEntry{entry}}); err != nil {
-		t.Fatal(err)
-	}
-	findings, err := loadDeferredFindings(root, "owner")
-	if err != nil || len(findings) != 1 {
-		t.Fatalf("load deferral: %+v %v", findings, err)
-	}
-	got := findings[0]
-	if got.SourceUnit != entry.SourceUnit || got.SourceRun != entry.SourceRun || got.Finding.ID != entry.FindingID || got.Finding.SourceKey != "architecture:owner" {
-		t.Fatalf("owner key or provenance lost: %+v", got)
-	}
-	if got.Finding.Resolution != "needs_decision" {
-		t.Fatalf("finding resolution lost across deferral routing: %+v", got.Finding)
-	}
-	want := "architecture:owner,design:owner:shared.go,code:shared.go,relationship:shared,design:source-extra:shared.go,code:design:source:shared.go"
-	if strings.Join(got.Finding.AffectedKeys, ",") != want {
-		t.Fatalf("affected keys = %v", got.Finding.AffectedKeys)
-	}
-	ledger, err := validationcache.ReadDeferredLedger(root)
-	if err != nil || len(ledger.Entries) != 1 || ledger.Entries[0].SourceKey != entry.SourceKey || strings.Join(ledger.Entries[0].AffectedKeys, ",") != strings.Join(entry.AffectedKeys, ",") {
-		t.Fatalf("source ledger was rewritten: %+v %v", ledger, err)
-	}
-}
-
 // TestVerifyEvidenceFilesAreReadOnlyEvidence pins the affects.evidence_files
 // contract: a cited evidence file joins the run snapshot and the item
-// session's read refs, but it never becomes a quality coverage key
-// (code:/design:) and never enters the code surface.
+// session's read refs, but it never becomes a verify coverage key and never
+// enters the code surface.
 func TestVerifyEvidenceFilesAreReadOnlyEvidence(t *testing.T) {
 	repoRoot := newRepo(t)
 	writeFile(t, repoRoot, "src/main.go", "package main\n")
@@ -1901,7 +1808,7 @@ func TestVerifyEvidenceFilesAreReadOnlyEvidence(t *testing.T) {
 	for i := range coverage {
 		ck := &coverage[i]
 		if ck.Key == "code:"+evidence || ck.Key == "design:auth:"+evidence {
-			t.Fatalf("evidence file became a quality coverage key: %s", ck.Key)
+			t.Fatalf("evidence file became a verify coverage key: %s", ck.Key)
 		}
 		if ck.Key == "item:auth:auth.core" {
 			item = ck
@@ -2025,8 +1932,9 @@ func TestExtendRejectsUnresolvedLogicalInput(t *testing.T) {
 
 // TestExtendRefreshesUncoveredSessionReadRefs pins the recovery contract: a
 // supplement must reach the read refs of every session that re-missions over
-// it — including a public code key, whose read surface is materialized at
-// plan time and must be refreshed, not left at its plan-time value.
+// it — including the acceptance-item and unit-scan keys, whose read surfaces
+// are materialized at plan time and must be refreshed, not left at their
+// plan-time values.
 func TestExtendRefreshesUncoveredSessionReadRefs(t *testing.T) {
 	repoRoot := newRepo(t)
 	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
@@ -2040,7 +1948,7 @@ func TestExtendRefreshesUncoveredSessionReadRefs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"item:auth:auth.core", "code:src/main.go"} {
+	for _, key := range []string{"item:auth:auth.core", "unit:auth"} {
 		spec, err := BuildSessionSpec(repoRoot, extended, []string{key})
 		if err != nil {
 			t.Fatal(err)
@@ -2105,33 +2013,5 @@ func TestItemReadRefsAreDeclaredSurfaceOnly(t *testing.T) {
 	}
 	if !stringInSlice(reads, "src/main.go") {
 		t.Fatalf("declared surface missing from the item read refs: %v", reads)
-	}
-}
-
-// TestStubScanNoticeListsCandidates pins the Step 6 mechanization: gate-plan
-// scans the declared code surface and records candidate hits in the run's
-// notice; a clean surface produces no scan notice.
-func TestStubScanNoticeListsCandidates(t *testing.T) {
-	repoRoot := newRepo(t)
-	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
-	writeFile(t, repoRoot, "src/main.go", "package main\n\n// placeholder implementation\n")
-	run, err := Plan(repoRoot, GateVerify, TargetKindUnit, "auth", TargetCandidate, ModeFull, nil, nil, nil, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	notices := strings.Join(run.Notices, "\n")
-	if !strings.Contains(notices, "stub scan: 1 candidate hit") || !strings.Contains(notices, "src/main.go:3") {
-		t.Fatalf("expected a stub-scan notice with the candidate, got:\n%s", notices)
-	}
-
-	// A clean surface produces no scan notice.
-	writeUnit(t, repoRoot, "candidate", "beta", "none", "none", "src-beta", "")
-	writeFile(t, repoRoot, "src-beta/clean.go", "package main\n\nfunc f() int { return 1 }\n")
-	clean, err := Plan(repoRoot, GateVerify, TargetKindUnit, "beta", TargetCandidate, ModeFull, nil, nil, nil, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(strings.Join(clean.Notices, "\n"), "stub scan:") {
-		t.Fatalf("clean surface must produce no scan notice, got: %v", clean.Notices)
 	}
 }

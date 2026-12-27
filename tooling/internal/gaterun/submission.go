@@ -32,12 +32,12 @@ type SubmissionPlan struct {
 }
 
 // PrepareAcceptedSubmission precomputes and validates every pending record,
-// public judgment record, shared-task binding, run-state update, and session
+// public judgment record, pending records, run-state update, and session
 // state write for one accepted session. Any validation error — including a
 // snapshot or promise-pin drift — returns before the first write, so the
 // caller can record the attempt as rejected with no partial store state.
 // Snapshot, promise-pin, and run-state failures are wrapped as InputFailure;
-// report-content errors (for example a SpecBasisError or a unit-scan finding
+// report-content errors (for example a unit-scan finding
 // coverage error) stay unwrapped so the caller records them as report
 // rejections the reviewer can correct.
 func PrepareAcceptedSubmission(repoRoot string, run *Run, spec *SessionSpec, state *SessionState) (*SubmissionPlan, error) {
@@ -54,64 +54,6 @@ func PrepareAcceptedSubmission(repoRoot string, run *Run, spec *SessionSpec, sta
 		run:             run,
 		preparedRecords: map[string]judgments.Binding{},
 	}
-	preparedPublic := map[string]*judgments.Record{}
-
-	if spec.Kind != SessionKindCross {
-		for _, key := range state.Keys {
-			ck := preparedRun.CoverageByKey(key)
-			if ck == nil || ck.Kind != SessionKindCode {
-				continue
-			}
-			var record judgments.Record
-			if _, err := emitJudgmentRecordWith(repoRoot, &preparedRun, *ck, state.Result, state.Report, nil, nil, nil, func(built judgments.Record) (judgments.Reference, error) {
-				record = built
-				return judgments.Reference{}, nil
-			}); err != nil {
-				return nil, err
-			}
-			prepared, err := judgments.Prepare(repoRoot, record)
-			if err != nil {
-				return nil, WrapInputFailure(err)
-			}
-			storePath, err := judgments.StoredPath(repoRoot, prepared.Reference)
-			if err != nil {
-				return nil, WrapInputFailure(err)
-			}
-			if _, statErr := os.Stat(storePath); statErr == nil {
-				if _, err := judgments.Load(repoRoot, prepared.Reference); err != nil {
-					return nil, WrapInputFailure(err)
-				}
-			} else if os.IsNotExist(statErr) {
-				recordToPublish := prepared
-				plan.writes = append(plan.writes, plannedWrite{path: storePath, record: &recordToPublish})
-			} else {
-				return nil, WrapInputFailure(statErr)
-			}
-
-			task, err := readTask(repoRoot, ck.Task)
-			if err != nil {
-				return nil, WrapInputFailure(err)
-			}
-			ref := prepared.Reference
-			task.Record = &ref
-			taskData, err := json.Marshal(task)
-			if err != nil {
-				return nil, WrapInputFailure(err)
-			}
-			taskFile, err := taskPath(repoRoot, task.ID)
-			if err != nil {
-				return nil, WrapInputFailure(err)
-			}
-			plan.writes = append(plan.writes, plannedWrite{path: taskFile, data: taskData, perm: 0644})
-
-			binding := judgments.Binding{Reference: prepared.Reference, Layer: preparedRun.Target, Source: "executed"}
-			preparedRun.Records[key] = binding
-			plan.preparedRecords[key] = binding
-			recordCopy := record
-			preparedPublic[prepared.Reference.ID] = &recordCopy
-		}
-	}
-
 	if spec.Kind != SessionKindCross {
 		for _, key := range spec.Keys {
 			ck := preparedRun.CoverageByKey(key)
@@ -119,43 +61,21 @@ func PrepareAcceptedSubmission(repoRoot string, run *Run, spec *SessionSpec, sta
 				return nil, WrapInputFailure(fmt.Errorf("pending session %q carries coverage key %q that is not in the run", spec.SessionID, key))
 			}
 			var record judgments.Record
-			if ck.Kind == SessionKindCode {
-				binding, ok := preparedRun.Records[ck.Key]
-				if !ok {
-					return nil, WrapInputFailure(fmt.Errorf("pending judgment for %s: public judgment %s carries no canonical store binding", key, ck.Key))
-				}
-				public, ok := preparedPublic[binding.Reference.ID]
-				if !ok {
-					loaded, err := judgments.Load(repoRoot, binding.Reference)
-					if err != nil {
-						return nil, WrapInputFailure(err)
-					}
-					public = loaded
-				}
-				record = *public
+			keyResult := *state.Result
+			if ck.Kind == SessionKindChecks {
+				// A pending check-group record is one group's judgment: keep
+				// only the group's checks and the findings that affect them,
+				// so a joined session cannot project a finding onto another
+				// group in a later run.
+				keyResult = projectChecksResult(&preparedRun, keyResult, preparedRun.ReportKeys(*ck))
 			} else {
-				var refs []judgments.Binding
-				if ck.Kind == SessionKindDesign {
-					if public, ok := preparedRun.Records[DesignPublicKey(*ck)]; ok {
-						refs = append(refs, public)
-					}
-				}
-				keyResult := *state.Result
-				if ck.Kind == SessionKindChecks {
-					// A pending check-group record is one group's judgment: keep
-					// only the group's checks and the findings that affect them,
-					// so a joined session cannot project a finding onto another
-					// group in a later run.
-					keyResult = projectChecksResult(&preparedRun, keyResult, preparedRun.ReportKeys(*ck))
-				} else {
-					keyResult = KeyResult(*ck, state.Result)
-				}
-				if _, err := emitJudgmentRecordWith(repoRoot, &preparedRun, *ck, &keyResult, state.Report, refs, nil, preparedPublic, func(built judgments.Record) (judgments.Reference, error) {
-					record = built
-					return judgments.Reference{}, nil
-				}); err != nil {
-					return nil, fmt.Errorf("pending judgment for %s: %w", key, err)
-				}
+				keyResult = KeyResult(*ck, state.Result)
+			}
+			if _, err := emitJudgmentRecord(repoRoot, &preparedRun, *ck, &keyResult, state.Report, nil, nil, func(built judgments.Record) (judgments.Reference, error) {
+				record = built
+				return judgments.Reference{}, nil
+			}); err != nil {
+				return nil, fmt.Errorf("pending judgment for %s: %w", key, err)
 			}
 			pending, err := buildPendingRecord(repoRoot, &preparedRun, spec, *ck, record)
 			if err != nil {
@@ -171,18 +91,6 @@ func PrepareAcceptedSubmission(repoRoot string, run *Run, spec *SessionSpec, sta
 			}
 			plan.writes = append(plan.writes, plannedWrite{path: pendingPath, data: data, perm: 0644})
 		}
-	}
-
-	if len(preparedPublic) > 0 {
-		data, err := marshalRun(&preparedRun)
-		if err != nil {
-			return nil, WrapInputFailure(err)
-		}
-		runPath, err := runStatePath(repoRoot, preparedRun.RunID)
-		if err != nil {
-			return nil, WrapInputFailure(err)
-		}
-		plan.writes = append(plan.writes, plannedWrite{path: runPath, data: data, perm: 0644})
 	}
 
 	// A focused review may stop before synthesis. Its contradicting evidence

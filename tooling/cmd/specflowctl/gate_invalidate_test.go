@@ -105,7 +105,7 @@ func TestRepairFinalizeClearsPersistedTargetedInvalidations(t *testing.T) {
 
 	statuses := map[string]string{}
 	var checks []validationcache.CheckEntry
-	for _, key := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", gaterun.ClarityCheck, gaterun.CrossKey} {
+	for _, key := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", gaterun.ConsistencyCheck, gaterun.CrossKey} {
 		status := "pass"
 		if key == "1" {
 			status = "fail"

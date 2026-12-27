@@ -73,7 +73,7 @@ func TestGateRelationshipRunsWithoutLocalFindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	grFinalizeOK(t, root, runID)
-	check, err := checkUnitVerifyMerged(freshDerivation(t, root), root, "auth", "candidate")
+	check, err := checkUnitVerifyCoverage(freshDerivation(t, root), root, "auth", "candidate")
 	if err != nil || check.Category != validationcache.CategoryBlocked {
 		t.Fatalf("relationship failure must block fresh/promote: %+v %v", check, err)
 	}
@@ -254,55 +254,12 @@ func TestGateVerifyRelationshipOnlyRepairPreservesBothLenses(t *testing.T) {
 		t.Fatal(err)
 	}
 	grFinalizeOK(t, root, repairID)
-	check, err := checkUnitVerifyMerged(freshDerivation(t, root), root, "auth", "candidate")
+	check, err := checkUnitVerifyCoverage(freshDerivation(t, root), root, "auth", "candidate")
 	if err != nil || !check.Fresh {
-		t.Fatalf("relationship-only verify repair lost complete alignment/quality coverage: %+v %v", check, err)
+		t.Fatalf("relationship-only verify repair lost complete verify coverage: %+v %v", check, err)
 	}
 }
 
-func TestGateFullFailureWithCarriedRelationshipKeepsRepairSmall(t *testing.T) {
-	root := createCLITestRepo(t)
-	main := grWriteSpec(t, root, "auth")
-	code := "src/auth.go"
-	grWriteFile(t, root, code, "package auth\n")
-	first := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--relationships", "contract_consistency")
-	grSubmitOK(t, root, first, "auth.core", grVerifyItemReport("auth.core", main, code))
-	grAutoSubmitRemaining(t, root, first)
-	if _, err := grSubmitRaw(t, root, first, "cross", relationshipReport(t, root, first, map[string]string{"contract_consistency": main}, "")); err != nil {
-		t.Fatal(err)
-	}
-	grFinalizeOK(t, root, first)
-	second := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--relationships", "none")
-	grSubmitOK(t, root, second, "auth.core", grVerifyItemReport("auth.core", main, code))
-	bad := strings.Replace(grQualityReport(code, main), "conclusion: acceptable", "conclusion: unacceptable — local defect", 1)
-	bad = strings.Replace(bad, "gate_findings: none", "gate_findings: [P1] local defect", 1)
-	bad += "[P1] src/auth.go — local defect (actionable)\n  problem: local defect\n  evidence: package auth\n  impact: caller fails\n  fix: correct the implementation\n"
-	grSubmitOK(t, root, second, code, bad)
-	grSubmitOK(t, root, second, "cross", "Cross-check: PASS — finding disposition only\ncross: "+code+": all\n")
-	grFinalizeOK(t, root, second)
-	repair := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--mode", "delta", "--relationships", "none")
-	run := mustLoadRun(t, root, repair)
-	// Only the failed design key re-runs locally; the synthesis must run again
-	// over the new local result, so the baseline relationship is re-checked
-	// rather than carried as a verdict over superseded input.
-	if len(run.Coverage) != 1 || run.Coverage[0].Key != "design:auth:"+code || !grContainsString(run.Relationships, "contract_consistency") {
-		t.Fatalf("carried relationship in a full failure widened repair scope: %+v", run)
-	}
-	grSubmitOK(t, root, repair, code, grQualityReport(code, main))
-	grSubmitOK(t, root, repair, "cross", relationshipReport(t, root, repair, map[string]string{"contract_consistency": code}, ""))
-	grFinalizeOK(t, root, repair)
-	check, err := checkUnitVerifyMerged(freshDerivation(t, root), root, "auth", "candidate")
-	if err != nil || !check.Fresh {
-		t.Fatalf("local-only repair lost the carried relationship or lens evidence: %+v %v", check, err)
-	}
-}
-
-// TestGateVerifyDeltaNewRelationshipKeepsStandingCarried pins the verify delta
-// carry rule: when the coordinator selects a relationship the baseline never
-// checked while no local conclusion re-runs, the baseline's standing
-// relationship conclusions stay carried instead of disappearing from the
-// published cache (framework/verification_scope.md §Incremental relationship
-// work).
 func TestGateVerifyDeltaNewRelationshipKeepsStandingCarried(t *testing.T) {
 	root := createCLITestRepo(t)
 	main := grWriteSpec(t, root, "auth")
@@ -481,8 +438,6 @@ func TestCrossSynthesisStatusesAreToolDerived(t *testing.T) {
 			"Cross item finding: contract_consistency = %s/cross/F1\n"+
 			"relationship:contract_consistency: %s: all\n"+
 			"Cross-check: 0/1 FAIL — relationship check complete\n"+
-			"Quality conclusion: design:auth:src/auth.go = acceptable — fixture design reviewed\n"+
-			"Quality conclusion: architecture:auth = acceptable — fixture architecture reviewed\n"+
 			"[P1] relationship — two otherwise valid parts disagree (actionable)\n"+
 			"  problem: definitions disagree\n"+
 			"  evidence: both definitions read\n"+
@@ -499,7 +454,7 @@ func TestCrossSynthesisStatusesAreToolDerived(t *testing.T) {
 	if status["relationship:contract_consistency"] != "fail" || status["cross"] != "fail" {
 		t.Fatalf("tool-derived closure missed the relationship failure: %+v", status)
 	}
-	for _, key := range []string{"item:auth:auth.core", "code:src/auth.go", "architecture:auth"} {
+	for _, key := range []string{"item:auth:auth.core"} {
 		if status[key] != "pass" {
 			t.Fatalf("tool-derived closure marks %s = %q, want pass: %+v", key, status[key], status)
 		}
@@ -524,8 +479,6 @@ func TestRelationshipRestatingLocalFindingMergesToCountOnce(t *testing.T) {
 			"Cross item finding: contract_consistency = %s/cross/F1\n"+
 			"relationship:contract_consistency: %s: all\n"+
 			"Cross-check: 0/1 FAIL — relationship check complete\n"+
-			"Quality conclusion: design:auth:src/auth.go = acceptable — fixture design reviewed\n"+
-			"Quality conclusion: architecture:auth = acceptable — fixture architecture reviewed\n"+
 			"Finding disposition: %s = merged -> %s/cross/F1 — same root cause as the relationship finding\n"+
 			"[P1] relationship — producer/consumer payload boundary defect (actionable)\n"+
 			"  problem: the local mismatch and the relationship finding describe one defect\n"+

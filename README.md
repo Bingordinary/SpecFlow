@@ -22,7 +22,7 @@
 specFlow turns AI-assisted development from chat-driven improvisation into engineered delivery. A normal unit follows **validate → verify → promote**; rules use **validate → promote**. Each path keeps design, implementation, and verification aligned without inventing irrelevant gates.
 
 - **AI sessions have no memory** → spec files are persistent truth across sessions
-- **Design has no quality gate** → validate catches incomplete design before it lands
+- **Design gaps are hard to spot** → validate catches contradictions and missing current-scope decisions before they land
 - **Multiple agents can't coordinate** → a unified spec layer gives everyone the same source of truth
 - **Implementation drifts from design** → verify checks implementation against spec deterministically
 
@@ -78,22 +78,22 @@ You rarely need to type these triggers yourself — the agent suggests them at t
 
 | Trigger | What the agent does |
 |---------|---------------------|
-| `validate@{target}` | Checks unit or rule design quality; gate output changes cache state, not spec truth |
-| `verify@{unit}` | Checks unit implementation against spec truth (alignment lens) and code quality (quality lens); P0/P1 findings block promotion |
+| `validate@{target}` | Checks unit or rule spec consistency, design executability, and rule constraints; gate output changes cache state, not spec truth |
+| `verify@{unit}` | Checks unit implementation against spec truth (behavioral alignment); P0/P1 findings block promotion |
 | `promote@{target}` | Confirms intent, checks the target's existing applicable gate results, then transitions candidate truth to stable |
 | `fresh@{scope}` | Read-only readiness and done report: gate freshness, promise closure, and the global `DONE` count |
 | `spec_flow_update` | Pulls the latest specFlow source, updates binaries and hooks, checks project format |
 | `spec_flow_version` | Checks the installed specFlow version against the remote latest and reports whether the project is up to date |
 | `issue@{n}` / `issue@{selector}` | Read-only triage of one GitHub issue or a selected set (`open`, `all`, `closed`, `label:<name>`) against the project's stable spec and code; reports a fix plan locally and never writes back to GitHub |
 
-The agent responds to explicit quality or completion signals, but never starts or repeats a gate without your confirmation.
+The agent responds to explicit check or completion signals, but never starts or repeats a gate without your confirmation.
 
 ### Typical Session
 
 ```
 1. Agent creates/edits candidate spec + code (no gate)
-2. You: `validate@unit` → agent checks spec quality
-3. You: `verify@unit` → agent checks implementation against spec and code quality
+2. You: `validate@unit` → agent checks spec consistency and executability
+3. You: `verify@unit` → agent checks implementation against spec
 4. You: `promote@unit` → agent checks those gate results, then promotes
 5. Next iteration...
 ```
@@ -109,6 +109,6 @@ Copy the following instruction to your agent:
 Use this whenever you update. It also works when a runtime breaking change stops the platform adapter from loading and the agent can no longer see specFlow triggers — the case where an in-session trigger like `spec_flow_update` is unavailable.
 
 
-Shared implementation files may be associated with multiple units. Unit verify reuses immutable public code judgments while keeping each unit's design and architecture decisions separate. Related stable acceptance requirements must remain ALIGNED before promote. See `framework/shared_judgments.md` for records, delta invalidation and protocol binding.
+Shared implementation files may be associated with multiple units. Verify checks declared behavior against declared code and reuses immutable judgment records when their recorded dependencies still hold. Related stable acceptance requirements must remain aligned before promote. See `framework/shared_judgments.md` for records, delta invalidation and protocol binding.
 
 Spec deletion is an ordinary file edit: delete the candidate file, and its stable file to retire a whole unit or rule. Promote mirrors the candidate file set into stable, so an evidence record the candidate drops is removed on promote once it is declared with `--drop-evidence`.

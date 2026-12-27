@@ -29,48 +29,7 @@ func runDirPath(t *testing.T, repoRoot, runID string) string {
 	return filepath.Dir(path)
 }
 
-func taskIDs(run *Run) map[string]bool {
-	out := map[string]bool{}
-	for _, ck := range run.Coverage {
-		if ck.Task != "" {
-			out[ck.Task] = true
-		}
-	}
-	return out
-}
-
-func sharedTaskIDs(t *testing.T, repoRoot string) map[string]bool {
-	t.Helper()
-	entries, err := os.ReadDir(filepath.Join(repoRoot, "meta", "gate_runs", "shared"))
-	if os.IsNotExist(err) {
-		return map[string]bool{}
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := map[string]bool{}
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		out[strings.TrimSuffix(entry.Name(), ".json")] = true
-	}
-	return out
-}
-
-func sameIDSet(a, b map[string]bool) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for id := range a {
-		if !b[id] {
-			return false
-		}
-	}
-	return true
-}
-
-func TestSweepRemovesOrphanedRunsAndTasks(t *testing.T) {
+func TestSweepRemovesOrphanedRuns(t *testing.T) {
 	repoRoot := newRepo(t)
 	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src/a.go", "")
 	writeUnit(t, repoRoot, "candidate", "order", "none", "none", "src/b.go", "")
@@ -79,10 +38,6 @@ func TestSweepRemovesOrphanedRunsAndTasks(t *testing.T) {
 
 	authRun := planOrFail(t, repoRoot, GateVerify, TargetKindUnit, "auth", TargetCandidate, ModeFull)
 	orderRun := planOrFail(t, repoRoot, GateVerify, TargetKindUnit, "order", TargetCandidate, ModeFull)
-	authTasks, orderTasks := taskIDs(authRun), taskIDs(orderRun)
-	if len(authTasks) == 0 || len(orderTasks) == 0 {
-		t.Fatalf("fixture must create shared tasks: auth=%v order=%v", authTasks, orderTasks)
-	}
 
 	if err := os.Remove(filepath.Join(repoRoot, "docs/specs/units/candidate/unit_auth.md")); err != nil {
 		t.Fatal(err)
@@ -99,9 +54,6 @@ func TestSweepRemovesOrphanedRunsAndTasks(t *testing.T) {
 	}
 	if _, err := os.Stat(runDirPath(t, repoRoot, orderRun.RunID)); err != nil {
 		t.Fatalf("live run was removed: %v", err)
-	}
-	if got := sharedTaskIDs(t, repoRoot); !sameIDSet(got, orderTasks) {
-		t.Fatalf("task sweep mismatch: got %v want the surviving run's tasks %v", got, orderTasks)
 	}
 }
 
@@ -152,7 +104,7 @@ func TestPlanSweepIsNonDestructive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(after.Runs) != 0 || len(after.Tasks) != 0 {
+	if len(after.Runs) != 0 {
 		t.Fatalf("sweep left residue: %+v", after)
 	}
 }
@@ -306,7 +258,7 @@ func TestSweepTerminalLeftoverIsNotAnOpenRun(t *testing.T) {
 
 	leftoverID := "20260101-000000-abcdef"
 	writeLoadableRunState(t, repoRoot, leftoverID, "fixture-protocol", []CoverageKey{
-		{Key: "code:reused.js", Kind: SessionKindCode, Lens: LensQuality, Task: "task-0001", Unit: "auth"},
+		{Key: "item:auth:reused.js", Kind: SessionKindItem, Lens: LensAlignment, Unit: "auth"},
 	}, map[string]judgments.Binding{})
 	leftover, err := Load(repoRoot, leftoverID)
 	if err != nil {
@@ -416,14 +368,16 @@ func evidenceRecord(t *testing.T, root, protocol, specFile string) judgments.Ref
 	report := "fixture report"
 	ref, err := judgments.Save(root, judgments.Record{
 		Version:      judgments.RecordVersion,
-		Kind:         judgments.Code,
+		Kind:         judgments.Item,
+		Unit:         "auth",
 		Subject:      "reused.js",
-		Coverage:     []string{"code:reused.js"},
+		SpecContext:  judgments.Digest([]byte("spec")),
+		Coverage:     []string{"item:auth:reused.js"},
 		Inputs:       []string{specFile},
 		Dependencies: []judgments.Dependency{{Path: specFile}},
 		Protocol:     protocol,
-		Verdict:      "FACTS",
-		Result:       json.RawMessage(`{"observations":[]}`),
+		Verdict:      "ALIGNED",
+		Result:       json.RawMessage(`{"verdicts":{}}`),
 		Report:       report,
 		ReportDigest: judgments.Digest([]byte(report)),
 		SourceRun:    "20260101-000000-src001",
@@ -454,12 +408,12 @@ func TestSweepReclaimsOpenRunWithDeadEvidence(t *testing.T) {
 	specFile := "docs/specs/units/candidate/unit_auth.md"
 	writeFile(t, repoRoot, specFile, "# auth\n")
 
-	protocol := judgments.MustVerifySessionFingerprint(repoRoot, judgments.ProtocolSessionCode)
+	protocol := judgments.MustVerifySessionFingerprint(repoRoot, judgments.ProtocolSessionItem)
 	runID := "20260101-000000-b11d01"
 	record := evidenceRecord(t, repoRoot, protocol, specFile)
-	coverage := []CoverageKey{{Key: "code:reused.js", Kind: SessionKindCode, Lens: LensQuality, Task: "task-0001"}}
+	coverage := []CoverageKey{{Key: "item:auth:reused.js", Kind: SessionKindItem, Lens: LensAlignment}}
 	writeLoadableRunState(t, repoRoot, runID, protocol, coverage, map[string]judgments.Binding{
-		"code:reused.js": {Reference: record, Layer: TargetCandidate, Source: "executed"},
+		"item:auth:reused.js": {Reference: record, Layer: TargetCandidate, Source: "executed"},
 	})
 
 	// Control: while the record resolves, the run must survive the sweep.
@@ -523,11 +477,11 @@ func TestSweepKeepsCoveredBindingWithMissingRecord(t *testing.T) {
 
 	runID := "20260101-000000-b11d02"
 	missing := judgments.Reference{ID: judgments.Digest([]byte("missing")), Digest: judgments.Digest([]byte("missing"))}
-	coverage := []CoverageKey{{Key: "code:reused.js", Kind: SessionKindCode, Lens: LensQuality, Task: "task-0001"}}
+	coverage := []CoverageKey{{Key: "item:auth:reused.js", Kind: SessionKindItem, Lens: LensAlignment}}
 	writeLoadableRunState(t, repoRoot, runID, "fixture-protocol", coverage, map[string]judgments.Binding{
-		"code:reused.js": {Reference: missing, Layer: TargetCandidate, Source: "executed"},
+		"item:auth:reused.js": {Reference: missing, Layer: TargetCandidate, Source: "executed"},
 	})
-	key := "code:reused.js"
+	key := "item:auth:reused.js"
 	writeSessionFile(t, repoRoot, runID, sessionFileBase(key)+".json", mustJSON(t, &SessionState{SessionID: key, Keys: []string{key}, Status: SessionAccepted}))
 
 	run, err := Load(repoRoot, runID)
@@ -554,12 +508,12 @@ func TestSweepKeepsRepairableSessionDamage(t *testing.T) {
 	specFile := "docs/specs/units/candidate/unit_auth.md"
 	writeFile(t, repoRoot, specFile, "# auth\n")
 
-	protocol := judgments.MustVerifySessionFingerprint(repoRoot, judgments.ProtocolSessionCode)
+	protocol := judgments.MustVerifySessionFingerprint(repoRoot, judgments.ProtocolSessionItem)
 	runID := "20260101-000000-b11d03"
 	record := evidenceRecord(t, repoRoot, protocol, specFile)
-	coverage := []CoverageKey{{Key: "code:reused.js", Kind: SessionKindCode, Lens: LensQuality, Task: "task-0001"}}
+	coverage := []CoverageKey{{Key: "item:auth:reused.js", Kind: SessionKindItem, Lens: LensAlignment}}
 	writeLoadableRunState(t, repoRoot, runID, protocol, coverage, map[string]judgments.Binding{
-		"code:reused.js": {Reference: record, Layer: TargetCandidate, Source: "executed"},
+		"item:auth:reused.js": {Reference: record, Layer: TargetCandidate, Source: "executed"},
 	})
 
 	writeSessionFile(t, repoRoot, runID, "deadbeef.json", []byte("{not json"))
@@ -581,7 +535,7 @@ func TestSweepKeepsRepairableSessionDamage(t *testing.T) {
 }
 
 // Every deletion target of the sweep is resolved through the local-state
-// boundary: a plan-input or shared-task directory that is a link resolving
+// boundary: a plan-input directory that is a link resolving
 // outside its declared state root fails the sweep closed before anything is
 // listed or deleted, instead of listing and deleting files at the link
 // target.
@@ -595,17 +549,6 @@ func TestSweepRefusesEscapingStateDirs(t *testing.T) {
 			setup: func(t *testing.T, repoRoot string) string {
 				t.Helper()
 				return filepath.Join(repoRoot, "meta", "plan_inputs")
-			},
-		},
-		{
-			name: "shared tasks",
-			setup: func(t *testing.T, repoRoot string) string {
-				t.Helper()
-				link := filepath.Join(repoRoot, "meta", "gate_runs", "shared")
-				if err := os.RemoveAll(link); err != nil {
-					t.Fatal(err)
-				}
-				return link
 			},
 		},
 	}
@@ -653,100 +596,5 @@ func TestSweepRefusesEscapingStateDirs(t *testing.T) {
 				t.Fatal("the orphaned run survived the repaired sweep")
 			}
 		})
-	}
-}
-
-// writeInterruptedRunState reproduces the on-disk state an interrupted
-// gate-plan left behind before the plan was published atomically: a verify run
-// whose public coverage keys carry no task and no bound record. It is
-// hand-written because the atomic plan can no longer produce that shape
-// (issue #80).
-func writeInterruptedRunState(t *testing.T, root, runID string, coverage []CoverageKey) {
-	t.Helper()
-	payload := mustJSON(t, map[string]any{
-		"run_id": runID, "schema_version": 2, "protocol": "fixture-protocol",
-		"gate": GateVerify, "target_kind": TargetKindUnit, "target_name": "auth",
-		"target": TargetCandidate, "status": StatusOpen, "mode": ModeFull,
-		"records": map[string]judgments.Binding{}, "coverage": coverage,
-	})
-	p := filepath.Join(root, "meta", "gate_runs", runID, "run.json")
-	if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p, payload, 0644); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// TestSweepReclaimsInterruptedPlan is the #80 regression: an interrupted plan
-// persists a verify run whose public coverage key has no shared task. The
-// strict loader rejects it — so no listing exposes it as resumable — and the
-// sweep reclaims it instead of leaving it to block the operator forever.
-func TestSweepReclaimsInterruptedPlan(t *testing.T) {
-	repoRoot := newRepo(t)
-	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
-
-	const runID = "20260101-000000-c0ffee"
-	writeInterruptedRunState(t, repoRoot, runID, []CoverageKey{
-		{Key: "code:src/auth.go", Kind: SessionKindCode, Lens: LensQuality, Unit: "auth"},
-	})
-
-	if _, err := Load(repoRoot, runID); err == nil || !strings.Contains(err.Error(), "not fully planned") {
-		t.Fatalf("an interrupted plan must be rejected as unplanned, got %v", err)
-	}
-	runs, err := ListRuns(repoRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, run := range runs {
-		if run.RunID == runID {
-			t.Fatalf("an interrupted plan must not be listed as resumable: %+v", run)
-		}
-	}
-
-	planned, err := PlanSweep(repoRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(planned.Runs) != 1 || planned.Runs[0].ID != runID {
-		t.Fatalf("expected the interrupted plan to be the only reclaimable run, got %+v", planned.Runs)
-	}
-
-	result, err := SweepOrphanedState(repoRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(result.Runs) != 1 || result.Runs[0].ID != runID {
-		t.Fatalf("sweep removed %+v, want the interrupted plan", result.Runs)
-	}
-	if _, err := os.Stat(runDirPath(t, repoRoot, runID)); !os.IsNotExist(err) {
-		t.Fatal("interrupted plan survived the sweep")
-	}
-}
-
-// TestPlanPublishesEveryPublicKeyWithItsTask pins the completeness the atomic
-// publication guarantees: a planned verify run's public coverage keys always
-// carry a shared task or a bound record, so a run is never visible before its
-// shared tasks exist (issue #80).
-func TestPlanPublishesEveryPublicKeyWithItsTask(t *testing.T) {
-	repoRoot := newRepo(t)
-	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
-	writeFile(t, repoRoot, "src/auth.go", "package auth\n")
-
-	run := planOrFail(t, repoRoot, GateVerify, TargetKindUnit, "auth", TargetCandidate, ModeFull)
-	for _, ck := range run.Coverage {
-		if ck.Source == "" {
-			t.Fatalf("coverage key %q was published without an execution source", ck.Key)
-		}
-		if ck.Kind != SessionKindCode || ck.Task != "" {
-			continue
-		}
-		if _, bound := run.Records[ck.Key]; !bound {
-			t.Fatalf("public key %q was published without a task or a bound record", ck.Key)
-		}
-	}
-	// The published state loads: the completeness is real, not only in memory.
-	if _, err := Load(repoRoot, run.RunID); err != nil {
-		t.Fatalf("a planned run must load: %v", err)
 	}
 }

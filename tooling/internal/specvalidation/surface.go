@@ -117,7 +117,7 @@ func CheckImplementationSurfaces(repoRoot, specContent string) []SurfaceProblem 
 // affects.evidence_files declarations against the working tree. Evidence files
 // are read-only verification evidence: they must name an existing
 // repository-relative file, but they never define the unit's implementation
-// surface or quality coverage keys (framework/spec_writing_guide.md §7).
+// surface or verify coverage keys (framework/spec_writing_guide.md §7).
 // A declared value that is missing, empty, the <pending> placeholder, or a
 // directory is reported with the item id and the mechanical reason.
 // Mechanical validate Check 3 and verify planning share this check, so an

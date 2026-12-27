@@ -36,12 +36,13 @@ func deltaBaseline(t *testing.T, extraItems string, extraFiles map[string]string
 	fullID := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--relationships", "contract_consistency")
 	run := mustLoadRun(t, root, fullID)
 	for _, ck := range run.Coverage {
-		report := grDefaultQualityReport(run, ck)
+		var report string
 		if ck.Kind == gaterun.SessionKindUnit {
 			report = grVerifyUnitScanReport(t, root, run, ck.Key)
-		}
-		if gaterun.IsItemKind(ck.Kind) {
+		} else if gaterun.IsItemKind(ck.Kind) {
 			report = grVerifyItemReport(ck.Key, main, "contracts.js")
+		} else {
+			t.Fatalf("unexpected coverage kind %q", ck.Kind)
 		}
 		if err := sharedSubmit(t, root, fullID, ck.Key, report); err != nil {
 			t.Fatalf("submit %s: %v", ck.Key, err)
@@ -54,7 +55,7 @@ func deltaBaseline(t *testing.T, extraItems string, extraFiles map[string]string
 	cross += "Effective status: cross = pass\n"
 	grSubmitOK(t, root, fullID, "cross", cross)
 	grFinalizeOK(t, root, fullID)
-	if check, err := checkUnitVerifyMerged(freshDerivation(t, root), root, "auth", "candidate"); err != nil || !check.Fresh {
+	if check, err := checkUnitVerifyCoverage(freshDerivation(t, root), root, "auth", "candidate"); err != nil || !check.Fresh {
 		t.Fatalf("baseline must be fresh: %+v %v", check, err)
 	}
 	return root, main
@@ -134,9 +135,9 @@ func TestVerifyDeltaBlastRadius(t *testing.T) {
 		// architecture assessment declares the same block, so it re-runs too.
 		// The unit scan's rows pin promise/evidence regions and code files
 		// only, so the scan carries.
-		deltaAssert(t, "A", run, []string{"item:auth:auth.core", "design:auth:contracts.js", "architecture:auth"}, []string{"unit:auth", "code:contracts.js"})
+		deltaAssert(t, "A", run, []string{"item:auth:auth.core"}, []string{"unit:auth"})
 		// The design judgment consumes the relationship's contract side.
-		deltaAssertRelationship(t, "A", run, true)
+		deltaAssertRelationship(t, "A", run, false)
 	})
 
 	t.Run("B_item_pass_condition_one_line_edit", func(t *testing.T) {
@@ -154,7 +155,7 @@ func TestVerifyDeltaBlastRadius(t *testing.T) {
 		// else reads this line: the code and design records carry, the
 		// architecture assessment pins its declared anchors, and the scan's
 		// declaration/surplus rows carry.
-		deltaAssert(t, "B", run, []string{"item:auth:auth.core", "unit:auth"}, []string{"code:contracts.js", "design:auth:contracts.js", "architecture:auth"})
+		deltaAssert(t, "B", run, []string{"item:auth:auth.core", "unit:auth"}, nil)
 		// contract_consistency consumes the unit scan key, so the coverage-row
 		// re-run re-checks it; it is a conservative re-check, not an item edit.
 		deltaAssertRelationship(t, "B", run, true)
@@ -167,7 +168,7 @@ func TestVerifyDeltaBlastRadius(t *testing.T) {
 		// Every judgment that pinned the file re-runs: both scan rows cite it
 		// (declaration rows cite their verified files, the surplus row pins the
 		// file), so the scan row scope covers its whole catalog and runs whole.
-		deltaAssert(t, "C", run, []string{"item:auth:auth.core", "unit:auth", "code:contracts.js", "design:auth:contracts.js", "architecture:auth"}, nil)
+		deltaAssert(t, "C", run, []string{"item:auth:auth.core", "unit:auth"}, nil)
 		deltaAssertRelationship(t, "C", run, true)
 	})
 
@@ -192,7 +193,7 @@ func TestVerifyDeltaBlastRadius(t *testing.T) {
 		// Per-kind protocol fingerprints: only the item sessions apply Step 2,
 		// so only the item record dies; the scan, code, design and architecture
 		// records bind their own classes' standards and carry.
-		deltaAssert(t, "D", run, []string{"item:auth:auth.core"}, []string{"unit:auth", "code:contracts.js", "design:auth:contracts.js", "architecture:auth"})
+		deltaAssert(t, "D", run, []string{"item:auth:auth.core"}, []string{"unit:auth"})
 		deltaAssertRelationship(t, "D", run, false)
 	})
 
@@ -282,12 +283,13 @@ func deltaDependentBaseline(t *testing.T) (root, main string) {
 	fullID := grPlan(t, root, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--relationships", "contract_consistency")
 	run := mustLoadRun(t, root, fullID)
 	for _, ck := range run.Coverage {
-		report := grDefaultQualityReport(run, ck)
+		var report string
 		if ck.Kind == gaterun.SessionKindUnit {
 			report = grVerifyUnitScanReport(t, root, run, ck.Key)
-		}
-		if gaterun.IsItemKind(ck.Kind) {
+		} else if gaterun.IsItemKind(ck.Kind) {
 			report = grVerifyItemReport(ck.Key, main, "src/contracts.js")
+		} else {
+			t.Fatalf("unexpected coverage kind %q", ck.Kind)
 		}
 		if err := sharedSubmit(t, root, fullID, ck.Key, report); err != nil {
 			t.Fatalf("submit %s: %v", ck.Key, err)
@@ -300,7 +302,7 @@ func deltaDependentBaseline(t *testing.T) (root, main string) {
 	cross += "Effective status: cross = pass\n"
 	grSubmitOK(t, root, fullID, "cross", cross)
 	grFinalizeOK(t, root, fullID)
-	if check, err := checkUnitVerifyMerged(freshDerivation(t, root), root, "auth", "candidate"); err != nil || !check.Fresh {
+	if check, err := checkUnitVerifyCoverage(freshDerivation(t, root), root, "auth", "candidate"); err != nil || !check.Fresh {
 		t.Fatalf("baseline must be fresh: %+v %v", check, err)
 	}
 	return root, main
