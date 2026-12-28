@@ -63,7 +63,7 @@ func TestUnitFrontmatterValidationAndPublication(t *testing.T) {
 				t.Fatalf("malformed spec reached planning: %v", err)
 			}
 			before := publicationFiles(t, root)
-			result := promote.Promote(root, "demo", false)
+			result := promote.Promote(root, "demo")
 			out := strings.Join(result.Issues, "; ")
 			if result.Passed || !strings.Contains(out, tc.diagnostic) {
 				t.Fatalf("publication accepted malformed header or failed elsewhere: %s", out)

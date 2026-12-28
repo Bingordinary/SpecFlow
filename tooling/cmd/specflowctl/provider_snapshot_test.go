@@ -41,12 +41,12 @@ func submitValidateAllSessions(t *testing.T, root, runID, main string) {
 	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1": {main + ": Narrative"},
 	}))
-	grSubmitOK(t, root, runID, "design", grValidateReport([]string{"2", "3", "4"}, map[string][]string{
+	grSubmitOK(t, root, runID, "design", grValidateReport([]string{"2", "3"}, map[string][]string{
 		"2": {main + ": Narrative"},
 		"4": {main + ": Narrative"},
 	}))
-	grSubmitOK(t, root, runID, "acceptance", grValidateReport([]string{"5"}, map[string][]string{
-		"5": {main + ": Acceptance Items"},
+	grSubmitOK(t, root, runID, "acceptance", grValidateReport([]string{"4"}, map[string][]string{
+		"4": {main + ": Acceptance Items"},
 	}))
 	grSubmitOK(t, root, runID, "external", grDependenciesReport(map[string][]string{
 		"7": {"unit:auth: Narrative"},
@@ -129,14 +129,14 @@ func TestValidateSalvageNarrowsProviderContractDriftToReadingCheck(t *testing.T)
 	if !strings.Contains(out, "Input drift since gate-plan: unit:auth") {
 		t.Fatalf("expected consumed provider contract drift to be reported:\n%s", out)
 	}
-	if !strings.Contains(out, "invalidated check(s): 7") {
+	if !strings.Contains(out, "invalidated check(s): 6") {
 		t.Fatalf("expected only the check that reads the provider promise to be invalidated, got:\n%s", out)
 	}
 	cache := grReadCache(t, root, "docs/specs/meta/validation/unit/web/validate_result.md")
-	if !strings.Contains(cache, "invalidated_checks:") || !strings.Contains(cache, `  - "7"`) {
-		t.Fatalf("expected check 7 in invalidated_checks, got:\n%s", cache)
+	if !strings.Contains(cache, "invalidated_checks:") || !strings.Contains(cache, `  - "6"`) {
+		t.Fatalf("expected check 6 in invalidated_checks, got:\n%s", cache)
 	}
-	for _, key := range []string{`  - "6"`, `  - "8"`, `  - "9"`} {
+	for _, key := range []string{`  - "5"`, `  - "7"`, `  - "8"`} {
 		if strings.Contains(cache, key) {
 			t.Fatalf("unaffected check %s must not be invalidated, got:\n%s", key, cache)
 		}
@@ -290,12 +290,12 @@ func TestValidatePendingImportSurvivesProviderNarrativeEdit(t *testing.T) {
 	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
 		"1": {main + ": Narrative"},
 	}))
-	grSubmitOK(t, root, runID, "design", grValidateReport([]string{"2", "3", "4"}, map[string][]string{
+	grSubmitOK(t, root, runID, "design", grValidateReport([]string{"2", "3"}, map[string][]string{
 		"2": {main + ": Narrative"},
 		"4": {main + ": Narrative"},
 	}))
-	grSubmitOK(t, root, runID, "acceptance", grValidateReport([]string{"5"}, map[string][]string{
-		"5": {main + ": Acceptance Items"},
+	grSubmitOK(t, root, runID, "acceptance", grValidateReport([]string{"4"}, map[string][]string{
+		"4": {main + ": Acceptance Items"},
 	}))
 	grSubmitOK(t, root, runID, "external", grDependenciesReport(map[string][]string{
 		"7": {"unit:auth: Narrative"},

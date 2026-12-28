@@ -44,11 +44,9 @@ func ValidateTargetName(kind, name string) error {
 const SpecRootDir = "docs/specs"
 
 const (
-	ModulesRootDir       = SpecRootDir + "/units"
-	CandidateDir         = ModulesRootDir + "/candidate"
-	StableDir            = ModulesRootDir + "/stable"
-	CandidateEvidenceDir = CandidateDir + "/evidence"
-	StableEvidenceDir    = StableDir + "/evidence"
+	ModulesRootDir = SpecRootDir + "/units"
+	CandidateDir   = ModulesRootDir + "/candidate"
+	StableDir      = ModulesRootDir + "/stable"
 
 	RuleModulesRootDir = SpecRootDir + "/rules"
 	RuleCandidateDir   = RuleModulesRootDir + "/candidate"
@@ -57,11 +55,10 @@ const (
 
 // IsSpecDocumentPath reports whether a canonical repository-relative path lies
 // inside the spec tree. Every path under the tree is a spec document — a unit
-// or rule spec, an evidence record, or a meta record — and a spec document is
-// a reference object, never an implementation code file: a unit's
-// implementation surface and affects.files take code paths, and spec documents
-// are referenced through affects.evidence_files
-// (framework/spec_writing_guide.md §7, §12).
+// or rule spec or a meta record — and a spec document is a reference object,
+// never an implementation code file: a unit's implementation surface and
+// affects.files take code paths, and spec documents are referenced through
+// affects.evidence_files (framework/spec_writing_guide.md §7, §12).
 func IsSpecDocumentPath(canonical string) bool {
 	return canonical == SpecRootDir || strings.HasPrefix(canonical, SpecRootDir+"/")
 }
@@ -105,10 +102,9 @@ func ResolveUnitFile(repoRoot, unit string) string {
 
 // LogicalUnitRefForPath maps a unit spec file's physical path to the logical
 // reference that carries it: docs/specs/units/<layer>/unit_<name>.md is
-// carried as unit:<name>, and
-// docs/specs/units/<layer>/evidence/unit_<unit>.md as unit:<unit>:evidence.
-// It returns ok=false for any other path or an invalid target name, so callers
-// keep a spelling they cannot map instead of guessing a reference.
+// carried as unit:<name>. It returns ok=false for any other path or an invalid
+// target name, so callers keep a spelling they cannot map instead of guessing
+// a reference.
 func LogicalUnitRefForPath(root, p string) (string, bool) {
 	p = filepath.ToSlash(strings.TrimSpace(p))
 	for _, layerDir := range []string{CandidateDir, StableDir} {
@@ -123,16 +119,6 @@ func LogicalUnitRefForPath(root, p string) (string, bool) {
 			}
 			return "unit:" + name, true
 		}
-		rest, ok = strings.CutPrefix(rest, "evidence/")
-		if !ok || strings.Contains(rest, "/") || !strings.HasSuffix(rest, ".md") {
-			return "", false
-		}
-		base := strings.TrimSuffix(rest, ".md")
-		name, ok := strings.CutPrefix(base, "unit_")
-		if !ok || name == "" || ValidateTargetName("unit", name) != nil {
-			return "", false
-		}
-		return "unit:" + name + ":evidence", true
 	}
 	return "", false
 }

@@ -27,9 +27,9 @@ func TestValidateNonBlockingAdvisory(t *testing.T) {
 		"  evidence: \"invariants: [core]\" — Promises\n" +
 		"  impact: a future edit must land in two places or reopen a contradiction\n" +
 		"  fix: keep the statement once, in the promise\n"
-	grSubmitOK(t, root, runID, "design", "2. Design soundness: PASS — ok\n3. Scope integrity: PASS — checked\n4. Evidence-driven vs design-driven consistency: PASS — ok\n\n"+
-		advisory+"check-2: "+main+": Description\ncheck-4: "+main+": Description\n"+grFindingAffects(runID, "design", 1)+"\n")
-	grSubmitOK(t, root, runID, "acceptance", grValidateReport([]string{"5"}, map[string][]string{"5": {main + ": Acceptance Items"}}))
+	grSubmitOK(t, root, runID, "design", "2. Design executability: PASS — ok\n3. Scope consistency: PASS — checked\n\n"+
+		advisory+"check-2: "+main+": Description\n"+grFindingAffects(runID, "design", 1)+"\n")
+	grSubmitOK(t, root, runID, "acceptance", grValidateReport([]string{"4"}, map[string][]string{"4": {main + ": Acceptance Items"}}))
 	grSubmitOK(t, root, runID, "external", grDependenciesReport(map[string][]string{
 		"7": {main + ": Description"},
 		"8": {main + ": Description"},
@@ -83,12 +83,12 @@ func TestValidateResolutionCountsMix(t *testing.T) {
 		"  options:\n" +
 		"    - keep the promise statement\n" +
 		"    - keep the narrative statement\n"
-	report := "2. Design soundness: PASS — ok\n3. Scope integrity: PASS — checked\n4. Evidence-driven vs design-driven consistency: PASS — ok\n\n" +
+	report := "2. Design executability: PASS — ok\n3. Scope consistency: PASS — checked\n\n" +
 		actionable + decision +
-		"check-2: " + main + ": Description\ncheck-4: " + main + ": Description\n" + grFindingAffects(runID, "design", 1) + "\n" +
-		"Finding affects: " + grRunFindingID(runID, "design", 2) + " = 2,4\n"
+		"check-2: " + main + ": Description\n" + grFindingAffects(runID, "design", 1) + "\n" +
+		"Finding affects: " + grRunFindingID(runID, "design", 2) + " = 2\n"
 	grSubmitOK(t, root, runID, "design", report)
-	grSubmitOK(t, root, runID, "acceptance", grValidateReport([]string{"5"}, map[string][]string{"5": {main + ": Acceptance Items"}}))
+	grSubmitOK(t, root, runID, "acceptance", grValidateReport([]string{"4"}, map[string][]string{"4": {main + ": Acceptance Items"}}))
 	grSubmitOK(t, root, runID, "external", grDependenciesReport(map[string][]string{
 		"7": {main + ": Description"},
 		"8": {main + ": Description"},
@@ -117,14 +117,14 @@ func TestValidateReplanDeduplicatesCrossGroupFinding(t *testing.T) {
 	sessionID := gaterun.SessionID(keys)
 	const reportMarker = "unique-imported-report-copy"
 	var b strings.Builder
-	for _, c := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"} {
+	for _, c := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9"} {
 		reason := "checked"
 		if c == "1" {
 			reason += " " + reportMarker
 		}
 		fmt.Fprintf(&b, "%s. %s: PASS — %s\n", c, grCheckNames[c], reason)
-		if c == "5" {
-			for _, sub := range []string{"5a", "5b", "5e", "5h"} {
+		if c == "4" {
+			for _, sub := range []string{"4a", "4b", "4e"} {
 				fmt.Fprintf(&b, "  %s. Required acceptance sub-check: PASS — checked\n", sub)
 			}
 		}
@@ -134,8 +134,8 @@ func TestValidateReplanDeduplicatesCrossGroupFinding(t *testing.T) {
 	b.WriteString("  evidence: \"invariants: [core]\"\n")
 	b.WriteString("  impact: a later edit must change both places\n")
 	b.WriteString("  fix: keep it once\n")
-	fmt.Fprintf(&b, "Finding affects: %s/%s/F1 = 2,5\n", first, sessionID)
-	for _, c := range []string{"1", "2", "3", "4", "10"} {
+	fmt.Fprintf(&b, "Finding affects: %s/%s/F1 = 2,4\n", first, sessionID)
+	for _, c := range []string{"1", "2", "3", "4", "9"} {
 		fmt.Fprintf(&b, "check-%s: %s: Description\n", c, main)
 	}
 	fmt.Fprintf(&b, "check-5: %s: Acceptance Items\n", main)
@@ -195,14 +195,14 @@ func TestValidateP3RequiresFactAnchor(t *testing.T) {
 		"  evidence: \"the loosely worded sentence\"\n" +
 		"  impact: a reader may need a second pass\n" +
 		"  fix: tighten the sentence\n"
-	report := "2. Design soundness: PASS — ok\n3. Scope integrity: PASS — checked\n4. Evidence-driven vs design-driven consistency: PASS — ok\n\n" +
-		block + "check-2: " + main + ": Description\ncheck-4: " + main + ": Description\n" + grFindingAffects(runID, "design", 1) + "\n"
+	report := "2. Design executability: PASS — ok\n3. Scope consistency: PASS — checked\n\n" +
+		block + "check-2: " + main + ": Description\n" + grFindingAffects(runID, "design", 1) + "\n"
 	if _, err := grSubmitRaw(t, root, runID, "design", report); err == nil || !strings.Contains(err.Error(), "fact_anchor") {
 		t.Fatalf("a validate P3 without fact_anchor must be rejected, got %v", err)
 	}
 	anchored := strings.Replace(block, "  fix: tighten the sentence\n", "  fix: tighten the sentence\n  fact_anchor: the sentence uses \"loosely\" without naming the condition\n", 1)
-	report = "2. Design soundness: PASS — ok\n3. Scope integrity: PASS — checked\n4. Evidence-driven vs design-driven consistency: PASS — ok\n\n" +
-		anchored + "check-2: " + main + ": Description\ncheck-4: " + main + ": Description\n" + grFindingAffects(runID, "design", 1) + "\n"
+	report = "2. Design executability: PASS — ok\n3. Scope consistency: PASS — checked\n\n" +
+		anchored + "check-2: " + main + ": Description\n" + grFindingAffects(runID, "design", 1) + "\n"
 	grSubmitOK(t, root, runID, "design", report)
 }
 

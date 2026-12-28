@@ -27,7 +27,6 @@ import (
 //	MISSING cache file does not exist (never run, or run failed and cache deleted)
 //	BLOCKED cache exists but declares blocking findings (a failure record —
 //	        validate/verify P0/P1)
-//	OK      evidence gate: the evidence record is covered by the validate cache
 type gateStatus string
 
 const (
@@ -36,7 +35,6 @@ const (
 	gateMissing gateStatus = "MISSING"
 	gateBlocked gateStatus = "BLOCKED"
 	gateInvalid gateStatus = "INVALID"
-	gateOK      gateStatus = "OK"
 )
 
 func runFresh(args []string, stdout, stderr io.Writer) error {
@@ -420,16 +418,15 @@ func unitSummaryLine(derivation *gaterun.Derivation, repoRoot, unitName string, 
 
 	vStatus, _, _, _ := checkUnitGate(derivation, repoRoot, unitName, "validate")
 	vfStatus, _, _, _ := checkUnitGate(derivation, repoRoot, unitName, "verify")
-	aStatus, _ := checkEvidenceGate(repoRoot, unitName)
 
 	ruleStatus := "OK"
 	if len(rules.Blockers) > 0 {
 		ruleStatus = "BLOCKED"
 	}
 	promiseReady, _ := promiseReadiness(promiseReport, promiseErr)
-	ready := gatePassed(vStatus) && gatePassed(vfStatus) && gatePassed(aStatus) && len(rules.Blockers) == 0 && promiseReady
-	return fmt.Sprintf("%-13s  validate: %-8s  verify: %-8s  evidence: %-4s  rules: %-7s  done: %-9s  READY: %t",
-		unitName, vStatus, vfStatus, aStatus, ruleStatus, promiseDoneLabel(promiseReport, promiseErr), ready), ready
+	ready := gatePassed(vStatus) && gatePassed(vfStatus) && len(rules.Blockers) == 0 && promiseReady
+	return fmt.Sprintf("%-13s  validate: %-8s  verify: %-8s  rules: %-7s  done: %-9s  READY: %t",
+		unitName, vStatus, vfStatus, ruleStatus, promiseDoneLabel(promiseReport, promiseErr), ready), ready
 }
 
 // promiseReadiness reports whether the unit's promise contract is ready to
@@ -548,15 +545,6 @@ func writeUnitFreshDetail(stdout io.Writer, absRoot, unitName string) error {
 		}
 	}
 	if advice := gateAdvice("verify", "unit", absRoot, unitName, vfStatus, vfRepair, vfFailure); advice != "" {
-		fmt.Fprintf(stdout, "  %s\n", advice)
-	}
-
-	aStatus, aDetail := checkEvidenceGate(absRoot, unitName)
-	if aStatus != gateOK {
-		nonFresh++
-	}
-	fmt.Fprintf(stdout, "%-9s %-8s %s\n", "evidence", aStatus, aDetail)
-	if advice := evidenceAdvice(aStatus, vStatus, unitName); advice != "" {
 		fmt.Fprintf(stdout, "  %s\n", advice)
 	}
 
@@ -894,21 +882,6 @@ func checkRuleGate(repoRoot, ruleID string) (gateStatus, string, bool, bool) {
 	return classifyGate(result), result.Reason, result.RepairOnly, result.FailureRecord
 }
 
-func checkEvidenceGate(repoRoot, unitName string) (gateStatus, string) {
-	result, err := validationcache.CheckEvidenceInCache(repoRoot, unitName)
-	if err != nil {
-		return gateStale, fmt.Sprintf("gate check error: %v", err)
-	}
-	switch result.Category {
-	case validationcache.CategoryMissing:
-		return gateMissing, result.Reason
-	case validationcache.CategoryFresh:
-		return gateOK, result.Reason
-	default:
-		return gateStale, result.Reason
-	}
-}
-
 // classifyGate maps the category recorded by the cache check chain to a
 // gate status. The classification is decided by the same checks promote
 // runs, so a fresh report and a promote run never disagree.
@@ -933,7 +906,7 @@ func classifyGate(result validationcache.CheckResult) gateStatus {
 }
 
 func gatePassed(status gateStatus) bool {
-	return status == gateFresh || status == gateOK
+	return status == gateFresh
 }
 
 // gateAdvice renders the recovery suggestion for a non-fresh gate. A rule has
@@ -986,22 +959,6 @@ func gateAdvice(command, targetKind, repoRoot, targetName string, status gateSta
 	default:
 		return ""
 	}
-}
-
-// evidenceAdvice renders the recovery suggestion for the evidence gate. The
-// full validate run is required only when the validate cache itself is FRESH:
-// a delta re-run then stops early ("cache is fresh — no changes"),
-// so it cannot pick up a newly added evidence record. When the validate
-// cache is not FRESH, the delta re-run (revalidate@) restores evidence
-// coverage instead — its rewrite carries a complete files list including
-// the evidence record (see framework/verification_scope.md §Delta Runs →
-// Execution). An evidence MISSING state always implies validate MISSING,
-// whose own advice line already demands the full run.
-func evidenceAdvice(status, validateStatus gateStatus, unitName string) string {
-	if status == gateStale && validateStatus == gateFresh {
-		return fmt.Sprintf("-> required: validate@%s (full run - evidence coverage)", unitName)
-	}
-	return ""
 }
 
 // freshDetail renders the frontmatter summary of a fresh cache.

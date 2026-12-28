@@ -26,10 +26,10 @@ For a unit, run `specflowctl next --unit <name>`. For a rule, inspect stable and
 Before editing:
 
 - Candidate exists: edit it.
-- Stable only: run `specflowctl fork --unit <name>` or `specflowctl fork --rule <id>`. Never use `cp`. Unit fork copies the evidence record and usable caches (`framework/validation_cache.md`).
+- Stable only: run `specflowctl fork --unit <name>` or `specflowctl fork --rule <id>`. Never use `cp`. Unit fork copies the spec and usable caches (`framework/validation_cache.md`).
 - Neither exists: create the candidate using `framework/spec_writing_guide.md`; new rules follow its §6.
 
-Plans declare the candidate spec and evidence before code; stable-only requires fork first. A pure internal refactor/perf fix changing no contract, state, rule, or acceptance criterion needs a one-sentence Spec Impact Assessment. Update candidate before code/tests.
+Plans declare the candidate spec before code; stable-only requires fork first. A pure internal refactor/perf fix changing no contract, state, rule, or acceptance criterion needs a one-sentence Spec Impact Assessment. Update candidate before code/tests.
 
 Do not gate before editing. Read, then write. For "only change X" / "do not touch Y", open an operation before editing and complete its check before reporting done (`framework/operations/operation_scope.md`).
 
@@ -44,7 +44,7 @@ Resolve mode, then read the target row and packages.
 | `verify@{unit}` | Resolve candidate/stable; discover evidence paths into the input manifest (`--inputs-file`, kept outside the evidence surface), then full run. Read `framework/verification_scope.md`, `framework/unit_verify_checklist.md` and `framework/shared_judgments.md`. |
 | `verify@{unit}:{keyword}` | Follow §Targeted Runs; read `framework/verification_scope.md`, `framework/unit_verify_checklist.md` and `framework/shared_judgments.md`. |
 | `verify@{rule}` | no verify; report `validate@{rule}`. Read `framework/verification_scope.md`. |
-| `revalidate@{unit}` | `specflowctl resolve --target {target}`; unit delta/repair (per-object and Check 8 clause scope; full scope otherwise). Read `framework/verification_scope.md` and `framework/unit_validate_checklist.md`. |
+| `revalidate@{unit}` | `specflowctl resolve --target {target}`; unit delta/repair (per-object and Check 7 clause scope; full scope otherwise). Read `framework/verification_scope.md` and `framework/unit_validate_checklist.md`. |
 | `reverify@{unit}` | Preview delta scope, discover affected evidence, plan with `--inputs-file`. Read `framework/verification_scope.md`, `framework/unit_verify_checklist.md` and `framework/shared_judgments.md`. |
 | `validate@all` / `revalidate@all` / `verify@all` / `reverify@all` | Batch current-layer gates (candidate first, stable fallback) by `fresh --scope all` status. Read `framework/operations/batch_gates.md` and the target checklist. |
 | `promote@{target}` | `specflowctl resolve --target {target}`; confirm intent; read `framework/unit_promote_workflow.md` or `framework/rule_promote_workflow.md`; check applicable gates only. |

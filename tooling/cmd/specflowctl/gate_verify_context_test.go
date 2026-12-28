@@ -106,7 +106,7 @@ func TestValidateReplanImportsAcceptedSessions(t *testing.T) {
 			t.Fatalf("key %s lost its import provenance: %+v", key, state)
 		}
 	}
-	if doc, err := grLoadSessionState(root, newRun, "document"); err != nil || doc.Result == nil || doc.Result.Verdicts["1"] == "" || doc.Result.Verdicts["10"] == "" {
+	if doc, err := grLoadSessionState(root, newRun, "document"); err != nil || doc.Result == nil || doc.Result.Verdicts["1"] == "" || doc.Result.Verdicts["9"] == "" {
 		t.Fatalf("imported document group lost its per-check verdicts: %+v err=%v", doc, err)
 	}
 	grFinalizeOK(t, root, runID)

@@ -25,8 +25,8 @@ const Directory = "docs/specs/meta/validation/judgments"
 // ProtocolVersion names the verify review protocol. Bump it when the protocol's
 // read surface or judgment steps change: records filed under another protocol
 // are not current and a verify run must recreate them.
-const ProtocolVersion = "verify-8-alignment-owned-evidence"
-const RecordVersion = 5
+const ProtocolVersion = "verify-9-main-spec"
+const RecordVersion = 6
 const Item = "item"
 const Unit = "unit"
 
@@ -647,18 +647,14 @@ func InputPath(d Dependency, unit, layer string) string {
 	if !d.Own {
 		return d.Path
 	}
-	if strings.HasPrefix(d.Path, "/evidence/") {
-		return "docs/specs/units/" + layer + d.Path
-	}
 	return "docs/specs/units/" + layer + "/unit_" + unit + d.Path
 }
 
 // ResolveEvidencePath resolves one recorded evidence path — a physical
-// repository path or a logical reference (rule:{id},
-// unit:{name}, unit:{name}:evidence) — to its canonical
-// repository-relative path. It is the single resolution rule every reader of
-// recorded evidence shares, so the same evidence cannot be pinned under one
-// spelling and checked under another.
+// repository path or a logical reference (rule:{id}, unit:{name}) — to its
+// canonical repository-relative path. It is the single resolution rule every
+// reader of recorded evidence shares, so the same evidence cannot be pinned
+// under one spelling and checked under another.
 func ResolveEvidencePath(root, path string) (string, error) {
 	switch {
 	case strings.HasPrefix(path, "rule:"):
@@ -669,13 +665,7 @@ func ResolveEvidencePath(root, path string) (string, error) {
 			path = resolved
 		}
 	case strings.HasPrefix(path, "unit:"):
-		rest := strings.TrimPrefix(path, "unit:")
-		var resolved string
-		if unit, ok := strings.CutSuffix(rest, ":evidence"); ok {
-			resolved = specpaths.ResolveEvidenceRecord(root, unit)
-		} else {
-			resolved = specpaths.ResolveUnitFile(root, rest)
-		}
+		resolved := specpaths.ResolveUnitFile(root, strings.TrimPrefix(path, "unit:"))
 		if rel, err := filepath.Rel(root, resolved); err == nil {
 			path = filepath.ToSlash(rel)
 		} else {
@@ -988,18 +978,13 @@ func SameInputs(a, b []string) bool {
 	return strings.Join(a, "\n") == strings.Join(b, "\n")
 }
 
-func OwnSuffix(p, unit, layer string, owned []string) (string, bool) {
+func OwnSuffix(p, unit, layer string) (string, bool) {
 	if unit == "" {
 		return "", false
 	}
 	prefix := "docs/specs/units/" + layer + "/unit_" + unit
 	if p == prefix+".md" {
 		return strings.TrimPrefix(p, prefix), true
-	}
-	for _, ownedPath := range owned {
-		if p == ownedPath {
-			return "/evidence/" + filepath.Base(p), true
-		}
 	}
 	return "", false
 }
@@ -1018,14 +1003,13 @@ func CoversInputs(actual, required []string) bool {
 }
 
 // inputSpelling maps one evidence path to the spelling a record's own input
-// list uses: a file this unit owns (its main spec or its evidence record)
-// becomes own:<suffix>; another unit's spec or evidence record becomes the
-// logical reference that carries it (unit:<name> / unit:<name>:evidence), so
-// the same evidence keeps one spelling across layers even though the read
-// surface names the layer it reads; every other entry keeps its path or
-// logical spelling.
-func inputSpelling(root, p, unit, layer string, owned []string) string {
-	if suffix, ok := OwnSuffix(p, unit, layer, owned); ok {
+// list uses: a file this unit owns (its main spec) becomes own:<suffix>;
+// another unit's spec becomes the logical reference that carries it
+// (unit:<name>), so the same evidence keeps one spelling across layers even
+// though the read surface names the layer it reads; every other entry keeps
+// its path or logical spelling.
+func inputSpelling(root, p, unit, layer string) string {
+	if suffix, ok := OwnSuffix(p, unit, layer); ok {
 		return "own:" + suffix
 	}
 	if ref, ok := specpaths.LogicalUnitRefForPath(root, p); ok {
@@ -1034,33 +1018,13 @@ func inputSpelling(root, p, unit, layer string, owned []string) string {
 	return p
 }
 
-// normalizeOwnInputs resolves this unit's evidence-record path — the ownership
-// list inputSpelling needs.
-func normalizeOwnInputs(root, unit, layer string) ([]string, error) {
-	if unit == "" {
-		return nil, nil
-	}
-	record, err := specpaths.UnitEvidenceRecord(root, unit, layer)
-	if err != nil {
-		return nil, err
-	}
-	if record == nil {
-		return nil, nil
-	}
-	return []string{record.Path}, nil
-}
-
 // NormalizeInputs rewrites an evidence list into the recorded judgment-input
 // spelling. The writer and every reader share this single normalization, so the
 // same evidence is never written under one spelling and compared under another.
 func NormalizeInputs(root, unit, layer string, inputs []string) ([]string, error) {
-	owned, err := normalizeOwnInputs(root, unit, layer)
-	if err != nil {
-		return nil, err
-	}
 	out := append([]string(nil), inputs...)
 	for i, p := range out {
-		out[i] = inputSpelling(root, p, unit, layer, owned)
+		out[i] = inputSpelling(root, p, unit, layer)
 	}
 	sort.Strings(out)
 	return out, nil
@@ -1075,16 +1039,12 @@ func NormalizeInputs(root, unit, layer string, inputs []string) ([]string, error
 // reuse identically. The returned entry is the required input as the caller
 // spelled it.
 func NewlyRequiredEvidence(root, unit, layer string, record Record, required []string) (string, bool, error) {
-	owned, err := normalizeOwnInputs(root, unit, layer)
-	if err != nil {
-		return "", false, err
-	}
 	declared := map[string]bool{}
 	for _, p := range record.Inputs {
-		declared[inputSpelling(root, p, unit, layer, owned)] = true
+		declared[inputSpelling(root, p, unit, layer)] = true
 	}
 	for _, p := range required {
-		if !declared[inputSpelling(root, p, unit, layer, owned)] {
+		if !declared[inputSpelling(root, p, unit, layer)] {
 			return p, true, nil
 		}
 	}

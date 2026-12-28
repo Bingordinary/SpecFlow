@@ -62,7 +62,7 @@ func CheckAcceptanceItemSchema(content string) CheckResult {
 		}
 		// Gherkin-style description convention (framework/spec_writing_guide.md
 		// §Gherkin-style Description Convention): this is the mechanical half
-		// of the retired Check 5d — testable items must carry a
+		// of the acceptance-item format check — testable items must carry a
 		// Given…When…Then scenario sequence, and .feature file syntax is
 		// rejected.
 		if item.fields["verification_type"] == "testable" {

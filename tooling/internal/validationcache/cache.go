@@ -232,115 +232,6 @@ func CheckValidateStable(repoRoot, unitName string) (CheckResult, error) {
 	return checkValidateObjectClosure(repoRoot, unitName, specpaths.StableUnitSpecFileRef(unitName))
 }
 
-// CheckEvidenceInCache verifies that the unit's candidate evidence record is
-// listed in the validate_result.md cache file. This is a mechanical promote
-// gate — it ensures the agent included the evidence record in the validation
-// run. If the record exists on disk but is missing from the cache's files
-// list, the agent skipped it.
-func CheckEvidenceInCache(repoRoot, unitName string) (CheckResult, error) {
-	// 1. Read validate cache
-	cachePath, err := cacheFilePath(repoRoot, "unit", unitName, "validate_result.md")
-	if err != nil {
-		return CheckResult{}, err
-	}
-	if _, err := os.Stat(cachePath); os.IsNotExist(err) {
-		return CheckResult{
-			Fresh:    false,
-			Category: CategoryMissing,
-			Reason:   fmt.Sprintf("validate cache not found at %s", relPath(repoRoot, cachePath)),
-		}, nil
-	}
-	cache, err := readCache(cachePath)
-	if err != nil {
-		return CheckResult{
-			Fresh:    false,
-			Category: CategoryStale,
-			Reason:   fmt.Sprintf("cannot read validate cache at %s: %v", relPath(repoRoot, cachePath), err),
-		}, nil
-	}
-	return checkEvidenceInCache(repoRoot, unitName, cache)
-}
-
-// CheckEvidenceInRenderedCache applies the evidence coverage gate to a
-// rendered cache candidate before it is published to the canonical path.
-func CheckEvidenceInRenderedCache(repoRoot, unitName string, content []byte) (CheckResult, error) {
-	cache, err := parseCache(content)
-	if err != nil {
-		return CheckResult{
-			Fresh:    false,
-			Category: CategoryStale,
-			Reason:   fmt.Sprintf("cannot read rendered validate cache: %v", err),
-		}, nil
-	}
-	return checkEvidenceInCache(repoRoot, unitName, cache)
-}
-
-func checkEvidenceInCache(repoRoot, unitName string, cache *cacheFile) (CheckResult, error) {
-	if err := specpaths.ValidateTargetName("unit", unitName); err != nil {
-		return CheckResult{}, err
-	}
-	if cache.Command != "validate" {
-		return CheckResult{
-			Fresh:    false,
-			Category: CategoryStale,
-			Reason:   fmt.Sprintf("cache command is %q, expected 'validate'", cache.Command),
-		}, nil
-	}
-	if cache.PinFormat != PromisePinFormat {
-		return CheckResult{
-			Fresh:    false,
-			Category: CategoryInvalid,
-			Reason:   fmt.Sprintf("validate cache lacks the promise-pin format marker (missing pin_format) — run `validate@%s` (full)", unitName),
-		}, nil
-	}
-	if cache.Result != "pass" {
-		return CheckResult{
-			Fresh:    false,
-			Category: CategoryStale,
-			Reason:   fmt.Sprintf("validate cache result is %q, expected 'pass'", cache.Result),
-		}, nil
-	}
-
-	// 2. Build set of cached file paths
-	cachedPaths := make(map[string]bool, len(cache.Files))
-	for _, entry := range cache.Files {
-		cachedPaths[filepath.ToSlash(entry.Path)] = true
-	}
-
-	// 3. Resolve this unit's candidate evidence record.
-	record, err := specpaths.UnitEvidenceRecord(repoRoot, unitName, "candidate")
-	if err != nil {
-		return CheckResult{
-			Fresh:    false,
-			Category: CategoryStale,
-			Reason:   fmt.Sprintf("cannot resolve evidence record ownership: %v — promote rejected", err),
-		}, nil
-	}
-	if record == nil {
-		return CheckResult{
-			Fresh:    true,
-			Category: CategoryFresh,
-			Reason:   "no evidence record to cover",
-		}, nil
-	}
-
-	// 4. Check the candidate evidence record.
-	if !cachedPaths[record.Path] {
-		return CheckResult{
-			Fresh:    false,
-			Category: CategoryStale,
-			Reason: fmt.Sprintf("evidence record not included in validation: %s. Run `validate@%s` again.",
-				record.Path, unitName),
-		}, nil
-	}
-
-	return CheckResult{
-		Fresh:    true,
-		Category: CategoryFresh,
-		Reason:   fmt.Sprintf("evidence record is included in validate cache: %s", record.Path),
-	}, nil
-}
-
 // CheckRuleValidate reads and validates the validate cache for the given rule.
 // The cache must list the main candidate rule file; a cache whose files list
 // omits it cannot prove the rule was validated.
@@ -1456,11 +1347,11 @@ func classifyCache(repoRoot, targetKind, targetName, command string, validResult
 		}
 	}
 
-	// A validate cache is bound to the input surface it judged. A new own
-	// evidence record or a new current-layer global rule is a required input
-	// that the old cache never recorded, so the cache cannot stay fresh —
-	// otherwise a unit could be promoted after a new global constraint landed
-	// without Check 8 ever reading it. Verify has per-conclusion evidence requirements for the
+	// A validate cache is bound to the input surface it judged. A new
+	// current-layer global rule is a required input that the old cache never
+	// recorded, so the cache cannot stay fresh — otherwise a unit could be
+	// promoted after a new global constraint landed without Check 7 ever
+	// reading it. Verify has per-conclusion evidence requirements for the
 	// same purpose (NewlyRequiredEvidence).
 	if command == "validate" && targetKind == "unit" {
 		layer := "candidate"
@@ -1482,10 +1373,9 @@ func classifyCache(repoRoot, targetKind, targetName, command string, validResult
 	// files remain its freshness contract.
 	if command != "verify" {
 		// Re-check every listed file against its recorded whole-file hash.
-		// Provider specs are governed by promise_pins instead: their narrative,
-		// acceptance items, and evidence record are not the consumer's
-		// contract, so only a provider promise fingerprint change may stale
-		// this cache.
+		// Provider specs are governed by promise_pins instead: their narrative
+		// and acceptance items are not the consumer's contract, so only a
+		// provider promise fingerprint change may stale this cache.
 		providerSubjects := promiseProviderSubjectPaths(repoRoot, cache)
 		var staleFiles []string
 		var missingFiles []string
@@ -1552,31 +1442,20 @@ func classifyCache(repoRoot, targetKind, targetName, command string, validResult
 
 // requiredValidateInput is one input the current repository state requires a
 // unit validate cache to carry. Entry is the spelling a cache entry uses
-// (a repository-relative evidence-record path, or rule:<id> for a current-layer
-// global rule); Abs is the resolved absolute path used for membership
-// comparison.
+// (rule:<id> for a current-layer global rule); Abs is the resolved absolute
+// path used for membership comparison.
 type requiredValidateInput struct {
 	Entry string
 	Abs   string
 }
 
 // currentRequiredValidateInputs resolves the inputs a unit validate cache must
-// currently carry: the unit's own evidence record in the cache's target layer
-// and every current-layer global rule (candidate first, stable fallback). Both
-// are discovered from current repository state, never from the recorded cache,
-// so a newly added or modified input cannot be silently carried.
+// currently carry: every current-layer global rule (candidate first, stable
+// fallback). They are discovered from current repository state, never from the
+// recorded cache, so a newly added or modified input cannot be silently
+// carried.
 func currentRequiredValidateInputs(repoRoot string, cache *cacheFile, layer string) ([]requiredValidateInput, error) {
-	record, err := specpaths.UnitEvidenceRecord(repoRoot, cache.Unit, layer)
-	if err != nil {
-		return nil, fmt.Errorf("resolve current evidence-record input surface: %w", err)
-	}
 	var out []requiredValidateInput
-	if record != nil {
-		out = append(out, requiredValidateInput{
-			Entry: record.Path,
-			Abs:   filepath.Clean(resolvePath(repoRoot, record.Path)),
-		})
-	}
 	globalRules, err := specpaths.GlobalRuleIDs(repoRoot)
 	if err != nil {
 		return nil, fmt.Errorf("resolve current global-rule input surface: %w", err)
@@ -1686,7 +1565,7 @@ func providerSpecRef(target, provider string) string {
 // checkPromisePinFreshness compares a validate cache's recorded provider
 // promise fingerprints with the current layer's contracts. A fingerprint
 // change is the only provider-side change that reopens a consumer; the
-// provider's narrative, acceptance items, tests, and evidence record are excluded.
+// provider's narrative, acceptance items, and tests are excluded.
 func checkPromisePinFreshness(repoRoot, targetKind string, cache *cacheFile) *CheckResult {
 	if targetKind != "unit" {
 		return nil
@@ -2088,9 +1967,9 @@ type InheritReport struct {
 
 // InheritStableCaches converts the unit's stable confirmation caches
 // (target: stable) into candidate caches for a forked round. Fork copies the
-// stable spec and evidence record verbatim, so the confirmation conclusions carry
-// over: a gate cache with `result: pass` and `blocking: false` is rewritten —
-// `target: stable` → `target: candidate` and physical paths under
+// stable spec verbatim, so the confirmation conclusions carry over: a gate
+// cache with `result: pass` and `blocking: false` is rewritten — `target:
+// stable` → `target: candidate` and physical paths under
 // `docs/specs/units/stable/` → `docs/specs/units/candidate/` — and stays valid
 // for the candidate round until the round's edits stale its evidence (delta
 // re-runs restore the affected gates). Caches that cannot be inherited
@@ -2098,14 +1977,6 @@ type InheritReport struct {
 // starts those gates from scratch. Rule forks do not inherit: a rule's cache
 // declares the rule file whole, so a forked round always re-runs in full.
 func InheritStableCaches(repoRoot, unitName string) (*InheritReport, error) {
-	var owned []string
-	record, err := specpaths.UnitEvidenceRecord(repoRoot, unitName, "stable")
-	if err != nil {
-		return nil, err
-	}
-	if record != nil {
-		owned = append(owned, record.Path)
-	}
 	report := &InheritReport{Unit: unitName}
 	for _, cmd := range []string{"validate", "verify"} {
 		entry := InheritEntry{Command: cmd}
@@ -2136,7 +2007,7 @@ func InheritStableCaches(repoRoot, unitName string) (*InheritReport, error) {
 		case cache.Blocking:
 			entry.Reason = "confirmation cache is blocking (P0/P1 findings)"
 		default:
-			rewritten, changed := rewriteCacheLayer(string(data), owned)
+			rewritten, changed := rewriteCacheLayer(string(data))
 			if !changed {
 				entry.Reason = "confirmation cache needs no layer rewrite"
 			} else if err := os.WriteFile(cachePath, []byte(rewritten), 0644); err != nil {
@@ -2175,16 +2046,6 @@ type PromoteCachesToStableReport struct {
 // rewritten — the fresh@stable rule report consumes it as the consumer/
 // consistency confirmation state.
 func RewriteCachesToStable(repoRoot, targetKind, targetName string) (*PromoteCachesToStableReport, error) {
-	var owned []string
-	if targetKind == "unit" {
-		record, err := specpaths.UnitEvidenceRecord(repoRoot, targetName, "stable")
-		if err != nil {
-			return nil, err
-		}
-		if record != nil {
-			owned = append(owned, strings.Replace(record.Path, "docs/specs/units/stable/", "docs/specs/units/candidate/", 1))
-		}
-	}
 	var commands []string
 	switch targetKind {
 	case "unit":
@@ -2231,7 +2092,7 @@ func RewriteCachesToStable(repoRoot, targetKind, targetName string) (*PromoteCac
 				}
 				changed = rewritten != string(data)
 			} else {
-				rewritten, changed = rewriteCacheLayerToStable(string(data), owned)
+				rewritten, changed = rewriteCacheLayerToStable(string(data))
 			}
 			if !changed {
 				entry.Reason = fmt.Sprintf("%s cache needs no layer rewrite", cmd)
@@ -2328,7 +2189,7 @@ func projectRuleConfirmation(content string, cache *cacheFile, ruleID string) (s
 // Logical references (`unit:` / `rule:`) are untouched — they resolve by name
 // to the current layer. Only the frontmatter (between the two `---` delimiters)
 // is edited; the body is preserved verbatim. Returns whether anything changed.
-func rewriteLayerFrontmatter(content string, fromLayer, toLayer string, owned []string) (string, bool) {
+func rewriteLayerFrontmatter(content string, fromLayer, toLayer string) (string, bool) {
 	lines := strings.Split(content, "\n")
 	if len(lines) < 3 || strings.TrimSpace(lines[0]) != "---" {
 		return content, false
@@ -2358,7 +2219,7 @@ func rewriteLayerFrontmatter(content string, fromLayer, toLayer string, owned []
 			leading := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
 			lines[i] = leading + "target: " + toLayer
 			changed = true
-		case strings.HasPrefix(trimmed, "- path: docs/specs/units/"+fromLayer+"/") && ownLayerPath(strings.TrimSpace(strings.TrimPrefix(trimmed, "- path:")), unit, fromLayer, owned):
+		case strings.HasPrefix(trimmed, "- path: docs/specs/units/"+fromLayer+"/") && ownLayerPath(strings.TrimSpace(strings.TrimPrefix(trimmed, "- path:")), unit, fromLayer):
 			leading := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
 			newPath := "docs/specs/units/" + toLayer + "/" + strings.TrimPrefix(
 				strings.TrimSpace(strings.TrimPrefix(trimmed, "- path:")),
@@ -2387,15 +2248,15 @@ func rewriteLayerFrontmatter(content string, fromLayer, toLayer string, owned []
 // rewriteCacheLayer rewrites a stable confirmation cache into its candidate
 // form: `target: stable` → `target: candidate`, moving this unit's own spec
 // paths while preserving peer evidence bindings.
-func rewriteCacheLayer(content string, owned []string) (string, bool) {
-	return rewriteLayerFrontmatter(content, "stable", "candidate", owned)
+func rewriteCacheLayer(content string) (string, bool) {
+	return rewriteLayerFrontmatter(content, "stable", "candidate")
 }
 
 // rewriteCacheLayerToStable rewrites a candidate gate cache into its stable
 // confirmation form: `target: candidate` → `target: stable`, moving this
 // target's own spec paths while preserving peer evidence bindings.
-func rewriteCacheLayerToStable(content string, owned []string) (string, bool) {
-	return rewriteLayerFrontmatter(content, "candidate", "stable", owned)
+func rewriteCacheLayerToStable(content string) (string, bool) {
+	return rewriteLayerFrontmatter(content, "candidate", "stable")
 }
 
 // fileHash computes the SHA-256 hash of a file's normalized content.
@@ -2460,18 +2321,13 @@ func resolvePath(repoRoot, filePath string) string {
 }
 
 // resolveEntryPath resolves a cache file entry to an absolute file path.
-// Logical unit/evidence-record and rule references resolve to the
-// current-layer file (candidate first, stable fallback), so promotion does not
-// stale caches whose dependency content is unchanged. Physical paths resolve
-// directly. Returns "" when a logical reference resolves to no applicable
-// file.
+// Logical unit and rule references resolve to the current-layer file
+// (candidate first, stable fallback), so promotion does not stale caches whose
+// dependency content is unchanged. Physical paths resolve directly. Returns
+// "" when a logical reference resolves to no applicable file.
 func resolveEntryPath(repoRoot, path string) string {
 	if strings.HasPrefix(path, "unit:") {
-		rest := strings.TrimPrefix(path, "unit:")
-		if unit, found := strings.CutSuffix(rest, ":evidence"); found {
-			return specpaths.ResolveEvidenceRecord(repoRoot, unit)
-		}
-		return specpaths.ResolveUnitFile(repoRoot, rest)
+		return specpaths.ResolveUnitFile(repoRoot, strings.TrimPrefix(path, "unit:"))
 	}
 	if strings.HasPrefix(path, "rule:") {
 		return specpaths.ResolveRuleFile(repoRoot, strings.TrimPrefix(path, "rule:"))
@@ -2654,7 +2510,7 @@ func CacheJudgmentReferences(repoRoot string) ([]judgments.Reference, error) {
 	return refs, nil
 }
 
-func ownLayerPath(p, unit, layer string, owned []string) bool {
-	_, ok := judgments.OwnSuffix(p, unit, layer, owned)
+func ownLayerPath(p, unit, layer string) bool {
+	_, ok := judgments.OwnSuffix(p, unit, layer)
 	return ok
 }

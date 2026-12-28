@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Spec adoption brings an existing, already-implemented project under specFlow governance. Instead of designing from scratch, the agent records observed implementation behavior as evidence and builds candidate specs from it. Adoption produces the same artifacts as normal development — candidate specs in the deployed promise shape, evidence records, and acceptance items — and follows the normal unit path: validate → verify → promote. The only difference is the starting point: code, not design.
+Spec adoption brings an existing, already-implemented project under specFlow governance. Instead of designing from scratch, the agent reads the existing implementation and writes candidate specs directly from it. Adoption produces the same artifacts as normal development — candidate specs in the deployed promise shape with acceptance items — and follows the normal unit path: validate → verify → promote. The only difference is the starting point: code, not design.
 
 ## Trigger
 
@@ -41,58 +41,22 @@ The user confirms the cut, adjusts it (merge, split, or rename units), or defers
 
 ### Step 5 — Batch candidate generation
 
-For each unit in the confirmed batch, the agent:
+For each unit in the confirmed batch, the agent reads the code and writes the candidate main spec (`docs/specs/units/candidate/unit_{unit}.md`) in the deployed three-section promise shape (`## Design Narrative` → `## Promises` → `## Acceptance Items`; see `framework/core/promise_model.md`):
 
-1. Reads the code and writes the unit's evidence record (`docs/specs/units/candidate/evidence/unit_{unit}.md`), organized by behavior domain — one section per behavior domain, each domain corresponding to exactly one acceptance item in the main spec. The record opens with frontmatter naming its owner, then one `##` heading per behavior domain, each followed by a `Keys:` block that names its acceptance item, for example:
-   ```markdown
-   ---
-   unit: {unit}
-   ---
+1. **`## Design Narrative`:** write the adopted unit's responsibility and the design decision to retain the observed behavior as design blocks. State honestly when behavior is retained as-is from the existing implementation; do not invent rationale the code does not support. Every promise and contract-verifying acceptance item declares `source:` naming the Design Narrative block it projects.
+2. **`## Promises`:** one promise per externally-observable contract the code as written offers, built from the five contract blocks — `operations` for a callable surface (an interface method set or an exported function), `data` for an exchanged format, `occurrences` for a provider-initiated event, `state_machine` for a lifecycle, and `invariants` for a standing property. Record what the code establishes; do not invent contract truth the code does not support. A promise that relies on another unit's contract declares the observed provider promise on `depends_on`.
+3. **`## Acceptance Items`:** one acceptance item per behavior domain, named from the behavior the code implements. Each contract-verifying item names the promise it proves with `promise:` and declares its `source:` block; a cleanup, migration, or one-off inspection item declares `non_promise: true` and `non_promise_reason`.
 
-   ## AUTH-AC-001 — Login flow
-
-   Keys:
-     - item:AUTH-AC-001
-
-   observed behavior...
-   ```
-   The item id is the mechanical key. The frontmatter `unit` field and the deterministic filename are the record's ownership proof; a missing or mismatched field fails the mechanical pre-pass. An evidence-record section must declare exactly one `item:` key; a missing or unknown key, a duplicate section for one item, or a section for a missing item fails `gate-plan`/`validate keys`.
-2. Writes the candidate main spec (`unit_{unit}.md`) in the deployed three-section promise shape (`## Design Narrative` → `## Promises` → `## Acceptance Items`; see `framework/core/promise_model.md`):
-   - `## Promises`: one promise per externally-observable contract the code as written offers, built from the five contract blocks — `operations` for a callable surface (an interface method set or an exported function), `data` for an exchanged format, `occurrences` for a provider-initiated event, `state_machine` for a lifecycle, and `invariants` for a standing property. Record what the code establishes; do not invent contract truth the code does not support. A promise that relies on another unit's contract declares the observed provider promise on `depends_on`.
-   - `## Acceptance Items`: one evidence-driven acceptance item per behavior domain. Each contract-verifying item names the promise it proves with `promise:`; a cleanup, migration, or one-off inspection item declares `non_promise: true` and `non_promise_reason`. The item is evidence-driven because the evidence record has a section keyed `item:<item-id>`; the item carries no evidence field — the record's presence is the declaration.
-
-**Coverage standard for adoption:** main flow + boundary behaviors. Cover entry/exit points, the normal path, key error paths, and boundary conditions. Do not exhaustively document internal details — detail is added by later iterations as the unit evolves.
+**Coverage standard for adoption:** main flow + boundary behaviors. Cover entry/exit points, the normal path, key error paths, and boundary conditions. Keep the spec to governed behavior; internal implementation detail stays in the code and is not copied into the spec. Detail is added by later iterations as the unit evolves.
 
 ### Step 6 — Guided per-batch promotion
 
-The agent guides the user through the normal pipeline for each batch, at the user's pace: `validate@{unit}` → `verify@{unit}` → `promote@{unit}`. The reduced validate and verify standards apply unchanged. After a batch is promoted, the next batch may start.
-
-## Evidence Lifecycle
-
-Evidence is a transitional artifact: its mission is to bring a unit from "no spec" to "governed spec". It has a defined retirement path.
-
-### Adoption round
-
-The evidence record covers all behavior domains; every evidence-driven acceptance item has a section keyed `item:<item-id>`.
-
-### Incremental replacement (later rounds)
-
-When a behavior domain is redesigned in a later iteration, convert the corresponding acceptance item to design-driven: delete the evidence-record section keyed to that item and provide design rationale.
-
-Other behavior domains keep their evidence references. Mixed states — some items backed by an evidence record, others stated only in the design narrative — are legal and expected.
-
-### Removal (final round)
-
-When the agent confirms the evidence record no longer supports any behavior, delete the candidate file (promote drops the stable copy, declared with `--drop-evidence`). This prevents obsolete evidence from returning in later forks.
-
-### Validation
-
-Evidence-record verification is mechanical for structural integrity: an unknown `item:` key fails mechanically. Check 4 reports an evidence-record statement that directly contradicts the main spec or a broken reference as a blocking finding; stale or unused sections are at most non-blocking advisories. See `framework/unit_validate_checklist.md` Check 4.
+The agent guides the user through the normal pipeline for each batch, at the user's pace: `validate@{unit}` → `verify@{unit}` → `promote@{unit}`. The standard validate and verify standards apply unchanged. After a batch is promoted, the next batch may start.
 
 ## Rules
 
-1. Evidence-record content must record directly readable observed behavior — not only background, motivation, or patch notes.
-2. One evidence record per unit at the deterministic path; the record is organized by behavior domain, one section per acceptance item.
+1. Record only directly readable behavior in the candidate main spec — not background, motivation, or patch notes.
+2. One candidate main spec per unit in the standard three-section promise shape; there is no separate observed-behavior document.
 3. Adoption does not create a new spec lifecycle — adopted units follow validate → verify → promote.
 4. The agent tracks adoption progress in-session; no adoption state directory is created.
 

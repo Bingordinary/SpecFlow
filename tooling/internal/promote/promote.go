@@ -13,7 +13,6 @@ import (
 
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/baseline"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/rulevalidation"
-	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/specpaths"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/specvalidation"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/validationcache"
 )
@@ -176,24 +175,14 @@ func restoreBackups(backups []backupEntry) error {
 
 // Promote runs the promote flow for the given unit. Publication is a mirror:
 // after it succeeds the unit's stable file set equals its candidate file set.
-// It copies the candidate main spec and evidence record to stable and, when
-// the caller declares the drop via dropEvidence, removes the stable-owned
-// evidence record the candidate round no longer carries — all in one
-// transaction. Deletion is still an ordinary candidate file edit, but because
-// the mirror infers deletion from the candidate's file set, promote refuses
-// to delete silently: a stable evidence record that would be removed must be
-// declared with dropEvidence, so an accidental or stale omission fails closed
-// instead of destroying accepted truth. There is no separate removal command
-// or workflow.
+// It copies the candidate main spec to stable in one transaction.
 //
 // Steps:
 //  1. Check candidate spec exists
 //  2. Repeat the candidate precheck
 //  3. Check promise state and rule publication
-//  4. Resolve the candidate evidence record
-//  5. Mirror candidate files into stable (copy additions/changes; delete
-//     stable-owned files the candidate no longer carries, declared)
-func Promote(repoRoot, unitName string, dropEvidence bool) *Result {
+//  4. Mirror the candidate main spec into stable
+func Promote(repoRoot, unitName string) *Result {
 	r := &Result{Unit: unitName}
 
 	candidateSpec := filepath.Join(repoRoot, fmt.Sprintf("docs/specs/units/candidate/unit_%s.md", unitName))
@@ -247,42 +236,6 @@ func Promote(repoRoot, unitName string, dropEvidence bool) *Result {
 		return r
 	}
 
-	evidenceCopy, err := specpaths.PlanEvidenceRecordCopy(repoRoot, unitName, "candidate")
-	if err != nil {
-		r.Issues = append(r.Issues, err.Error())
-		return r
-	}
-
-	// Mirror publication: the unit's stable file set must equal its candidate
-	// file set. Resolve the candidate evidence record and the stable-owned
-	// record here so a stable record the candidate round dropped is deleted
-	// in the same transaction as the copy.
-	candidateHasEvidence := evidenceCopy != nil
-	stableRecord, err := specpaths.UnitEvidenceRecord(repoRoot, unitName, "stable")
-	if err != nil {
-		r.Issues = append(r.Issues, fmt.Sprintf("Failed to resolve stable evidence record: %v", err))
-		return r
-	}
-	stableEvidencePath := ""
-	if stableRecord != nil {
-		stableEvidencePath = stableRecord.Path
-	}
-
-	// The mirror infers deletion from the candidate's file set, so a missing
-	// stable record could be an intentional drop or a stale/incomplete
-	// candidate. Require the drop to be declared; an undeclared or unmatched
-	// declaration fails closed before any write.
-	dropExpected := stableEvidencePath != "" && !candidateHasEvidence
-	if dropExpected && !dropEvidence {
-		r.Issues = append(r.Issues, fmt.Sprintf("candidate no longer carries the stable evidence record: %s — promote would delete it. Re-run with `--drop-evidence`, or restore the record in the candidate.", filepath.Base(stableEvidencePath)))
-	}
-	if dropEvidence && !dropExpected {
-		r.Issues = append(r.Issues, "--drop-evidence names no missing stable evidence record")
-	}
-	if len(r.Issues) > 0 {
-		return r
-	}
-
 	// Prepare every mandatory artifact before changing accepted truth.
 	baselinePath, baselineData, err := baseline.PrepareUnitBaseline(repoRoot, unitName, content)
 	if err != nil {
@@ -290,21 +243,7 @@ func Promote(repoRoot, unitName string, dropEvidence bool) *Result {
 		return r
 	}
 	var staged []stagedCopy
-	var removals, stableRemovals, publicationActions []string
-	if evidenceCopy != nil {
-		src := filepath.Join(repoRoot, filepath.FromSlash(evidenceCopy.Source))
-		dst := filepath.Join(repoRoot, filepath.FromSlash(evidenceCopy.Destination))
-		tmp, err := stageCopy(src, dst)
-		if err != nil {
-			cleanupStaged(staged)
-			r.Issues = append(r.Issues, fmt.Sprintf("Failed to stage evidence record: %v", err))
-			return r
-		}
-		staged = append(staged, stagedCopy{tmp: tmp, dst: dst})
-		removals = append(removals, src)
-		rel, _ := filepath.Rel(repoRoot, dst)
-		publicationActions = append(publicationActions, fmt.Sprintf("Promoted evidence record: %s", rel))
-	}
+	var removals, publicationActions []string
 	tmpSpec, err := stageCopy(candidateSpec, stableSpec)
 	if err != nil {
 		cleanupStaged(staged)
@@ -345,15 +284,8 @@ func Promote(repoRoot, unitName string, dropEvidence bool) *Result {
 	removals = append(removals, stateCandidatePath)
 	publicationActions = append(publicationActions, "Promoted promise state to stable")
 
-	// A stable-owned evidence record the candidate round no longer carries is
-	// removed in the same commit, so stable mirrors candidate.
-	if dropExpected {
-		stableRemovals = append(stableRemovals, filepath.Join(repoRoot, filepath.FromSlash(stableEvidencePath)))
-		publicationActions = append(publicationActions, fmt.Sprintf("Removed stale stable evidence record: %s", stableEvidencePath))
-	}
-
 	// Stable content, its baseline, and candidate removal share one commit.
-	if err := commitStaged(staged, append(removals, stableRemovals...)...); err != nil {
+	if err := commitStaged(staged, removals...); err != nil {
 		r.Issues = append(r.Issues, fmt.Sprintf("Failed to commit promote: %v", err))
 		return r
 	}

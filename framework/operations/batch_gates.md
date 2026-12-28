@@ -31,7 +31,7 @@ Build the round's work set and execute every target's gate run using its existin
 
 - Each launched target has its own gate run and its own cache; planning, submission, and finalization use the tooling's repository lock for their short state transitions.
 - Reviewer sessions execute concurrently; the coordinator runs the round's targets concurrently and launches independent sessions as soon as their inputs are ready.
-- Do not edit specs, rules, evidence records, or code during the round. Wait until every launched gate run in the round has finalized to a pass cache or a failure record and every round blocker is recorded before the next phase.
+- Do not edit specs, rules, or code during the round. Wait until every launched gate run in the round has finalized to a pass cache or a failure record and every round blocker is recorded before the next phase.
 
 A target that cannot produce a pass cache or a failure record in this round is recorded as a **round blocker** with the tool's rejection output or snapshot status, instead of waiting for a cache that will not be written:
 

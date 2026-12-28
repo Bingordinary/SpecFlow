@@ -176,10 +176,10 @@ func TestValidateClauseDeltaAndFocusedRepair(t *testing.T) {
 	}
 	grSubmitPlannedValidateSessions(t, root, id, spec)
 	grFinalizeOK(t, root, id, "--result", "pass")
-	if _, err := gaterun.InvalidateTargeted(root, "validate", "unit", "auth", "candidate", []string{"8"}); err != nil {
+	if _, err := gaterun.InvalidateTargeted(root, "validate", "unit", "auth", "candidate", []string{"7"}); err != nil {
 		t.Fatal(err)
 	}
-	id = grPlan(t, root, append(args, "--focus", "8")...)
+	id = grPlan(t, root, append(args, "--focus", "7")...)
 	r = mustLoadRun(t, root, id)
 	if len(r.ClauseKeys()) != 2 || len(r.Coverage) != 1 {
 		t.Fatalf("unexpected focused review: %v %v", r.ClauseKeys(), coverageKeysOf(r))
@@ -320,8 +320,8 @@ func TestExtendRulesAfterClauseSessionAccepted(t *testing.T) {
 		t.Fatalf("lost accepted external review: %v %v", covered, err)
 	}
 	grSubmitOK(t, root, id, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{"1": {spec + ": frontmatter"}, gaterun.ConsistencyCheck: {spec + ": all"}}))
-	grSubmitOK(t, root, id, "design", grValidateReport([]string{"2", "3", "4"}, map[string][]string{"2": {spec + ": Description"}, "3": {spec + ": Acceptance Items"}, "4": {spec + ": Description"}}))
-	grSubmitOK(t, root, id, "acceptance", grValidateReport([]string{"5"}, map[string][]string{"5": {spec + ": Acceptance Items"}}))
+	grSubmitOK(t, root, id, "design", grValidateReport([]string{"2", "3"}, map[string][]string{"2": {spec + ": Description"}, "3": {spec + ": Acceptance Items"}, "4": {spec + ": Description"}}))
+	grSubmitOK(t, root, id, "acceptance", grValidateReport([]string{"4"}, map[string][]string{"4": {spec + ": Acceptance Items"}}))
 	grFinalizeOK(t, root, id)
 
 	verifyRoot, _, _ := sharedFixture(t)

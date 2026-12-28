@@ -77,7 +77,7 @@ func TestCheckVerifyIgnoresInputOnlyFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	state, _ := json.Marshal(map[string]any{
-		"schema_version": 5,
+		"schema_version": 6,
 		"records":        map[string]judgments.Binding{key: {Reference: ref, Layer: "candidate", Source: "executed"}},
 		"logical_status": map[string]string{key: "pass"},
 	})
@@ -179,7 +179,7 @@ func TestUncoveredChangedFilesReportsChangedUnpinnedEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	state, _ := json.Marshal(map[string]any{
-		"schema_version": 5,
+		"schema_version": 6,
 		"records":        map[string]judgments.Binding{key: {Reference: ref, Layer: "candidate", Source: "executed"}},
 		"logical_status": map[string]string{key: "pass"},
 	})
@@ -278,7 +278,7 @@ func TestUncoveredChangedFilesExcludesSynthesisEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	state, _ := json.Marshal(map[string]any{
-		"schema_version": 5,
+		"schema_version": 6,
 		"records":        map[string]judgments.Binding{key: {Reference: ref, Layer: "candidate", Source: "executed"}},
 		"logical_status": map[string]string{key: "pass"},
 		"synthesis_evidence": []map[string]string{
@@ -386,45 +386,6 @@ func TestCheckValidateWithoutCatalogIsStale(t *testing.T) {
 	}
 }
 
-func TestCheckValidateStalesOnNewEvidenceRecord(t *testing.T) {
-	repoRoot := t.TempDir()
-	candidateDir := filepath.Join(repoRoot, "docs/specs/units/candidate")
-	os.MkdirAll(candidateDir, 0755)
-	specPath := filepath.Join(candidateDir, "unit_test.md")
-	if err := writeCacheFixtureFile(t, specPath, []byte("---\nid: test\nrule_refs: none\n---\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	specHash, err := fileHash(specPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/test")
-	os.MkdirAll(cacheDir, 0755)
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n---\nAll checks passed.\n"
-	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if result, err := CheckValidate(repoRoot, "test"); err != nil || !result.Fresh {
-		t.Fatalf("baseline should be fresh: %+v %v", result, err)
-	}
-	evidenceDir := filepath.Join(candidateDir, "evidence")
-	os.MkdirAll(evidenceDir, 0755)
-	if err := writeCacheFixtureFile(t, filepath.Join(evidenceDir, "unit_test.md"), []byte("---\nunit: test\n---\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	result, err := CheckValidate(repoRoot, "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Fresh || !strings.Contains(result.Reason, "current required input") {
-		t.Fatalf("a new evidence record must stale the validate cache: %+v", result)
-	}
-}
-
-// TestCheckValidateCatalogRulesMatchPlanner pins issue #115: the current
-// catalog must derive the same rule inputs the planner recorded — the bound
-// rules from the spec and the current-layer global rules. Supplemental
-// rule entries in the input surface do not add obligations.
 func TestCheckValidateCatalogRulesMatchPlanner(t *testing.T) {
 	repoRoot := t.TempDir()
 	unit := "test"
@@ -748,7 +709,7 @@ func TestCheckValidateRequiresCurrentJudgingStandard(t *testing.T) {
 // TestValidateUnitStandardsBindTheAppliedJudgingText pins the binding split:
 // a check-section edit moves only its own group, while an edit to a shared
 // judging document (the guide's Reader Contract, which the document group's
-// Check 10 applies) moves every local group and leaves the final synthesis
+// Check 9 applies) moves every local group and leaves the final synthesis
 // untouched.
 func TestValidateUnitStandardsBindTheAppliedJudgingText(t *testing.T) {
 	repoRoot := t.TempDir()
@@ -773,21 +734,21 @@ func TestValidateUnitStandardsBindTheAppliedJudgingText(t *testing.T) {
 		}
 	}
 
-	edit("framework/unit_validate_checklist.md", "## Check 5 — Acceptance coverage & verifiability\n\nFixture.", "## Check 5 — Acceptance coverage & verifiability\n\nFixture edited.")
+	edit("framework/unit_validate_checklist.md", "## Check 4 — Acceptance coverage & verifiability\n\nFixture.", "## Check 4 — Acceptance coverage & verifiability\n\nFixture edited.")
 	afterCheck, err := ValidateUnitStandards(repoRoot)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if base["acceptance"] == afterCheck["acceptance"] {
-		t.Fatal("editing Check 5 must move the acceptance group standard")
+		t.Fatal("editing Check 4 must move the acceptance group standard")
 	}
 	for _, group := range []string{"document", "design", "external"} {
 		if base[group] != afterCheck[group] {
-			t.Fatalf("editing Check 5 must not move the %s group standard", group)
+			t.Fatalf("editing Check 4 must not move the %s group standard", group)
 		}
 	}
 	if base[validateSynthesisStandardKey] != afterCheck[validateSynthesisStandardKey] {
-		t.Fatal("editing Check 5 must not move the final-synthesis standard")
+		t.Fatal("editing Check 4 must not move the final-synthesis standard")
 	}
 
 	edit("framework/spec_writing_guide.md", "### Reader Contract\n\nFixture.", "### Reader Contract\n\nFixture edited.")
@@ -960,9 +921,8 @@ func TestReadGateBaselineTreatsUnusableCacheAsAbsent(t *testing.T) {
 
 // TestDeriveChangeReportAddsNewRequiredInputs pins that the change report used
 // by fresh and by the delta plan includes the current required inputs a
-// baseline never recorded: a new own evidence record and a new current-layer
-// global rule. Without them fresh reports "no changes" for a cache its own
-// freshness check calls STALE.
+// baseline never recorded: a new current-layer global rule. Without it fresh
+// reports "no changes" for a cache its own freshness check calls STALE.
 func TestDeriveChangeReportAddsNewRequiredInputs(t *testing.T) {
 	repoRoot := t.TempDir()
 	specRel := "docs/specs/units/candidate/unit_test.md"
@@ -989,14 +949,6 @@ func TestDeriveChangeReportAddsNewRequiredInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	evidenceRel := "docs/specs/units/candidate/evidence/unit_test.md"
-	evidencePath := filepath.Join(repoRoot, filepath.FromSlash(evidenceRel))
-	if err := os.MkdirAll(filepath.Dir(evidencePath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(evidencePath, []byte("---\nunit: test\n---\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	for _, rel := range []string{"docs/specs/rules/stable/g_rule_new.md", "docs/specs/rules/candidate/g_rule_draft.md"} {
 		rulePath := filepath.Join(repoRoot, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(rulePath), 0o755); err != nil {
@@ -1014,9 +966,6 @@ func TestDeriveChangeReportAddsNewRequiredInputs(t *testing.T) {
 	got := map[string]string{}
 	for _, e := range report.Entries {
 		got[e.Path] = e.Kind
-	}
-	if got[evidenceRel] != "added" {
-		t.Fatalf("a new evidence record must join the change set as added, got %+v", report.Entries)
 	}
 	for _, id := range []string{"g_rule_new", "g_rule_draft"} {
 		if got["rule:"+id] != "added" {
@@ -1572,136 +1521,6 @@ func TestCheckRuleValidateStale(t *testing.T) {
 	}
 }
 
-func TestCheckEvidenceInCache_AllInCachePass(t *testing.T) {
-	repoRoot := t.TempDir()
-
-	// Create candidate spec
-	candidateDir := filepath.Join(repoRoot, "docs/specs/units/candidate")
-	evidenceDir := filepath.Join(candidateDir, "evidence")
-	os.MkdirAll(evidenceDir, 0755)
-
-	specPath := filepath.Join(candidateDir, "unit_test.md")
-	specContent := "---\nid: test\nrule_refs: none\n---\n"
-	if err := writeCacheFixtureFile(t, specPath, []byte(specContent), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	// Create the evidence record on disk.
-	recordPath := filepath.Join(evidenceDir, "unit_test.md")
-	recordContent := "---\nunit: test\n---\n"
-	if err := writeCacheFixtureFile(t, recordPath, []byte(recordContent), 0644); err != nil {
-		t.Fatal(err)
-	}
-	recordHash, _ := fileHash(recordPath)
-
-	// Create validate cache that includes the evidence record.
-	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/test")
-	os.MkdirAll(cacheDir, 0755)
-
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n" +
-		"  - path: docs/specs/units/candidate/evidence/unit_test.md\n    hash: sha256:" + recordHash + "\n" +
-		"  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:0000000000000000000000000000000000000000000000000000000000000000\n---\nAll checks passed.\n"
-	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	result, err := CheckEvidenceInCache(repoRoot, "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !result.Fresh {
-		t.Fatalf("expected fresh, got: %s", result.Reason)
-	}
-}
-
-func TestCheckEvidenceInCache_MissingRecordFails(t *testing.T) {
-	repoRoot := t.TempDir()
-
-	candidateDir := filepath.Join(repoRoot, "docs/specs/units/candidate")
-	evidenceDir := filepath.Join(candidateDir, "evidence")
-	os.MkdirAll(evidenceDir, 0755)
-
-	specPath := filepath.Join(candidateDir, "unit_test.md")
-	specContent := "---\nid: test\nrule_refs: none\n---\n"
-	if err := writeCacheFixtureFile(t, specPath, []byte(specContent), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	// Create the record on disk but NOT in cache.
-	recordPath := filepath.Join(evidenceDir, "unit_test.md")
-	recordContent := "---\nunit: test\n---\n"
-	if err := writeCacheFixtureFile(t, recordPath, []byte(recordContent), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	// Create validate cache WITHOUT the evidence-record entry.
-	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/test")
-	os.MkdirAll(cacheDir, 0755)
-
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n" +
-		"  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:0000000000000000000000000000000000000000000000000000000000000000\n---\nAll checks passed.\n"
-	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	result, err := CheckEvidenceInCache(repoRoot, "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Fresh {
-		t.Fatal("expected not fresh (evidence record missing from cache), got fresh")
-	}
-	if !strings.Contains(result.Reason, "not included") {
-		t.Fatalf("expected reason about the missing evidence record, got: %s", result.Reason)
-	}
-}
-
-func TestCheckEvidenceInCache_ValidateCacheNotPassFails(t *testing.T) {
-	repoRoot := t.TempDir()
-
-	candidateDir := filepath.Join(repoRoot, "docs/specs/units/candidate")
-	os.MkdirAll(candidateDir, 0755)
-
-	specPath := filepath.Join(candidateDir, "unit_test.md")
-	specContent := "---\nid: test\nrule_refs: none\n---\n"
-	if err := writeCacheFixtureFile(t, specPath, []byte(specContent), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/test")
-	os.MkdirAll(cacheDir, 0755)
-
-	// A validate failure record (result: fail) cannot prove evidence
-	// coverage — the evidence gate stays unrecovered for a fail cache.
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nresult: fail\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles: []\n---\nValidate failed.\n"
-	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	result, err := CheckEvidenceInCache(repoRoot, "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Fresh {
-		t.Fatal("expected not fresh (validate cache result is not pass), got fresh")
-	}
-}
-
-func TestCheckEvidenceInCache_NoValidateCacheFails(t *testing.T) {
-	repoRoot := t.TempDir()
-
-	result, err := CheckEvidenceInCache(repoRoot, "nonexistent")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Fresh {
-		t.Fatal("expected not fresh (no validate cache), got fresh")
-	}
-	if !strings.Contains(result.Reason, "validate cache not found") {
-		t.Fatalf("expected reason about missing cache, got: %s", result.Reason)
-	}
-}
-
 func TestDeleteRuleCache(t *testing.T) {
 	repoRoot := t.TempDir()
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/rule/b_rule_test")
@@ -2164,8 +1983,8 @@ func TestCheckValidateMissingMainSpecFails(t *testing.T) {
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/test")
 	os.MkdirAll(cacheDir, 0755)
 
-	// Cache lists an evidence-record path but NOT the main spec
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/evidence/unit_test.md\n    hash: sha256:abc\n---\n"
+	// Cache lists an unrelated path but NOT the main spec
+	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/notes/unrelated.md\n    hash: sha256:abc\n---\n"
 	if err := writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -2272,17 +2091,6 @@ func TestCheckRuleValidateMissingMainRuleFails(t *testing.T) {
 	}
 	if !strings.Contains(result.Reason, "main rule file") {
 		t.Fatalf("expected reason to mention the main rule file, got: %s", result.Reason)
-	}
-}
-
-func TestCheckEvidenceInCache_InvalidNameFailsClosed(t *testing.T) {
-	repoRoot := t.TempDir()
-
-	// A name that would make filepath.Glob fail is rejected before any path is
-	// built — the name gate is the fail-closed boundary now, so the evidence
-	// check never sees an unvalidated name.
-	if _, err := CheckEvidenceInCache(repoRoot, "test["); err == nil {
-		t.Fatal("expected an invalid unit name to be rejected, got nil error")
 	}
 }
 
@@ -2923,7 +2731,7 @@ func TestGlobalRuleLogicalRefAcceptsCandidateOnly(t *testing.T) {
 	}
 }
 
-func TestLogicalRefSurvivesPromote(t *testing.T) {
+func TestDependencyLogicalRefSurvivesPromote(t *testing.T) {
 	repoRoot := t.TempDir()
 
 	candidateDir := filepath.Join(repoRoot, "docs/specs/units/candidate")
@@ -3035,13 +2843,13 @@ func TestLogicalRefUnresolvedFailsClosed(t *testing.T) {
 	}
 }
 
-func TestEvidenceLogicalRefSurvivesPromote(t *testing.T) {
+func TestLogicalRefSurvivesPromote(t *testing.T) {
 	repoRoot := t.TempDir()
 
 	candidateDir := filepath.Join(repoRoot, "docs/specs/units/candidate")
 	stableDir := filepath.Join(repoRoot, "docs/specs/units/stable")
-	os.MkdirAll(filepath.Join(candidateDir, "evidence"), 0755)
-	os.MkdirAll(filepath.Join(stableDir, "evidence"), 0755)
+	os.MkdirAll(candidateDir, 0755)
+	os.MkdirAll(stableDir, 0755)
 
 	// Self spec.
 	selfPath := filepath.Join(candidateDir, "unit_self.md")
@@ -3049,20 +2857,15 @@ func TestEvidenceLogicalRefSurvivesPromote(t *testing.T) {
 	writeCacheFixtureFile(t, selfPath, []byte(selfContent), 0644)
 	selfHash, _ := fileHash(selfPath)
 
-	// Dependency unit main spec + evidence record, both candidate.
+	// Dependency unit main spec, candidate.
 	depPath := filepath.Join(candidateDir, "unit_dep.md")
 	depContent := "---\nid: dep\nrule_refs: none\n---\n"
 	writeCacheFixtureFile(t, depPath, []byte(depContent), 0644)
 	depHash, _ := fileHash(depPath)
 
-	depEvidence := filepath.Join(candidateDir, "evidence", "unit_dep.md")
-	evidenceContent := "---\nunit: dep\n---\n\n# API\n\nPOST /login with timeout 30s. Response code 201 with {id, email}.\n"
-	writeCacheFixtureFile(t, depEvidence, []byte(evidenceContent), 0644)
-	evidenceHash, _ := fileHash(depEvidence)
-
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/self")
 	os.MkdirAll(cacheDir, 0755)
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: self\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_self.md\n    hash: sha256:" + selfHash + "\n" + "  - path: unit:dep\n    hash: sha256:" + depHash + "\n" + "  - path: unit:dep:evidence\n    hash: sha256:" + evidenceHash + "\n" + "---\n"
+	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: self\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_self.md\n    hash: sha256:" + selfHash + "\n" + "  - path: unit:dep\n    hash: sha256:" + depHash + "\n" + "---\n"
 	writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644)
 
 	// Fresh before promote.
@@ -3074,84 +2877,18 @@ func TestEvidenceLogicalRefSurvivesPromote(t *testing.T) {
 		t.Fatalf("expected fresh before promote, got: %s", result.Reason)
 	}
 
-	// Simulate promote of the dependency unit: main spec and evidence record
-	// copied verbatim to stable, candidate files deleted (pure copy).
+	// Simulate promote of the dependency unit: main spec copied verbatim to
+	// stable, candidate file deleted (pure copy).
 	stableDep := filepath.Join(stableDir, "unit_dep.md")
 	writeCacheFixtureFile(t, stableDep, []byte(depContent), 0644)
-	stableEvidence := filepath.Join(stableDir, "evidence", "unit_dep.md")
-	writeCacheFixtureFile(t, stableEvidence, []byte(evidenceContent), 0644)
 	os.Remove(depPath)
-	os.Remove(depEvidence)
 
 	result, err = CheckValidate(repoRoot, "self")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !result.Fresh {
-		t.Fatalf("expected fresh after dependency promote (evidence logical ref resolves to stable, content unchanged), got: %s", result.Reason)
-	}
-}
-
-func TestEvidenceLogicalRefStalesAfterContentChange(t *testing.T) {
-	repoRoot := t.TempDir()
-
-	candidateDir := filepath.Join(repoRoot, "docs/specs/units/candidate")
-	os.MkdirAll(filepath.Join(candidateDir, "evidence"), 0755)
-
-	selfPath := filepath.Join(candidateDir, "unit_self.md")
-	selfContent := "---\nid: self\nrule_refs: none\n---\n"
-	writeCacheFixtureFile(t, selfPath, []byte(selfContent), 0644)
-	selfHash, _ := fileHash(selfPath)
-
-	depEvidence := filepath.Join(candidateDir, "evidence", "unit_dep.md")
-	evidenceContent := "---\nunit: dep\n---\n\n# API\n\nPOST /login with timeout 30s.\n"
-	writeCacheFixtureFile(t, depEvidence, []byte(evidenceContent), 0644)
-	evidenceHash, _ := fileHash(depEvidence)
-
-	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/self")
-	os.MkdirAll(cacheDir, 0755)
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: self\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_self.md\n    hash: sha256:" + selfHash + "\n" + "  - path: unit:dep:evidence\n    hash: sha256:" + evidenceHash + "\n" + "---\n"
-	writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644)
-
-	// The dependency evidence content changes — the dependency changed and
-	// the cache must go stale.
-	writeCacheFixtureFile(t, depEvidence, []byte("---\nunit: dep\n---\n\n# API\n\nPOST /login with timeout 60s.\n"), 0644)
-
-	result, err := CheckValidate(repoRoot, "self")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Fresh {
-		t.Fatal("expected stale after dependency evidence content change")
-	}
-}
-
-func TestEvidenceLogicalRefUnresolvedFailsClosed(t *testing.T) {
-	repoRoot := t.TempDir()
-
-	candidateDir := filepath.Join(repoRoot, "docs/specs/units/candidate")
-	os.MkdirAll(filepath.Join(candidateDir, "evidence"), 0755)
-
-	selfPath := filepath.Join(candidateDir, "unit_self.md")
-	selfContent := "---\nid: self\nrule_refs: none\n---\n"
-	writeCacheFixtureFile(t, selfPath, []byte(selfContent), 0644)
-	selfHash, _ := fileHash(selfPath)
-
-	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/self")
-	os.MkdirAll(cacheDir, 0755)
-	// The evidence record exists in no layer (candidate or stable).
-	cacheContent := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: self\nmode: full\nresult: pass\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_self.md\n    hash: sha256:" + selfHash + "\n" + "  - path: unit:dep:evidence\n    hash: sha256:0000000000000000000000000000000000000000000000000000000000000000\n" + "---\n"
-	writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(cacheContent), 0644)
-
-	result, err := CheckValidate(repoRoot, "self")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Fresh {
-		t.Fatal("expected stale for an unresolved evidence logical reference")
-	}
-	if !strings.Contains(result.Reason, "unit:dep:evidence") {
-		t.Fatalf("expected the evidence logical ref named in the reason, got: %s", result.Reason)
+		t.Fatalf("expected fresh after dependency promote (logical ref resolves to stable, content unchanged), got: %s", result.Reason)
 	}
 }
 
@@ -3353,9 +3090,9 @@ func TestRuleFailureRecordStatusMap(t *testing.T) {
 }
 
 func TestRewriteCacheLayer(t *testing.T) {
-	input := "---\ncommand: validate\nunit: test\nmode: full\nresult: pass\ntarget: stable\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/stable/unit_test.md\n    hash: sha256:abc\n  - path: docs/specs/units/stable/evidence/unit_test.md\n    hash: sha256:def\n  - path: unit:dep\n    hash: sha256:ghi\n  - path: src/a.go\n    hash: sha256:jkl\n---\n## Findings\n- P2: something\ntarget: stable is body text, not frontmatter\n"
+	input := "---\ncommand: validate\nunit: test\nmode: full\nresult: pass\ntarget: stable\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/stable/unit_test.md\n    hash: sha256:abc\n  - path: unit:dep\n    hash: sha256:ghi\n  - path: src/a.go\n    hash: sha256:jkl\n---\n## Findings\n- P2: something\ntarget: stable is body text, not frontmatter\n"
 
-	out, changed := rewriteCacheLayer(input, []string{"docs/specs/units/stable/evidence/unit_test.md"})
+	out, changed := rewriteCacheLayer(input)
 	if !changed {
 		t.Fatal("expected the cache to be rewritten")
 	}
@@ -3364,9 +3101,6 @@ func TestRewriteCacheLayer(t *testing.T) {
 	}
 	if !strings.Contains(out, "- path: docs/specs/units/candidate/unit_test.md") {
 		t.Fatalf("expected main spec path rewritten, got:\n%s", out)
-	}
-	if !strings.Contains(out, "- path: docs/specs/units/candidate/evidence/unit_test.md") {
-		t.Fatalf("expected evidence path rewritten, got:\n%s", out)
 	}
 	if !strings.Contains(out, "- path: unit:dep") {
 		t.Fatalf("logical reference must be preserved, got:\n%s", out)
@@ -3384,7 +3118,7 @@ func TestRewriteCacheLayer(t *testing.T) {
 
 func TestRewriteCacheLayerNoChange(t *testing.T) {
 	input := "---\ncommand: validate\nunit: test\nmode: full\nresult: pass\ntarget: candidate\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:abc\n---\nok\n"
-	out, changed := rewriteCacheLayer(input, nil)
+	out, changed := rewriteCacheLayer(input)
 	if changed {
 		t.Fatal("a candidate-layer cache must not be rewritten")
 	}
@@ -3404,8 +3138,6 @@ timestamp: "2026-06-30T10:00:00Z"
 files:
   - path: docs/specs/units/candidate/unit_test_unit.md
     hash: sha256:abc123
-  - path: docs/specs/units/candidate/evidence/unit_test_unit.md
-    hash: sha256:def456
   - path: unit:dep
     hash: sha256:ghi789
   - path: src/a.go
@@ -3418,7 +3150,7 @@ target: candidate is body text, not frontmatter
 {"schema_version":1,"logical_status":{"1":"pass"},"findings":[],"synthesis_digest":"sha256:abc"}
 GATE_JUDGMENTS_END -->
 `
-	out, changed := rewriteCacheLayerToStable(input, []string{"docs/specs/units/candidate/evidence/unit_test_unit.md"})
+	out, changed := rewriteCacheLayerToStable(input)
 	if !changed {
 		t.Fatal("expected the cache to be rewritten to stable")
 	}
@@ -3427,9 +3159,6 @@ GATE_JUDGMENTS_END -->
 	}
 	if !strings.Contains(out, "- path: docs/specs/units/stable/unit_test_unit.md") {
 		t.Fatalf("expected main spec path rewritten, got:\n%s", out)
-	}
-	if !strings.Contains(out, "- path: docs/specs/units/stable/evidence/unit_test_unit.md") {
-		t.Fatalf("expected evidence path rewritten, got:\n%s", out)
 	}
 	if !strings.Contains(out, "- path: unit:dep") {
 		t.Fatalf("logical reference must be preserved, got:\n%s", out)
@@ -3464,7 +3193,7 @@ files:
 ---
 Validate passed.
 `
-	out, changed := rewriteCacheLayerToStable(input, nil)
+	out, changed := rewriteCacheLayerToStable(input)
 	if !changed {
 		t.Fatal("expected the cache to be rewritten (paths must change)")
 	}
@@ -3490,7 +3219,7 @@ files:
     hash: sha256:abc123
 ---
 `
-	out, changed := rewriteCacheLayerToStable(input, nil)
+	out, changed := rewriteCacheLayerToStable(input)
 	if changed {
 		t.Fatal("a stable-layer cache must not be rewritten")
 	}
@@ -3514,7 +3243,7 @@ files:
     hash: sha256:def
 ---
 `
-	out, changed := rewriteCacheLayerToStable(input, nil)
+	out, changed := rewriteCacheLayerToStable(input)
 	if !changed {
 		t.Fatal("expected rule cache to be rewritten")
 	}
@@ -3529,26 +3258,22 @@ files:
 func TestRewriteCachesToStablePromotedCachesPassStableChecks(t *testing.T) {
 	repoRoot := t.TempDir()
 
-	// Candidate spec + evidence record + source file at their candidate-layer paths.
+	// Candidate spec + source file at their candidate-layer paths.
 	unit := "test"
 	candSpec := filepath.Join(repoRoot, "docs/specs/units/candidate/unit_"+unit+".md")
-	candEvidence := filepath.Join(repoRoot, "docs/specs/units/candidate/evidence/unit_"+unit+".md")
 	srcPath := filepath.Join(repoRoot, "src/a.go")
 	os.MkdirAll(filepath.Dir(candSpec), 0755)
-	os.MkdirAll(filepath.Dir(candEvidence), 0755)
 	os.MkdirAll(filepath.Dir(srcPath), 0755)
 	writeCacheFixtureFile(t, candSpec, []byte("---\nid: test\nrule_refs: none\n---\n\n# Test\n\n## Testability / Acceptance Criteria\n\nacceptance_item_set:\n  - id: test.core\n    description: Behavior.\n    verification_type: testable\n    verification_surface: internal_flow\n    implementation_surface: internal/demo\n    verification_method: Go test\n    pass_condition: passes.\n    runnable: yes\n"), 0644)
-	writeCacheFixtureFile(t, candEvidence, []byte("---\nunit: test\n---\n\n## test.core — observed\n\nKeys:\n  - item:test.core\n\nobserved behavior\n"), 0644)
 	writeCacheFixtureFile(t, srcPath, []byte("package demo\n\nfunc Demo() int { return 1 }\n"), 0644)
 
 	specHash, _ := fileHash(candSpec)
-	evidenceHash, _ := fileHash(candEvidence)
 
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit", unit)
 	os.MkdirAll(cacheDir, 0755)
 
 	// Candidate-layer validate cache (no target field — defaults to candidate).
-	validateCache := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\nresult: pass\nblocking: false\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n  - path: docs/specs/units/candidate/evidence/unit_test.md\n    hash: sha256:" + evidenceHash + "\n---\nAll checks passed.\n"
+	validateCache := "---\ncommand: validate\n" + fixtureStandardsBlock(t, repoRoot) + "unit: test\nmode: full\nresult: pass\nblocking: false\ntimestamp: \"2026-06-30T10:00:00Z\"\nfiles:\n  - path: docs/specs/units/candidate/unit_test.md\n    hash: sha256:" + specHash + "\n---\nAll checks passed.\n"
 	writeCacheFixtureFile(t, filepath.Join(cacheDir, "validate_result.md"), []byte(validateCache), 0644)
 
 	// Candidate-layer verify cache.
@@ -3576,13 +3301,10 @@ func TestRewriteCachesToStablePromotedCachesPassStableChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Simulate the stable layer existing (promote has copied the files).
+	// Simulate the stable layer existing (promote has copied the file).
 	stableSpec := filepath.Join(repoRoot, "docs/specs/units/stable/unit_test.md")
-	stableEvidence := filepath.Join(repoRoot, "docs/specs/units/stable/evidence/unit_test.md")
 	os.MkdirAll(filepath.Dir(stableSpec), 0755)
-	os.MkdirAll(filepath.Dir(stableEvidence), 0755)
 	writeCacheFixtureFile(t, stableSpec, mustRead(t, candSpec), 0644)
-	writeCacheFixtureFile(t, stableEvidence, mustRead(t, candEvidence), 0644)
 
 	// Rewrite the candidate caches into stable confirmation caches.
 	report, err := RewriteCachesToStable(repoRoot, "unit", unit)
@@ -3799,24 +3521,13 @@ func writeCacheFixtureFile(t *testing.T, p string, data []byte, mode os.FileMode
 			if specData, err := os.ReadFile(specPath); err == nil {
 				if graph, err := validatekeys.Parse(cache.Unit, string(specData)); err == nil {
 					if contract, err := validatekeys.DefaultContract(); err == nil {
-						evidenceBase := ""
-						var evidenceSections []validatekeys.EvidenceSection
-						recordPath := filepath.Join(root, "docs", "specs", "units", layer, "evidence", "unit_"+cache.Unit+".md")
-						if recordData, rerr := os.ReadFile(recordPath); rerr == nil {
-							base := "unit_" + cache.Unit
-							evidenceBase = base
-							parsed, perr := validatekeys.ParseEvidenceRecord(base, string(recordData), graph)
-							if perr == nil {
-								evidenceSections = parsed
-							}
-						}
 						rules, _ := specpaths.GlobalRuleIDs(root)
 						for _, entry := range cache.Files {
 							if ruleID, ok := strings.CutPrefix(entry.Path, "rule:"); ok && ruleID != "" {
 								rules = append(rules, ruleID)
 							}
 						}
-						catalog := validatekeys.BuildCatalog(graph, validatekeys.CatalogInput{Unit: cache.Unit, Rules: rules, EvidenceBase: evidenceBase, EvidenceSections: evidenceSections}, contract).Keys
+						catalog := validatekeys.BuildCatalog(graph, validatekeys.CatalogInput{Unit: cache.Unit, Rules: rules}, contract).Keys
 						block, err := json.Marshal(validateObjectJudgments{Clauses: fixtureClauseJudgments(root, rules), SchemaVersion: RecordStateSchemaValidate, ValidateObjects: catalog})
 						if err == nil {
 							data = append(data, []byte("\n<!-- GATE_JUDGMENTS_BEGIN\n"+string(block)+"\nGATE_JUDGMENTS_END -->\n")...)
@@ -3840,16 +3551,6 @@ func writeCacheFixtureFile(t *testing.T, p string, data []byte, mode os.FileMode
 	}
 	refs := map[string]judgments.Binding{}
 	statuses := map[string]string{}
-	ownedByLayer := map[string][]string{}
-	for _, layer := range []string{"candidate", "stable"} {
-		record, err := specpaths.UnitEvidenceRecord(root, cache.Unit, layer)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if record != nil {
-			ownedByLayer[layer] = append(ownedByLayer[layer], record.Path)
-		}
-	}
 	for i, entry := range cache.Files {
 		keys := entry.Checks
 		if len(keys) == 0 {
@@ -3860,7 +3561,7 @@ func writeCacheFixtureFile(t *testing.T, p string, data []byte, mode os.FileMode
 			dependency := judgments.Dependency{Path: entry.Path, Hash: normalizeHash(entry.Hash)}
 			if strings.HasPrefix(entry.Path, "docs/specs/units/") {
 				for _, layer := range []string{"candidate", "stable"} {
-					if suffix, ok := judgments.OwnSuffix(entry.Path, cache.Unit, layer, ownedByLayer[layer]); ok {
+					if suffix, ok := judgments.OwnSuffix(entry.Path, cache.Unit, layer); ok {
 						dependency.Path = suffix
 						dependency.Own = true
 					}
@@ -3892,7 +3593,7 @@ func writeCacheFixtureFile(t *testing.T, p string, data []byte, mode os.FileMode
 	if len(refs) == 0 {
 		refs["fixture"] = judgments.Binding{}
 	}
-	state, _ := json.Marshal(map[string]any{"schema_version": 5, "records": refs, "logical_status": statuses})
+	state, _ := json.Marshal(map[string]any{"schema_version": 6, "records": refs, "logical_status": statuses})
 	content += "\n<!-- GATE_JUDGMENTS_BEGIN\n" + string(state) + "\nGATE_JUDGMENTS_END -->"
 	return os.WriteFile(p, []byte(content), mode)
 }

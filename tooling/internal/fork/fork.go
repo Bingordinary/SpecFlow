@@ -47,33 +47,12 @@ func Fork(repoRoot, unitName string) *Result {
 		return r
 	}
 
-	evidenceCopy, err := specpaths.PlanEvidenceRecordCopy(repoRoot, unitName, "stable")
-	if err != nil {
-		r.Issues = append(r.Issues, err.Error())
-		return r
-	}
-
-	if evidenceCopy != nil {
-		r.Actions = append(r.Actions, fmt.Sprintf("Found evidence record: %s", evidenceCopy.Source))
-	}
-
 	if err := fileops.CopyFile(stableSpecPath, candidateSpecPath); err != nil {
 		r.Issues = append(r.Issues, fmt.Sprintf("Failed to copy spec: %v", err))
 		r.Passed = false
 		return r
 	}
 	r.Actions = append(r.Actions, fmt.Sprintf("Forked: %s -> %s", stableSpec, candidateSpec))
-
-	if evidenceCopy != nil {
-		src := filepath.Join(repoRoot, filepath.FromSlash(evidenceCopy.Source))
-		dst := filepath.Join(repoRoot, filepath.FromSlash(evidenceCopy.Destination))
-		if err := fileops.CopyFile(src, dst); err != nil {
-			r.Issues = append(r.Issues, fmt.Sprintf("Failed to copy evidence record: %v", err))
-			r.Passed = false
-			return r
-		}
-		r.Actions = append(r.Actions, fmt.Sprintf("Forked evidence record: %s", evidenceCopy.Destination))
-	}
 
 	// Inherit the stable confirmation caches: fork copies the stable content
 	// verbatim, so pass confirmation conclusions carry over to the candidate

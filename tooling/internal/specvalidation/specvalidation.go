@@ -2,16 +2,13 @@
 // It implements checks derived from the unit_check lifecycle:
 //
 //  1. Frontmatter completeness
-//  2. Acceptance items format (required fields, Gherkin-style descriptions for testable items, .feature syntax rejected)
+//  2. Acceptance items format (required fields, Gherkin-style descriptions for testable items, .feature syntax rejected, removed fields rejected)
 //  3. Anchor integrity (affects.files and affects.evidence_files paths exist; implementation_surface values resolve to real code; implementation_surface and affects.files reject a spec-document value)
 //  4. Reference integrity (rule_refs files exist)
-//  5. Evidence record (existence and ownership of the unit's single record)
-//  6. Body layer-path check (candidate-layer spec paths)
-//  7. Region locatability (section and acceptance item regions are splittable and locatable)
-//  8. Surface associations (declarations resolve; file sharing is allowed)
-//  9. Promise model (three-section shape, promise schema, coverage, and promise graph)
-//
-// 10. Evidence keys (every evidence-record section declares exactly one resolving item key)
+//  5. Body layer-path check (candidate-layer spec paths)
+//  6. Region locatability (section and acceptance item regions are splittable and locatable)
+//  7. Surface associations (declarations resolve; file sharing is allowed)
+//  8. Promise model (three-section shape, promise schema, coverage, and promise graph)
 //
 // Prose style, environment wording, changelog headings, process traces, test-double
 // names, verification_method phrasing, and narrative coverage are not part of
@@ -68,12 +65,10 @@ func ValidateCandidate(repoRoot, unitName string) *Result {
 	r.Checks = append(r.Checks, checkAcceptanceItems(repoRoot, unitName))
 	r.Checks = append(r.Checks, checkAnchors(repoRoot, unitName))
 	r.Checks = append(r.Checks, checkReferences(repoRoot, unitName))
-	r.Checks = append(r.Checks, checkEvidenceRecord(repoRoot, unitName))
 	r.Checks = append(r.Checks, checkLayerPaths(repoRoot, unitName))
 	r.Checks = append(r.Checks, checkRegionLocatability(repoRoot, unitName))
 	r.Checks = append(r.Checks, checkSurfaceAssociations(repoRoot, unitName))
 	r.Checks = append(r.Checks, checkPromiseModel(repoRoot, unitName))
-	r.Checks = append(r.Checks, CheckEvidenceKeys(repoRoot, unitName))
 
 	r.Passed = len(r.Failures()) == 0
 	return r

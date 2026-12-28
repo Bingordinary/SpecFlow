@@ -99,7 +99,7 @@ If a command is missing a required output, has undefined behavior for failure ca
 
 Each command must have clearly defined boundaries. The review must verify:
 
-1. **next**: given a unit name, outputs the unit's candidate and stable spec files, evidence records, rule references, and the promise model (each promise and its `depends_on`). Does NOT output process directives or "next step" instructions.
+1. **next**: given a unit name, outputs the unit's candidate and stable spec files, rule references, and the promise model (each promise and its `depends_on`). Does NOT output process directives or "next step" instructions.
 
 2. **validate** (spec consistency and executability gate): given a unit or rule name, reviews whether the candidate spec is internally consistent, executable for its current scope, and conforms to the rule structure. Outputs a structured result per the current unit or rule validate checklist (`framework/unit_validate_checklist.md` / `framework/rule_validate_checklist.md`). It does not stop editing by itself, but applicable promotion requires PASS.
 
@@ -168,12 +168,11 @@ Durable supporting truth must remain layer-correct across the promote path.
 For this review, supporting truth includes:
 
 1. stable and candidate main Spec files
-2. stable and candidate evidence records
-3. Rule refs and Rule files consumed by current-layer Specs
+2. Rule refs and Rule files consumed by current-layer Specs
 
 Layer closure requires:
 
-1. promote must copy all candidate main Spec files and evidence records to the stable layer
+1. promote must copy the candidate main Spec file to the stable layer
 2. stable layer must not depend on candidate layer files
 3. candidate layer may reference stable layer files (baseline for comparison)
 
@@ -405,7 +404,7 @@ A recorded conclusion — a verify judgment record or a validate cache — is re
 
 Protocol fingerprint integrity requires all of the following:
 
-1. **Document set** — each gate's standard is the framework documents whose judging text that gate's reviewer reads, and the sets are distinct. verify (unit) reads `framework/unit_verify_checklist.md`, `framework/shared_judgments.md`, `framework/verification_scope.md`, `framework/severity_policy.md`, and `framework/spec_writing_guide.md`; unit `validate` reads `framework/unit_validate_checklist.md`, `framework/verification_scope.md`, `framework/severity_policy.md`, `framework/spec_writing_guide.md`, and `framework/core/promise_model.md` (Check 5b and Check 5a apply its contract shapes and acceptance-item rules, so it is a judging document, not background); rule `validate` reads `framework/rule_validate_checklist.md`, `framework/verification_scope.md`, `framework/severity_policy.md`, and `framework/spec_writing_guide.md`. `framework/spec_writing_guide.md` belongs to every set because every gate that judges a spec judges it by that guide — the promise model, acceptance-item structure, and cross-unit contract rules come from it, and verify Step 2 and Step 7 apply its §4 and §14. A document appears only in the standards whose reviewer reads it, so changing one checklist invalidates only the conclusions judged by it. `framework/validation_cache.md` is deliberately outside every set: `framework/verification_scope.md` §Sub-agent Prompt Assembly states that the mission never assembles a prompt from it. When a document that carries judging text sits outside the set, the review must confirm the omission is deliberate, and must confirm it from the tooling rather than assume it. A record-producing gate whose own checklist is outside the set is such a case and must be reported, not assumed correct.
+1. **Document set** — each gate's standard is the framework documents whose judging text that gate's reviewer reads, and the sets are distinct. verify (unit) reads `framework/unit_verify_checklist.md`, `framework/shared_judgments.md`, `framework/verification_scope.md`, `framework/severity_policy.md`, and `framework/spec_writing_guide.md`; unit `validate` reads `framework/unit_validate_checklist.md`, `framework/verification_scope.md`, `framework/severity_policy.md`, `framework/spec_writing_guide.md`, and `framework/core/promise_model.md` (Check 4b and Check 4a apply its contract shapes and acceptance-item rules, so it is a judging document, not background); rule `validate` reads `framework/rule_validate_checklist.md`, `framework/verification_scope.md`, `framework/severity_policy.md`, and `framework/spec_writing_guide.md`. `framework/spec_writing_guide.md` belongs to every set because every gate that judges a spec judges it by that guide — the promise model, acceptance-item structure, and cross-unit contract rules come from it, and verify Step 2 and Step 7 apply its §4 and §14. A document appears only in the standards whose reviewer reads it, so changing one checklist invalidates only the conclusions judged by it. `framework/validation_cache.md` is deliberately outside every set: `framework/verification_scope.md` §Sub-agent Prompt Assembly states that the mission never assembles a prompt from it. When a document that carries judging text sits outside the set, the review must confirm the omission is deliberate, and must confirm it from the tooling rather than assume it. A record-producing gate whose own checklist is outside the set is such a case and must be reported, not assumed correct.
 
 2. **Every heading is classified** — every heading of every protocol document must appear in the explicit judging-or-non-judging manifest (or its section slug must resolve unambiguously), and every declared heading must exist in its source document. A new, renamed, or unclassified heading must fail the authoritative test instead of silently entering or leaving the fingerprint. The tooling must fail loudly when a heading does not resolve.
 

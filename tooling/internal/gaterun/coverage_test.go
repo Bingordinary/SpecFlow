@@ -93,25 +93,11 @@ func validateObjectBaseline(t *testing.T, repoRoot, unit string) []validatekeys.
 	if err != nil {
 		t.Fatal(err)
 	}
-	var evidenceBase string
-	var evidenceSections []validatekeys.EvidenceSection
-	recordPath := filepath.Join(repoRoot, "docs/specs/units/candidate/evidence", "unit_"+unit+".md")
-	if recordData, err := os.ReadFile(recordPath); err == nil {
-		base := "unit_" + unit
-		evidenceBase = base
-		parsed, err := validatekeys.ParseEvidenceRecord(base, string(recordData), graph)
-		if err != nil {
-			t.Fatal(err)
-		}
-		evidenceSections = parsed
-	} else if !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
 	globalRules, err := specpaths.GlobalRuleIDs(repoRoot)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return validatekeys.BuildCatalog(graph, validatekeys.CatalogInput{Unit: unit, Rules: globalRules, EvidenceBase: evidenceBase, EvidenceSections: evidenceSections}, contract).Keys
+	return validatekeys.BuildCatalog(graph, validatekeys.CatalogInput{Unit: unit, Rules: globalRules}, contract).Keys
 }
 
 // filePresenceForKeys records whether each `file:` read resolves, matching the
@@ -155,21 +141,8 @@ func readDigestsForKeys(t *testing.T, repoRoot, unit string, keys []validatekeys
 	if err != nil {
 		t.Fatal(err)
 	}
-	var evidenceText string
-	var evidenceSections []validatekeys.EvidenceSection
-	recordPath := filepath.Join(repoRoot, "docs/specs/units/candidate/evidence", "unit_"+unit+".md")
-	if recordData, err := os.ReadFile(recordPath); err == nil {
-		evidenceText = specpaths.NormalizeText(string(recordData))
-		sections, err := validatekeys.ParseEvidenceRecord("unit_"+unit, evidenceText, graph)
-		if err != nil {
-			t.Fatal(err)
-		}
-		evidenceSections = sections
-	} else if !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
 	out := map[string]string{}
-	for ref, cid := range validatekeys.RegionReadDigests(mainText, graph, evidenceText, evidenceSections) {
+	for ref, cid := range validatekeys.RegionReadDigests(mainText, graph) {
 		if allowed[ref] {
 			out[ref] = cid
 		}
@@ -259,7 +232,7 @@ func writeValidateBaselineFor(t *testing.T, repoRoot, unit string, entries []val
 // mainCheckMarkers lists every validate check as a cache check marker.
 func mainCheckMarkers() []validationcache.CheckEntry {
 	var checks []validationcache.CheckEntry
-	for _, key := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", ConsistencyCheck} {
+	for _, key := range []string{"1", "2", "3", "4", "5", "6", "7", "8", ConsistencyCheck} {
 		checks = append(checks, validationcache.CheckEntry{Check: key})
 	}
 	return checks
@@ -430,7 +403,7 @@ func TestLoadCarriedResultsAssociatesCrossFindingWithAffectedKey(t *testing.T) {
 	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
 	entry := evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/unit_auth.md", mainCheckMarkers())
 	statuses := map[string]string{}
-	for _, key := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", ConsistencyCheck} {
+	for _, key := range []string{"1", "2", "3", "4", "5", "6", "7", "8", ConsistencyCheck} {
 		statuses[key] = "pass"
 	}
 	judgments, err := json.Marshal(JudgmentBaseline{
@@ -542,14 +515,14 @@ func TestDeltaPlanFailureRecordDerivesRepair(t *testing.T) {
 	checks := mainCheckMarkers()
 	for i := range checks {
 		checks[i].Status = "pass"
-		if checks[i].Check == "5" {
+		if checks[i].Check == "4" {
 			checks[i].Status = "fail"
 		}
 	}
 	entry := evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/unit_auth.md", checks)
 	finding := Finding{
-		ID: "baseline/acceptance/F1", Severity: "P1", Text: "fixture check 5 finding",
-		Detail: "fixture detail", SourceKey: "5", AffectedKeys: []string{"5"},
+		ID: "baseline/acceptance/F1", Severity: "P1", Text: "fixture check 4 finding",
+		Detail: "fixture detail", SourceKey: "4", AffectedKeys: []string{"4"},
 	}
 	writeValidateBaselineFor(t, repoRoot, "auth", []validationcache.FileEntry{entry}, "fail", true, "full", finding)
 
@@ -567,11 +540,11 @@ func TestDeltaPlanFailureRecordDerivesRepair(t *testing.T) {
 		t.Fatalf("expected the failure record's local finding injected, got %v", run.BaselineFindings)
 	}
 	for _, object := range run.ValidateObjects {
-		if object.Check == "5" && !stringInSlice(run.RerunObjects, object.ID) {
-			t.Fatalf("every Check 5 object must re-run, missing %s in %v", object.ID, run.RerunObjects)
+		if object.Check == "4" && !stringInSlice(run.RerunObjects, object.ID) {
+			t.Fatalf("every Check 4 object must re-run, missing %s in %v", object.ID, run.RerunObjects)
 		}
 	}
-	for _, key := range []string{"1", "2", "3", "4", "6", "7", "8", "9", ConsistencyCheck} {
+	for _, key := range []string{"1", "2", "3", "5", "6", "7", "8", ConsistencyCheck} {
 		if !stringInSlice(run.CarriedKeys, key) {
 			t.Fatalf("pass check %s must carry, got %v", key, run.CarriedKeys)
 		}
@@ -600,7 +573,7 @@ func TestDeltaPlanRepairAttributesProviderByPromisePins(t *testing.T) {
 	checks := mainCheckMarkers()
 	for i := range checks {
 		checks[i].Status = "pass"
-		if checks[i].Check == "5" {
+		if checks[i].Check == "4" {
 			checks[i].Status = "fail"
 		}
 	}
@@ -614,8 +587,8 @@ func TestDeltaPlanRepairAttributesProviderByPromisePins(t *testing.T) {
 		t.Fatalf("build stable provider entry: %v", err)
 	}
 	finding := Finding{
-		ID: "baseline/acceptance/F1", Severity: "P1", Text: "fixture check 5 finding",
-		Detail: "fixture detail", SourceKey: "5", AffectedKeys: []string{"5"},
+		ID: "baseline/acceptance/F1", Severity: "P1", Text: "fixture check 4 finding",
+		Detail: "fixture detail", SourceKey: "4", AffectedKeys: []string{"4"},
 	}
 	writeValidateBaselineFor(t, repoRoot, "auth",
 		[]validationcache.FileEntry{mainEntry, *providerEntry, *stableProviderEntry},
@@ -642,12 +615,12 @@ func TestDeltaPlanRepairAttributesProviderByPromisePins(t *testing.T) {
 	if strings.Contains(notices, "not part of the unit's own spec union") {
 		t.Fatalf("the provider pin must attribute the comparison copy, got %v", run.Notices)
 	}
-	if !stringInSlice(run.CarriedKeys, "7") {
-		t.Fatalf("check 7 must carry over a provider narrative edit, got %v", run.CarriedKeys)
+	if !stringInSlice(run.CarriedKeys, "6") {
+		t.Fatalf("check 6 must carry over a provider narrative edit, got %v", run.CarriedKeys)
 	}
 	for _, object := range run.ValidateObjects {
-		if object.Check == "7" && stringInSlice(run.RerunObjects, object.ID) {
-			t.Fatalf("check 7 object %s must carry over a provider narrative edit", object.ID)
+		if object.Check == "6" && stringInSlice(run.RerunObjects, object.ID) {
+			t.Fatalf("check 6 object %s must carry over a provider narrative edit", object.ID)
 		}
 	}
 
@@ -661,14 +634,14 @@ func TestDeltaPlanRepairAttributesProviderByPromisePins(t *testing.T) {
 	if run.Mode != ModeRepair {
 		t.Fatalf("a provider contract change must stay a repair, got mode %q (notices %v)", run.Mode, run.Notices)
 	}
-	rerunCheck7 := false
+	rerunCheck6 := false
 	for _, object := range run.ValidateObjects {
-		if object.Check == "7" && stringInSlice(run.RerunObjects, object.ID) {
-			rerunCheck7 = true
+		if object.Check == "6" && stringInSlice(run.RerunObjects, object.ID) {
+			rerunCheck6 = true
 		}
 	}
-	if !rerunCheck7 {
-		t.Fatalf("a provider contract change must re-run the Check 7 objects, got rerun %v", run.RerunObjects)
+	if !rerunCheck6 {
+		t.Fatalf("a provider contract change must re-run the Check 6 objects, got rerun %v", run.RerunObjects)
 	}
 	if strings.Contains(strings.Join(run.Notices, " "), "not part of the unit's own spec union") {
 		t.Fatalf("the promise pin must attribute the provider contract change, got %v", run.Notices)
@@ -704,14 +677,14 @@ func TestDeltaPlanRepairCarriesUnchangedPassChecks(t *testing.T) {
 		switch checks[i].Check {
 		case "3":
 			checks[i].Status = "carried"
-		case "5":
+		case "4":
 			checks[i].Status = "fail"
 		}
 	}
 	entry := evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/unit_auth.md", checks)
 	finding := Finding{
-		ID: "baseline/acceptance/F1", Severity: "P1", Text: "fixture check 5 finding",
-		Detail: "fixture detail", SourceKey: "5", AffectedKeys: []string{"5"},
+		ID: "baseline/acceptance/F1", Severity: "P1", Text: "fixture check 4 finding",
+		Detail: "fixture detail", SourceKey: "4", AffectedKeys: []string{"4"},
 	}
 	writeValidateBaselineFor(t, repoRoot, "auth", []validationcache.FileEntry{entry}, "fail", true, "delta", finding)
 
@@ -729,8 +702,8 @@ func TestDeltaPlanRepairCarriesUnchangedPassChecks(t *testing.T) {
 		t.Fatalf("the unchanged carried check 3 must stay carried, got %v", run.CarriedKeys)
 	}
 	for _, object := range run.ValidateObjects {
-		if object.Check == "5" && !stringInSlice(run.RerunObjects, object.ID) {
-			t.Fatalf("every Check 5 object must re-run, missing %s in %v", object.ID, run.RerunObjects)
+		if object.Check == "4" && !stringInSlice(run.RerunObjects, object.ID) {
+			t.Fatalf("every Check 4 object must re-run, missing %s in %v", object.ID, run.RerunObjects)
 		}
 	}
 }
@@ -745,15 +718,15 @@ func TestDeltaPlanRepairBoundFindingForcesOnlyBoundObjects(t *testing.T) {
 	checks := mainCheckMarkers()
 	for i := range checks {
 		checks[i].Status = "pass"
-		if checks[i].Check == "5" {
+		if checks[i].Check == "4" {
 			checks[i].Status = "fail"
 		}
 	}
 	entry := evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/unit_auth.md", checks)
 	finding := Finding{
 		ID: "baseline/acceptance/F1", Severity: "P1", Resolution: "actionable",
-		Text: "fixture check 5 finding", Detail: "fixture detail",
-		SourceKey: "5", AffectedKeys: []string{"5"},
+		Text: "fixture check 4 finding", Detail: "fixture detail",
+		SourceKey: "4", AffectedKeys: []string{"4"},
 		AffectedObjects: []string{"item:auth.one:substance"},
 	}
 	writeValidateBaselineFor(t, repoRoot, "auth", []validationcache.FileEntry{entry}, "fail", true, "full", finding)
@@ -772,7 +745,7 @@ func TestDeltaPlanRepairBoundFindingForcesOnlyBoundObjects(t *testing.T) {
 	if strings.Contains(notices, "re-run all their objects") {
 		t.Fatalf("a bound finding must not claim the whole check re-runs: %v", run.Notices)
 	}
-	if !strings.Contains(notices, "check 5 (1 of") {
+	if !strings.Contains(notices, "check 4 (1 of") {
 		t.Fatalf("the repair notice must report the forced fraction, got %v", run.Notices)
 	}
 }
@@ -819,7 +792,7 @@ func TestDeltaPlanRepairStructureChangeRerunsChangedObjects(t *testing.T) {
 		if checks[i].Check == "3" {
 			checks[i].Status = "fail"
 		}
-		if checks[i].Check == "5" {
+		if checks[i].Check == "4" {
 			checks[i].Status = "carried"
 		}
 	}
@@ -965,8 +938,8 @@ func TestDeltaPlanRepairEveryObjectRerunsCoversFullScope(t *testing.T) {
 	}
 	entry := evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/unit_auth.md", checks)
 	finding := Finding{
-		ID: "baseline/acceptance/F1", Severity: "P1", Text: "fixture check 5 finding",
-		Detail: "fixture detail", SourceKey: "5", AffectedKeys: []string{"5"},
+		ID: "baseline/acceptance/F1", Severity: "P1", Text: "fixture check 4 finding",
+		Detail: "fixture detail", SourceKey: "4", AffectedKeys: []string{"4"},
 	}
 	writeValidateBaselineFor(t, repoRoot, "auth", []validationcache.FileEntry{entry}, "fail", true, "delta", finding)
 
@@ -993,23 +966,20 @@ func TestDeltaPlanRepairCostUpgradeReportsCarriedWork(t *testing.T) {
 	repoRoot := newRepo(t)
 	writeUnitItemsSpec(t, repoRoot, "auth.one")
 	main := "docs/specs/units/candidate/unit_auth.md"
-	evidence := "docs/specs/units/candidate/evidence/unit_auth.md"
-	writeFile(t, repoRoot, evidence, "---\nunit: auth\n---\n\n## auth.one observed\n\nKeys:\n  - item:auth.one\n\nObserved behavior.\n")
 
 	checks := mainCheckMarkers()
 	for i := range checks {
 		checks[i].Status = "fail"
-		if checks[i].Check == "4" {
+		if checks[i].Check == "8" {
 			checks[i].Status = "pass"
 		}
 	}
 	entries := []validationcache.FileEntry{
 		evidenceEntryWithChecks(t, repoRoot, main, checks),
-		evidenceEntryWithChecks(t, repoRoot, evidence, nil),
 	}
 	finding := Finding{
-		ID: "baseline/acceptance/F1", Severity: "P1", Text: "fixture check 5 finding",
-		Detail: "fixture detail", SourceKey: "5", AffectedKeys: []string{"5"},
+		ID: "baseline/acceptance/F1", Severity: "P1", Text: "fixture check 4 finding",
+		Detail: "fixture detail", SourceKey: "4", AffectedKeys: []string{"4"},
 	}
 	writeValidateBaselineFor(t, repoRoot, "auth", entries, "fail", true, "full", finding)
 
@@ -1021,7 +991,7 @@ func TestDeltaPlanRepairCostUpgradeReportsCarriedWork(t *testing.T) {
 		t.Fatalf("the cost upgrade must cover the full scope, got mode %q (coverage %v)", run.Mode, coverageKeysOf(run))
 	}
 	notices := strings.Join(run.Notices, " ")
-	for _, want := range []string{"estimated cost", "re-run object(s)", "full session(s)", "forced check(s):", "would have carried check(s): check 4"} {
+	for _, want := range []string{"estimated cost", "re-run object(s)", "full session(s)", "forced check(s):", "would have carried check(s): check 8"} {
 		if !strings.Contains(notices, want) {
 			t.Fatalf("expected the cost upgrade notice to contain %q, got %v", want, run.Notices)
 		}
@@ -1292,13 +1262,13 @@ func TestValidateDeltaRerunsOnlyTheGroupWhoseStandardMoved(t *testing.T) {
 	if got := strings.Join(coverageKeysOf(run), ","); got != "acceptance" {
 		t.Fatalf("coverage = %s, want acceptance", got)
 	}
-	for _, key := range []string{"1", "2", "3", "4", "6", "7", "8", "9", ConsistencyCheck} {
+	for _, key := range []string{"1", "2", "3", "5", "6", "7", "8", ConsistencyCheck} {
 		if !stringInSlice(run.CarriedKeys, key) {
 			t.Fatalf("check %s must carry: its group standard is unchanged, carried=%v", key, run.CarriedKeys)
 		}
 	}
-	if stringInSlice(run.CarriedKeys, "5") {
-		t.Fatalf("check 5 must re-run under the moved acceptance standard, carried=%v", run.CarriedKeys)
+	if stringInSlice(run.CarriedKeys, "4") {
+		t.Fatalf("check 4 must re-run under the moved acceptance standard, carried=%v", run.CarriedKeys)
 	}
 	notices := strings.Join(run.Notices, " ")
 	if !strings.Contains(notices, "acceptance") {
@@ -1691,7 +1661,7 @@ func TestSessionIDAndBatching(t *testing.T) {
 	if spec.SessionID != batch {
 		t.Fatalf("spec id = %q, want %q", spec.SessionID, batch)
 	}
-	if strings.Join(spec.CheckKeys, ",") != "1,10,2,3,4" {
+	if strings.Join(spec.CheckKeys, ",") != "1,9,2,3" {
 		t.Fatalf("batched check keys = %v, want the union in coverage order", spec.CheckKeys)
 	}
 	if _, err := BuildSessionSpec(repoRoot, run, []string{"not-a-key"}); err == nil {
@@ -1947,13 +1917,13 @@ func TestExtendAddsInputsInPlaceKeepsCoverage(t *testing.T) {
 func TestExtendRejectsUnresolvedLogicalInput(t *testing.T) {
 	repoRoot := newRepo(t)
 	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
+	writeUnit(t, repoRoot, "candidate", "dep", "none", "none", "src", "")
 	writeFile(t, repoRoot, "src/main.go", "package main\n")
-	writeFile(t, repoRoot, "docs/specs/units/candidate/evidence/unit_auth.md", "---\nunit: auth\n---\n\n# Evidence\n\n## Auth behavior\n\nKeys:\n  - item:auth.core\n\nObserved auth behavior.\n")
 	run, err := Plan(repoRoot, GateVerify, TargetKindUnit, "auth", TargetCandidate, ModeFull, nil, nil, nil, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Extend(repoRoot, run.RunID, []string{"unit:auth:evidence.md"}, time.Now()); err == nil || !strings.Contains(err.Error(), "unit:auth:evidence.md") {
+	if _, err := Extend(repoRoot, run.RunID, []string{"unit:dep.md"}, time.Now()); err == nil || !strings.Contains(err.Error(), "unit:dep.md") {
 		t.Fatalf("expected the unresolved logical input to be rejected, got %v", err)
 	}
 	reloaded, err := Load(repoRoot, run.RunID)
@@ -1966,12 +1936,12 @@ func TestExtendRejectsUnresolvedLogicalInput(t *testing.T) {
 	if last := len(reloaded.Notices) - 1; last >= 0 && strings.Contains(reloaded.Notices[last], "evidence extended") {
 		t.Fatalf("rejected extension recorded an extension notice: %v", reloaded.Notices)
 	}
-	extended, err := Extend(repoRoot, run.RunID, []string{"unit:auth:evidence"}, time.Now())
+	extended, err := Extend(repoRoot, run.RunID, []string{"unit:dep"}, time.Now())
 	if err != nil {
 		t.Fatalf("the correctly spelled supplement must still extend the run: %v", err)
 	}
-	if _, ok := refByRef(extended, "unit:auth:evidence"); !ok {
-		t.Fatalf("corrected evidence ref not added: %+v", extended.Refs)
+	if _, ok := refByRef(extended, "unit:dep"); !ok {
+		t.Fatalf("corrected logical ref not added: %+v", extended.Refs)
 	}
 }
 

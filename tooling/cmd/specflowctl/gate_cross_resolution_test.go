@@ -22,16 +22,16 @@ func TestCrossNewFindingCarriesResolutionLabel(t *testing.T) {
 
 	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--relationships", "cross_unit_cohesion")
 	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
-		"1":                  {front, desc},
+		"1":                      {front, desc},
 		gaterun.ConsistencyCheck: {main + ": all"},
 	}))
-	grSubmitOK(t, root, runID, "design", grValidateReport([]string{"2", "3", "4"}, map[string][]string{
+	grSubmitOK(t, root, runID, "design", grValidateReport([]string{"2", "3"}, map[string][]string{
 		"2": {desc},
 		"3": {accept},
 		"4": {desc},
 	}))
-	grSubmitOK(t, root, runID, "acceptance", grValidateReport([]string{"5"}, map[string][]string{
-		"5": {accept},
+	grSubmitOK(t, root, runID, "acceptance", grValidateReport([]string{"4"}, map[string][]string{
+		"4": {accept},
 	}))
 	grSubmitOK(t, root, runID, "external", grDependenciesReport(map[string][]string{
 		"6": {accept},

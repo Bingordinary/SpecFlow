@@ -603,10 +603,10 @@ func applyValidateRepairForcedSet(run *Run, state JudgmentBaseline, invalidated 
 	}
 	forceCheck := func(check string) {
 		forces.Checks[check] = true
-		if check == "8" {
+		if check == "7" {
 			selection.RuleChanged = true
 		}
-		if check == "7" {
+		if check == "6" {
 			selection.ProviderChanged = true
 		}
 		for _, object := range run.ValidateObjects {
@@ -810,9 +810,6 @@ func (d *Derivation) buildDeltaPlan(run *Run) ([]CoverageKey, []string, []string
 	ownSet := map[string]bool{}
 	for _, path := range run.OwnSpecFiles {
 		ownSet[changeReportKey(path)] = true
-		if ref := logicalEvidenceRef(run, path); ref != "" {
-			ownSet[changeReportKey(ref)] = true
-		}
 	}
 	rulePaths := map[string]bool{}
 	for _, ref := range run.Refs {
@@ -847,18 +844,15 @@ func (d *Derivation) buildDeltaPlan(run *Run) ([]CoverageKey, []string, []string
 		}
 		return upgrade("the baseline records an input that is not part of the unit's own spec union: "+entry.Path, standing)
 	}
-	// A current input the baseline never recorded — a new own evidence record,
-	// a newly declared extra input, or a main spec entry the baseline dropped —
-	// has no recorded judgment to carry. The plan covers the full scope.
+	// A current input the baseline never recorded — a newly declared extra
+	// input, or a main spec entry the baseline dropped — has no recorded
+	// judgment to carry. The plan covers the full scope.
 	recorded := map[string]bool{}
 	for _, entry := range baseline.Entries {
 		recorded[changeReportKey(entry.Path)] = true
 	}
 	for _, path := range run.OwnSpecFiles {
 		if recorded[changeReportKey(path)] {
-			continue
-		}
-		if ref := logicalEvidenceRef(run, path); ref != "" && recorded[changeReportKey(ref)] {
 			continue
 		}
 		return upgrade("a current own input was not recorded in the baseline: "+path, standing)
@@ -972,10 +966,10 @@ func (d *Derivation) buildDeltaPlan(run *Run) ([]CoverageKey, []string, []string
 	// selection would understate a repair that forces objects the read-set
 	// comparison left unchanged.
 	notices = append(notices, fmt.Sprintf("%d object(s) re-run; %d carried (their read sets are unchanged)", len(run.RerunObjects), len(run.ValidateObjects)-len(run.RerunObjects)))
-	if rerunSet["8"] || clauseWork {
+	if rerunSet["7"] || clauseWork {
 		ruleChanged = true
 	}
-	if rerunSet["7"] {
+	if rerunSet["6"] {
 		providerChanged = true
 	}
 	selected := map[string]bool{}
@@ -989,7 +983,7 @@ func (d *Derivation) buildDeltaPlan(run *Run) ([]CoverageKey, []string, []string
 		selected[key] = true
 	}
 	if clauseWork {
-		for _, key := range coverageKeysForRerun(run, map[string]bool{"8": true}) {
+		for _, key := range coverageKeysForRerun(run, map[string]bool{"7": true}) {
 			selected[key] = true
 		}
 	}
@@ -1011,12 +1005,12 @@ func (d *Derivation) buildDeltaPlan(run *Run) ([]CoverageKey, []string, []string
 	}
 
 	// A relationship is a conclusion over the local results. The design and
-	// acceptance groups feed every relationship's local side (Checks 2, 3, 5),
+	// acceptance groups feed every relationship's local side (Checks 2, 3, 4),
 	// so when either re-runs every standing relationship re-checks instead of
 	// carrying a verdict computed over superseded input. An external-only
 	// change keeps the precise mapping: a rule change re-checks
-	// design_constraints (design × Check 8), a provider change re-checks
-	// cross_unit_cohesion (Check 7 × design intent); the other relationships'
+	// design_constraints (design × Check 7), a provider change re-checks
+	// cross_unit_cohesion (Check 6 × design intent); the other relationships'
 	// local content is unchanged and they carry.
 	if selected["design"] || selected["acceptance"] {
 		addRelationships(run, standing...)
@@ -1100,9 +1094,9 @@ func (d *Derivation) buildDeltaPlan(run *Run) ([]CoverageKey, []string, []string
 	}
 	for _, ck := range rest {
 		for _, key := range run.ReportKeys(ck) {
-			// Clause work re-judges Check 8 even when every catalog object
-			// carried: clause keys are Check 8's freshness and carry unit.
-			if key == "8" && clauseWork {
+			// Clause work re-judges Check 7 even when every catalog object
+			// carried: clause keys are Check 7's freshness and carry unit.
+			if key == "7" && clauseWork {
 				rerunOwned[key] = true
 				continue
 			}

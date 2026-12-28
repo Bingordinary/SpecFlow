@@ -10,7 +10,7 @@ import (
 
 // These declarations drive both session instructions and fixed-field report
 // validation. Dynamic synthesis checks remain in gate-submit.
-var unitAcceptanceSubchecks = []string{"5a", "5b", "5e"}
+var unitAcceptanceSubchecks = []string{"4a", "4b", "4e"}
 var verifyItemFields = []string{"evidence", "deterministic", "Part A"}
 var analysisFields = []string{"Problem", "Impact", "Root cause", "Suggested direction", "Severity", "Confidence"}
 
@@ -45,12 +45,12 @@ func unitAcceptanceAllowed(subcheck string) []string {
 	return []string{"PASS", "FAIL"}
 }
 
-// isUnitValidateCheck5 reports whether the session judges the unit validate
-// Check 5 batch (acceptance coverage & correctness), whose report carries the
-// fixed 5a/5b/5e sub-check lines in addition to the check verdict.
-func isUnitValidateCheck5(run *gaterun.Run, spec *gaterun.SessionSpec) bool {
+// isUnitValidateAcceptanceCheck reports whether the session judges the unit
+// validate Check 4 batch (acceptance coverage & verifiability), whose report
+// carries the fixed 4a/4b/4e sub-check lines in addition to the check verdict.
+func isUnitValidateAcceptanceCheck(run *gaterun.Run, spec *gaterun.SessionSpec) bool {
 	return run.Gate == gaterun.GateValidate && run.TargetKind == gaterun.TargetKindUnit &&
-		spec.Kind == gaterun.SessionKindChecks && stringInList(spec.CheckKeys, "5")
+		spec.Kind == gaterun.SessionKindChecks && stringInList(spec.CheckKeys, "4")
 }
 
 type reportVerdict struct {
@@ -126,7 +126,7 @@ func reportContractFor(run *gaterun.Run, session *gaterun.SessionSpec) gateRepor
 					"# row-scoped re-run: report exactly one `row` line per assigned row, in the listed order — no aggregate summary lines and no overall verdict line",
 					"# assigned rows: "+displayGateList(session.ScanRows),
 					"row <row-id>: <match|undetermined|mismatch|clean|surplus|ok|defect> — files: <comma-separated code files>",
-					"  # declaration rows (decl:promise:<id>, decl:evidence:<item>) verify every structural declaration of that source; a match row cites the files it verified them in",
+					"  # declaration rows (decl:promise:<id>) verify every structural declaration of that source; a match row cites the files it verified them in",
 					"  # surplus rows (surplus:<file>) judge that file's undeclared-behavior question; non-runnable rows (non_runnable:<item>) assess that `runnable: no` item; the coverage row (coverage:<item-set-id>) assesses the Step 5 Part 2 runnable-set coverage over the complete acceptance-item set",
 					"  # for a mismatch or surplus row, append one finding block per retained mismatch (Problem: onward, same format as below)",
 					"  Problem: <one line>",
@@ -161,9 +161,8 @@ func reportContractFor(run *gaterun.Run, session *gaterun.SessionSpec) gateRepor
 			lines = append(lines,
 				"surplus: found=<n> — <result>",
 				"non_runnable: count=<n> — <result>",
-				"  # checklist rows: exactly one `row` line per assigned catalog row — one declaration row per promise entry (decl:promise:<id>) and per evidence-record section (decl:evidence:<item>), one surplus row per declared code file (surplus:<file>), one non-runnable row per `runnable: no` item (non_runnable:<item>), and one coverage row for the Step 5 Part 2 runnable-set assessment (coverage:<item-set-id>)",
+				"  # checklist rows: exactly one `row` line per assigned catalog row — one declaration row per promise entry (decl:promise:<id>), one surplus row per declared code file (surplus:<file>), one non-runnable row per `runnable: no` item (non_runnable:<item>), and one coverage row for the Step 5 Part 2 runnable-set assessment (coverage:<item-set-id>)",
 				"row decl:promise:<promise-id>: <match|undetermined|mismatch> — files: <comma-separated code files>",
-				"row decl:evidence:<item-id>: <match|undetermined|mismatch> — files: <comma-separated code files>",
 				"row surplus:<file>: <clean|surplus> — <detail>",
 				"row non_runnable:<item-id>: <ok|defect> — <detail>",
 				"row coverage:<item-set-id>: <ok|defect> — <detail>",
@@ -230,7 +229,7 @@ func reportContractFor(run *gaterun.Run, session *gaterun.SessionSpec) gateRepor
 			lines = append(lines, example)
 		}
 	}
-	if isUnitValidateCheck5(run, session) {
+	if isUnitValidateAcceptanceCheck(run, session) {
 		for _, sub := range unitAcceptanceSubchecks {
 			allowed := strings.Join(unitAcceptanceAllowed(sub), "|")
 			addLine("check-"+sub, "exactly one "+sub+" verdict with reason ("+allowed+")", sub+". <name>: <"+allowed+"> — <reason>")
@@ -294,7 +293,7 @@ func reportContractFor(run *gaterun.Run, session *gaterun.SessionSpec) gateRepor
 			}
 			add("unit-scan-surplus", "exactly one `surplus: found=<n> — <result>` line; n is the number of surplus candidates that survived the design-decision filter")
 			add("unit-scan-non-runnable", "exactly one `non_runnable: count=<n> — <result>` line; n is the number of acceptance items marked `runnable: no`, and the result states whether each carries a substantive not_runnable_reason with external evidence and whether the remaining runnable set gives meaningful coverage (Step 5 Part 2)")
-			add("unit-scan-rows", "exactly one `row` line per assigned catalog row ("+displayGateList(session.ScanRows)+") — one declaration row per promise entry and per evidence-record section, one surplus row per declared code file, one non-runnable row per `runnable: no` item, and one coverage row for the Step 5 Part 2 runnable-set assessment; a match declaration row cites the code files it verified the declarations in; a mismatched or surplus row carries its finding block; a coverage row states ok or defect over the complete acceptance-item set")
+			add("unit-scan-rows", "exactly one `row` line per assigned catalog row ("+displayGateList(session.ScanRows)+") — one declaration row per promise entry, one surplus row per declared code file, one non-runnable row per `runnable: no` item, and one coverage row for the Step 5 Part 2 runnable-set assessment; a match declaration row cites the code files it verified the declarations in; a mismatched or surplus row carries its finding block; a coverage row states ok or defect over the complete acceptance-item set")
 		}
 		for _, field := range analysisFields {
 			allowed := analysisAllowed(field)

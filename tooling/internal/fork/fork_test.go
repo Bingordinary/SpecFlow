@@ -22,16 +22,6 @@ Stable spec content.
 `
 	os.WriteFile(filepath.Join(stableDir, "unit_test_unit.md"), []byte(stableContent), 0644)
 
-	evidenceDir := filepath.Join(stableDir, "evidence")
-	os.MkdirAll(evidenceDir, 0755)
-	evidenceContent := `---
-unit: test_unit
----
-Observed behavior.
-`
-	os.WriteFile(filepath.Join(evidenceDir, "unit_test_unit.md"), []byte(evidenceContent), 0644)
-	os.WriteFile(filepath.Join(evidenceDir, "unit_test_unit_extra.md"), []byte("---\nunit: test_unit_extra\n---\nPeer content.\n"), 0644)
-
 	result := Fork(repoRoot, "test_unit")
 	if !result.Passed {
 		t.Fatalf("expected PASSED, got FAILED: %v", result.Issues)
@@ -48,14 +38,6 @@ Observed behavior.
 	}
 	if string(data) != stableContent {
 		t.Fatalf("expected the candidate to be a verbatim copy of the stable spec, got:\n%s", string(data))
-	}
-
-	candidateEvidence := filepath.Join(repoRoot, "docs/specs/units/candidate/evidence/unit_test_unit.md")
-	if _, err := os.Stat(candidateEvidence); os.IsNotExist(err) {
-		t.Fatal("candidate evidence record was not created")
-	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(candidateEvidence), "unit_test_unit_extra.md")); !os.IsNotExist(err) {
-		t.Fatal("fork copied another unit's evidence record")
 	}
 
 	stableSpec := filepath.Join(repoRoot, "docs/specs/units/stable/unit_test_unit.md")
@@ -106,38 +88,6 @@ func TestForkUnitCandidateExists(t *testing.T) {
 	}
 	if !hasIssue {
 		t.Fatalf("expected 'already exists' issue, got: %v", result.Issues)
-	}
-}
-
-func TestForkUnitCopiesEvidenceRecord(t *testing.T) {
-	repoRoot := t.TempDir()
-
-	stableDir := filepath.Join(repoRoot, "docs/specs/units/stable")
-	os.MkdirAll(stableDir, 0755)
-	stableContent := `---
-id: test_unit
-rule_refs: none
----
-`
-	os.WriteFile(filepath.Join(stableDir, "unit_test_unit.md"), []byte(stableContent), 0644)
-
-	evidenceDir := filepath.Join(stableDir, "evidence")
-	os.MkdirAll(evidenceDir, 0755)
-	recordContent := "---\nunit: test_unit\n---\n\n## test.check — observed\n\nKeys:\n  - item:test.check\n\nObserved.\n"
-	os.WriteFile(filepath.Join(evidenceDir, "unit_test_unit.md"), []byte(recordContent), 0644)
-
-	result := Fork(repoRoot, "test_unit")
-	if !result.Passed {
-		t.Fatalf("expected PASSED: %v", result.Issues)
-	}
-
-	candidateEvidence := filepath.Join(repoRoot, "docs/specs/units/candidate/evidence/unit_test_unit.md")
-	got, err := os.ReadFile(candidateEvidence)
-	if err != nil {
-		t.Fatal("evidence record should have been forked")
-	}
-	if string(got) != recordContent {
-		t.Fatalf("forked evidence record is not a verbatim copy:\n%s", got)
 	}
 }
 

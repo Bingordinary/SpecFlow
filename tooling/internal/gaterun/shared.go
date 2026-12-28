@@ -257,16 +257,6 @@ func emitJudgmentRecord(root string, run *Run, ck CoverageKey, result *SessionRe
 		subject = ck.Key
 	}
 	inputs := coverageReadRefs(root, run, ck)
-	var owned []string
-	if unit != "" {
-		record, err := specpaths.UnitEvidenceRecord(root, unit, layer)
-		if err != nil {
-			return judgments.Reference{}, WrapInputFailure(err)
-		}
-		if record != nil {
-			owned = append(owned, record.Path)
-		}
-	}
 	checksMode := ck.Kind == SessionKindChecks
 	checkKeys := map[string]bool{}
 	if checksMode {
@@ -353,7 +343,7 @@ func emitJudgmentRecord(root string, run *Run, ck CoverageKey, result *SessionRe
 		return snapshotFileHash(root, run, p)
 	}
 	ownPath := func(p string) (string, bool) {
-		if suffix, ok := judgments.OwnSuffix(p, unit, layer, owned); ok {
+		if suffix, ok := judgments.OwnSuffix(p, unit, layer); ok {
 			return suffix, true
 		}
 		return p, false
@@ -380,8 +370,8 @@ func emitJudgmentRecord(root string, run *Run, ck CoverageKey, result *SessionRe
 	}
 	// addPromisePins records the provider contracts this conclusion read as
 	// promise fingerprints, not whole files. A provider narrative, acceptance
-	// item, test, or evidence-record change is not a contract change and must
-	// not invalidate the consumer; only a contract change reopens it. The
+	// item, or test change is not a contract change and must not invalidate
+	// the consumer; only a contract change reopens it. The
 	// fingerprint is verified against the plan-time run snapshot before it is
 	// recorded: a consumed contract that moved mid-run is rejected here, while
 	// an unrelated provider edit leaves the pin intact. The caller supplies
@@ -538,9 +528,9 @@ func emitJudgmentRecord(root string, run *Run, ck CoverageKey, result *SessionRe
 	case SessionKindUnit:
 		// The unit-level alignment scan keeps one aggregate verdict over a
 		// row-level checklist bookkeeping: one row per declaration source
-		// (promise entry, evidence-record section), one per declared code
-		// file's surplus check, one per non-runnable item. Each row pins its
-		// own evidence, so a change re-runs exactly the rows that read it
+		// (a promise entry), one per declared code file's surplus check, one
+		// per non-runnable item. Each row pins its own evidence, so a change
+		// re-runs exactly the rows that read it
 		// (framework/validation_cache.md §Unit-scan row bookkeeping).
 		text, err := mainSpecText()
 		if err != nil {
@@ -568,9 +558,9 @@ func emitJudgmentRecord(root string, run *Run, ck CoverageKey, result *SessionRe
 		}
 	case SessionKindChecks:
 		// A unit validate check-group verdict is holistic over the group's
-		// objects. Its durable pin is the group's read surface: own spec,
-		// evidence record, rules, and extra inputs stay whole-file pins, while
-		// provider main specs are pinned by the consumed promise contracts
+		// objects. Its durable pin is the group's read surface: main spec,
+		// rules, and extra inputs stay whole-file pins, while provider main
+		// specs are pinned by the consumed promise contracts
 		// (the same promise_pins semantics as cache freshness). A read-only
 		// comparison copy carries no dependency pin.
 		for _, p := range coverageReadRefs(root, run, ck) {

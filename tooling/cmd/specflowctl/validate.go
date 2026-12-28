@@ -220,37 +220,13 @@ func runValidateKeys(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("load validate check contract: %w", err)
 	}
-	record, err := specpaths.UnitEvidenceRecord(absRoot, unitName, layer)
-	if err != nil {
-		return fmt.Errorf("read evidence record: %w", err)
-	}
-	var evidenceBase string
-	var evidenceSections []validatekeys.EvidenceSection
-	if record != nil {
-		evidenceBase = strings.TrimSuffix(filepath.Base(record.Path), ".md")
-		path := record.Path
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(absRoot, filepath.FromSlash(path))
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return fmt.Errorf("read evidence record: %w", err)
-		}
-		sections, err := validatekeys.ParseEvidenceRecord(evidenceBase, string(data), graph)
-		if err != nil {
-			return fmt.Errorf("evidence record: %w", err)
-		}
-		evidenceSections = sections
-	}
 	globalRules, err := specpaths.GlobalRuleIDs(absRoot)
 	if err != nil {
 		return fmt.Errorf("list global rules: %w", err)
 	}
 	catalog := validatekeys.BuildCatalog(graph, validatekeys.CatalogInput{
-		Unit:             unitName,
-		Rules:            globalRules,
-		EvidenceBase:     evidenceBase,
-		EvidenceSections: evidenceSections,
+		Unit:  unitName,
+		Rules: globalRules,
 	}, contract)
 	switch strings.TrimSpace(strings.ToLower(*format)) {
 	case "json":
@@ -289,12 +265,10 @@ func writeValidateUsage(w io.Writer) {
 	fmt.Fprintln(w, "  2. Acceptance items format (required fields; testable items need a Given/When/Then description)")
 	fmt.Fprintln(w, "  3. Anchor integrity (affects.files and affects.evidence_files paths exist; implementation_surface values resolve; implementation_surface and affects.files reject a spec-document value)")
 	fmt.Fprintln(w, "  4. Reference integrity (rule_refs)")
-	fmt.Fprintln(w, "  5. Evidence record (existence and ownership of the unit's single record)")
-	fmt.Fprintln(w, "  6. Body layer-path check (candidate-layer spec paths)")
-	fmt.Fprintln(w, "  7. Region locatability (section and acceptance item regions resolve unambiguously)")
-	fmt.Fprintln(w, "  8. Surface associations (declared files resolve; file sharing is allowed)")
-	fmt.Fprintln(w, "  9. Promise model (shape, schema, coverage, graph; a unit without `## Promises` fails)")
-	fmt.Fprintln(w, " 10. Evidence keys (every evidence-record `##` section declares exactly one resolving `item:` key)")
+	fmt.Fprintln(w, "  5. Body layer-path check (candidate-layer spec paths)")
+	fmt.Fprintln(w, "  6. Region locatability (section and acceptance item regions resolve unambiguously)")
+	fmt.Fprintln(w, "  7. Surface associations (declared files resolve; file sharing is allowed)")
+	fmt.Fprintln(w, "  8. Promise model (shape, schema, coverage, graph; a unit without `## Promises` fails)")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Validate promise-model checks the three-section promise format:")
 	fmt.Fprintln(w, "  1. Unit spec shape (Design Narrative, Promises, Acceptance Items)")

@@ -17,7 +17,7 @@ import (
 // conclusion (framework/validation_cache.md §Unit-scan row bookkeeping).
 
 const (
-	RowKindDeclaration = "declaration"  // one structural-declaration source: a promise entry or an evidence-record section
+	RowKindDeclaration = "declaration"  // one structural-declaration source: a promise entry
 	RowKindSurplus     = "surplus"      // one declared code file's Step 5 Part A surplus check
 	RowKindNonRunnable = "non_runnable" // one `runnable: no` acceptance item's Step 5 Part 2 item assessment
 	RowKindCoverage    = "coverage"     // the Step 5 Part 2 runnable-set coverage assessment over the complete acceptance-item set

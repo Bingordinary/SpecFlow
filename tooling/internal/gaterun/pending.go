@@ -605,7 +605,7 @@ func projectChecksResult(run *Run, result SessionResult, allowed []string) Sessi
 		}
 	}
 	result.FailedObjects = projected
-	if !allow["8"] {
+	if !allow["7"] {
 		result.Clauses = nil
 	}
 	result.Verdicts = verdicts

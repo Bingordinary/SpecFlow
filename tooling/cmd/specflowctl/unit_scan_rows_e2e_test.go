@@ -575,67 +575,6 @@ func TestUnitScanFailedRepairRerunsWholeScan(t *testing.T) {
 	}
 }
 
-// TestUnitScanEvidenceRowPinsItsOwnSection pins the exact region routing of
-// evidence-section declaration rows: a section heading that is a prefix of a
-// neighboring heading ("Auth behavior" vs "Auth behavior: extended") must pin
-// its own region, so an edit to the section re-runs exactly that row instead
-// of a stale verdict pinned to its neighbor.
-func TestUnitScanEvidenceRowPinsItsOwnSection(t *testing.T) {
-	evidence := "---\nunit: auth\n---\n\n# Evidence\n\n" +
-		"## Auth behavior: extended\n\nKeys:\n  - item:auth.manual\n\nExtended observed behavior.\n\n" +
-		"## Auth behavior\n\nKeys:\n  - item:auth.core\n\nObserved core behavior.\n"
-	root, _ := deltaBaseline(t,
-		"  - id: auth.manual\n    promise: auth.core\n    source: [Narrative]\n    description: Given X, When Y, Then Z.\n    verification_type: testable\n    verification_surface: api\n    implementation_surface: contracts.js\n    verification_method: test\n    pass_condition: Passes.\n    runnable: yes\n",
-		map[string]string{"docs/specs/units/candidate/evidence/unit_auth.md": evidence})
-
-	// The baseline record pins the evidence row to its own section, not to the
-	// earlier heading whose text extends it.
-	baseline := grReadJudgmentBaseline(t, root, "unit", "auth", "verify")
-	binding, ok := baseline.Records["unit:auth"]
-	if !ok {
-		t.Fatalf("the baseline records no unit-scan judgment")
-	}
-	record, err := judgments.Load(root, binding.Reference)
-	if err != nil {
-		t.Fatal(err)
-	}
-	own, foreign := false, false
-	for _, row := range record.Rows {
-		if row.ID != "decl:evidence:auth.core" {
-			continue
-		}
-		for _, dep := range row.Deps {
-			for _, region := range dep.Deps {
-				if !strings.Contains(region, "region:section:Auth behavior:") {
-					continue
-				}
-				if strings.Contains(region, "extended") {
-					foreign = true
-					continue
-				}
-				own = true
-			}
-		}
-	}
-	if foreign {
-		t.Fatalf("the evidence row for auth.core pinned the neighboring section's region: %v", record.Rows)
-	}
-	if !own {
-		t.Fatalf("the evidence row for auth.core does not pin its own section region: %v", record.Rows)
-	}
-
-	// An edit to the row's own section must re-run that row; a wrong pin would
-	// leave it live and carry a stale verdict.
-	evidencePath := filepath.Join(root, "docs", "specs", "units", "candidate", "evidence", "unit_auth.md")
-	if err := os.WriteFile(evidencePath, []byte(strings.Replace(evidence, "Observed core behavior.", "Observed core behavior. Edited.", 1)), 0644); err != nil {
-		t.Fatal(err)
-	}
-	delta := deltaPlan(t, root)
-	if !strings.Contains(strings.Join(delta.ScanRows, ","), "decl:evidence:auth.core") {
-		t.Fatalf("an edit to the row's own section must re-run that row: scan rows = %v", delta.ScanRows)
-	}
-}
-
 // TestUnitScanCatalogExcludesInputSurfaces pins the declared-surface rule for
 // checklist rows: an evidence directory supplied through the input manifest is
 // readable background, not a declared code file, so it must not add a surplus

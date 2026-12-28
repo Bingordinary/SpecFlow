@@ -351,7 +351,7 @@ func TestCleanReclaimsPendingOnlyTarget(t *testing.T) {
 
 	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
 	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
-		"1":                  {main + ": Description"},
+		"1":                      {main + ": Description"},
 		gaterun.ConsistencyCheck: {main + ": all"},
 	}))
 

@@ -303,19 +303,7 @@ func withPromiseFormat(t *testing.T, root, unit, layer string, w validationcache
 			if cerr != nil {
 				t.Fatal(cerr)
 			}
-			evidenceBase := ""
-			var evidenceSections []validatekeys.EvidenceSection
-			recordRel := "docs/specs/units/" + layer + "/evidence/unit_" + unit + ".md"
-			if recordData, rerr := os.ReadFile(filepath.Join(root, filepath.FromSlash(recordRel))); rerr == nil {
-				base := "unit_" + unit
-				evidenceBase = base
-				parsed, perr := validatekeys.ParseEvidenceRecord(base, string(recordData), graph)
-				if perr != nil {
-					t.Fatal(perr)
-				}
-				evidenceSections = parsed
-			}
-			catalog := validatekeys.BuildCatalog(graph, validatekeys.CatalogInput{Unit: unit, EvidenceBase: evidenceBase, EvidenceSections: evidenceSections}, contract).Keys
+			catalog := validatekeys.BuildCatalog(graph, validatekeys.CatalogInput{Unit: unit}, contract).Keys
 			encoded, err := json.Marshal(struct {
 				SchemaVersion   int                `json:"schema_version"`
 				ValidateObjects []validatekeys.Key `json:"validate_objects"`
@@ -566,9 +554,6 @@ func TestFreshUnitDetailAllFresh(t *testing.T) {
 	}
 	for _, gate := range []string{"validate", "verify"} {
 		assertGateStatus(t, output, gate, "FRESH")
-	}
-	if !strings.Contains(output, "evidence  OK") {
-		t.Fatalf("expected evidence OK, got:\n%s", output)
 	}
 	if !strings.Contains(output, "2026-06-30T10:00:00Z") {
 		t.Fatalf("expected cache timestamp in output:\n%s", output)
@@ -1497,84 +1482,6 @@ func TestFreshDeltaAdviceRequiresCurrentJudgmentSchema(t *testing.T) {
 	}
 }
 
-// TestFreshNewEvidenceRecordStalesValidate verifies a newly added evidence record is a
-// current required input: a validate cache that never recorded it is
-// STALE, not FRESH, and the evidence gate is STALE too.
-func TestFreshNewEvidenceRecordStalesValidate(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
-	specPath := writeUnitSpec(t, repoRoot, "iter")
-	specHash := computeHash(specPath)
-
-	writeUnitCache(t, repoRoot, "iter", "validate", "target: candidate\n",
-		[]cacheFileSpec{{path: "docs/specs/units/candidate/unit_iter.md", hash: specHash}})
-
-	evidenceDir := filepath.Join(repoRoot, "docs/specs/units/candidate/evidence")
-	if err := os.MkdirAll(evidenceDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(evidenceDir, "unit_iter.md"), []byte("---\nunit: iter\n---\n\n## iter.core — observed\n\nKeys:\n  - item:iter.core\n\nObserved.\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	out, err := freshRun(t, repoRoot, "--unit", "iter")
-	if err != nil {
-		t.Fatalf("fresh --unit iter: %v", err)
-	}
-	if !strings.Contains(out, "validate  STALE") || !strings.Contains(out, "current required input") {
-		t.Fatalf("expected validate STALE for the new evidence record, got:\n%s", out)
-	}
-	if !strings.Contains(out, "evidence  STALE") {
-		t.Fatalf("expected evidence STALE, got:\n%s", out)
-	}
-	if !strings.Contains(out, "CHANGE REPORT (validate):") || !strings.Contains(out, "unit_iter.md: added") {
-		t.Fatalf("expected the new evidence record in the change report, got:\n%s", out)
-	}
-	if strings.Contains(out, "no changes detected in the recorded input surface") {
-		t.Fatalf("fresh must not report no changes for a required input it calls stale:\n%s", out)
-	}
-}
-
-// TestFreshEvidenceAdviceSuppressedWhenValidateStale verifies the evidence
-// advice is suppressed when the validate cache is STALE: only the validate
-// gate's own recovery advice is printed. A delta re-run restores evidence
-// coverage through its complete files list, so no separate full-run demand
-// for the evidence record is added on top.
-func TestFreshEvidenceAdviceSuppressedWhenValidateStale(t *testing.T) {
-	repoRoot := createCLITestRepo(t)
-	specPath := writeUnitSpec(t, repoRoot, "iter")
-	specHash := computeHash(specPath)
-
-	writeUnitCache(t, repoRoot, "iter", "validate", "target: candidate\n",
-		[]cacheFileSpec{{path: "docs/specs/units/candidate/unit_iter.md", hash: specHash}})
-	stripGateJudgments(t, repoRoot, "iter", "validate")
-
-	evidenceDir := filepath.Join(repoRoot, "docs/specs/units/candidate/evidence")
-	if err := os.MkdirAll(evidenceDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(evidenceDir, "unit_iter.md"), []byte("---\nunit: iter\n---\n\n## iter.core — observed\n\nKeys:\n  - item:iter.core\n\nObserved.\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	// The spec also changes -> validate STALE alongside the evidence STALE.
-	appendToFile(t, specPath, "# appended\n")
-
-	out, err := freshRun(t, repoRoot, "--unit", "iter")
-	if err != nil {
-		t.Fatalf("fresh --unit iter: %v", err)
-	}
-	if !strings.Contains(out, "validate  STALE") {
-		t.Fatalf("expected validate STALE, got:\n%s", out)
-	}
-	if !strings.Contains(out, "-> required: validate@iter (full run — baseline cache has no structured judgment state") {
-		t.Fatalf("expected full-run advice for a judgment-less baseline, got:\n%s", out)
-	}
-	if strings.Contains(out, "full run - evidence coverage") {
-		t.Fatalf("evidence full-run advice must be suppressed when validate is STALE, got:\n%s", out)
-	}
-}
-
-// TestFreshInvalidScope verifies an invalid scope is rejected.
 func TestFreshInvalidScope(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
 	_, err := freshRun(t, repoRoot, "--scope", "bogus")

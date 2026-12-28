@@ -18,8 +18,8 @@ import (
 // store slot as well as its id, so a cache written before slots existed cannot
 // name its records and is refused rather than half-read.
 const (
-	RecordStateSchemaVerify   = 5
-	RecordStateSchemaValidate = 5
+	RecordStateSchemaVerify   = 6
+	RecordStateSchemaValidate = 6
 )
 
 type recordState struct {

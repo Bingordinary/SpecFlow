@@ -32,28 +32,12 @@ func validateJudgmentsForSpec(t *testing.T, specPath, unitName string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	layer := "candidate"
-	if strings.Contains(filepath.ToSlash(specPath), "/stable/") {
-		layer = "stable"
-	}
 	root := strings.Split(filepath.ToSlash(specPath), "/docs/specs/")[0]
 	globalRules, err := specpaths.GlobalRuleIDs(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	evidenceBase := ""
-	var evidenceSections []validatekeys.EvidenceSection
-	recordPath := filepath.Join(root, "docs/specs/units", layer, "evidence", "unit_"+unitName+".md")
-	if recordData, rerr := os.ReadFile(recordPath); rerr == nil {
-		base := "unit_" + unitName
-		evidenceBase = base
-		parsed, perr := validatekeys.ParseEvidenceRecord(base, string(recordData), graph)
-		if perr != nil {
-			t.Fatal(perr)
-		}
-		evidenceSections = parsed
-	}
-	catalog := validatekeys.BuildCatalog(graph, validatekeys.CatalogInput{Unit: unitName, Rules: globalRules, EvidenceBase: evidenceBase, EvidenceSections: evidenceSections}, contract).Keys
+	catalog := validatekeys.BuildCatalog(graph, validatekeys.CatalogInput{Unit: unitName, Rules: globalRules}, contract).Keys
 	out, err := json.Marshal(struct {
 		Clauses         clauses.Set        `json:"rule_clauses,omitempty"`
 		SchemaVersion   int                `json:"schema_version"`

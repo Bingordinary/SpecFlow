@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/repopath"
 	"github.com/Bingordinary/SpecFlow/specflow/tooling/internal/specpaths"
@@ -20,31 +19,16 @@ func SpecContext(root, unit, layer string) (string, error) {
 	if layer != "candidate" && layer != "stable" {
 		return "", fmt.Errorf("invalid item spec layer %q", layer)
 	}
-	dir := "docs/specs/units/" + layer
-	paths := []string{filepath.Join(root, filepath.FromSlash(dir), "unit_"+unit+".md")}
-	record, err := specpaths.UnitEvidenceRecord(root, unit, layer)
+	path := filepath.Join(root, filepath.FromSlash("docs/specs/units/"+layer), "unit_"+unit+".md")
+	canonical, err := repopath.Canonical(root, path)
 	if err != nil {
 		return "", err
 	}
-	if record != nil {
-		paths = append(paths, filepath.Join(root, filepath.FromSlash(record.Path)))
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(canonical)))
+	if err != nil {
+		return "", err
 	}
-	var entries []string
-	for _, path := range paths {
-		canonical, err := repopath.Canonical(root, path)
-		if err != nil {
-			return "", err
-		}
-		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(canonical)))
-		if err != nil {
-			return "", err
-		}
-		// Use the declared own-spec name rather than a layer-specific path.
-		rel, err := filepath.Rel(filepath.Join(root, filepath.FromSlash(dir)), path)
-		if err != nil {
-			return "", err
-		}
-		entries = append(entries, filepath.ToSlash(rel)+"="+Digest([]byte(specpaths.NormalizeText(string(data)))))
-	}
-	return Digest([]byte(strings.Join(entries, "\n"))), nil
+	// Use the declared own-spec name rather than a layer-specific path.
+	entry := "unit_" + unit + ".md=" + Digest([]byte(specpaths.NormalizeText(string(data))))
+	return Digest([]byte(entry)), nil
 }

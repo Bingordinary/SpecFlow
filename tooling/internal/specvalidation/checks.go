@@ -237,41 +237,13 @@ func parseInlineRefList(value string) []string {
 }
 
 // ------------------------------------------------------------
-// Check 5: Evidence record
-// ------------------------------------------------------------
-func checkEvidenceRecord(repoRoot, unitName string) CheckResult {
-	record, err := specpaths.UnitEvidenceRecord(repoRoot, unitName, "candidate")
-	if err != nil {
-		return CheckResult{
-			Name:    "Evidence record",
-			Status:  Fail,
-			Details: err.Error(),
-		}
-	}
-
-	if record == nil {
-		return CheckResult{
-			Name:    "Evidence record",
-			Status:  Pass,
-			Details: "no evidence record (optional)",
-		}
-	}
-
-	return CheckResult{
-		Name:    "Evidence record",
-		Status:  Pass,
-		Details: fmt.Sprintf("evidence record: %s", record.Path),
-	}
-}
-
-// ------------------------------------------------------------
-// Check 6: Body layer-path check
+// Check 5: Body layer-path check
 // ------------------------------------------------------------
 //
 // Candidate-layer spec paths are invalid anywhere in the spec body:
 // the candidate layer is deleted on promote, so every such reference
 // breaks. Relative-form matches are restricted to spec file naming
-// (candidate/(evidence/)?(unit_|g_rule_|b_rule_)) so code paths like
+// (candidate/(unit_|g_rule_|b_rule_)) so code paths like
 // src/candidate/ are not misreported. Stable-layer paths are not
 // checked here: they are legal in structured fields (spec document
 // references must point to stable), which a string-level check
@@ -281,7 +253,7 @@ var (
 		"docs/specs/units/candidate/",
 		"docs/specs/rules/candidate/",
 	}
-	layerRelPattern = regexp.MustCompile(`candidate/(?:evidence/)?(?:unit_|g_rule_|b_rule_)[A-Za-z0-9_]+\.md`)
+	layerRelPattern = regexp.MustCompile(`candidate/(?:unit_|g_rule_|b_rule_)[A-Za-z0-9_]+\.md`)
 )
 
 // FindCandidateLayerPathRefs returns the candidate-layer spec path
@@ -327,22 +299,7 @@ func checkLayerPaths(repoRoot, unitName string) CheckResult {
 			Details: fmt.Sprintf("cannot read candidate spec: %v", err),
 		}
 	}
-	// body and in its evidence record have no post-promote target and are not
-	// Check 6 entirely, including its evidence record).
-
 	scanContent(fmt.Sprintf("docs/specs/units/candidate/unit_%s.md", unitName), string(data))
-
-	record, err := specpaths.UnitEvidenceRecord(repoRoot, unitName, "candidate")
-	if err != nil {
-		return CheckResult{Name: "Body layer-path check", Status: Fail, Details: err.Error()}
-	}
-	if record != nil {
-		recordData, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(record.Path)))
-		if err != nil {
-			return CheckResult{Name: "Body layer-path check", Status: Fail, Details: err.Error()}
-		}
-		scanContent(record.Path, string(recordData))
-	}
 
 	if len(hits) > 0 {
 		return CheckResult{
@@ -356,7 +313,7 @@ func checkLayerPaths(repoRoot, unitName string) CheckResult {
 }
 
 // ------------------------------------------------------------
-// Check 7: Region locatability
+// Check 6: Region locatability
 // ------------------------------------------------------------
 func checkRegionLocatability(repoRoot, unitName string) CheckResult {
 	path := specPath(repoRoot, unitName)

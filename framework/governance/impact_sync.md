@@ -8,7 +8,7 @@ It owns consumer discovery and fallback reason classification for affected units
 
 Run impact sync when:
 
-1. a stable unit's promise contract changes (a promise fingerprint change) and a current-layer consumer pinned the prior contract (a consumer declares the provider promise on its own promise's `depends_on`, which resolves to the current truth — Trigger 1 detects stale dependency evidence by promise contract content, not by a reference marker). Narrative, acceptance-item, test, and evidence-record changes do not change a promise fingerprint and do not reopen consumers.
+1. a stable unit's promise contract changes (a promise fingerprint change) and a current-layer consumer pinned the prior contract (a consumer declares the provider promise on its own promise's `depends_on`, which resolves to the current truth — Trigger 1 detects stale dependency evidence by promise contract content, not by a reference marker). Narrative, acceptance-item, and test changes do not change a promise fingerprint and do not reopen consumers.
 2. path ownership, object registration, or support-surface boundaries used by current truth change in a way that cannot be resolved from unit or rule frontmatter. (To detect: check whether git changes include structural path changes in `docs/specs/`, or whether a governance flow explicitly reports unresolved boundary change.)
 3. a governance flow cannot prove that downstream unit truth remains current.
 

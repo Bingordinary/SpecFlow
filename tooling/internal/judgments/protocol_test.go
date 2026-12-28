@@ -279,9 +279,9 @@ func TestProtocolExcludesMechanismUpdates(t *testing.T) {
 				"The merged entry's severity is the highest among its violated rules",
 				"A PASS with no reference means the check did not run",
 				"## Check 1 — Structural integrity",
-				"## Check 5 — Acceptance coverage & verifiability",
+				"## Check 4 — Acceptance coverage & verifiability",
 				"## Target-layer applicability",
-				"## Check 10 — Internal consistency",
+				"## Check 9 — Internal consistency",
 				"### Severity handling",
 				"never count toward `Result` or `Blocking promote`",
 				"never reject the synthesis at `gate-finalize`",
@@ -314,7 +314,7 @@ func TestProtocolExcludesMechanismUpdates(t *testing.T) {
 			},
 		},
 		{
-			// Unit validate's promise standard. Check 5h applies its
+			// Unit validate's promise standard. Check 4a/4b applies its
 			// granularity and contract-block rules; the promise-state and
 			// validation-command mechanics are non-judging.
 			document: "core/promise_model.md",
@@ -345,7 +345,6 @@ func TestProtocolExcludesMechanismUpdates(t *testing.T) {
 				"continue_discussion",
 				"### Spec-First Planning and Execution Lifecycle",
 				"Spec Impact Assessment",
-				"### Evidence Record Operations",
 				"Always use `specflowctl fork`",
 				"### 14.5 Association display",
 				"### 6.1 Rule Creation",
@@ -466,10 +465,10 @@ func protocolFingerprintSnapshot(t *testing.T, root string) map[string]string {
 		name   string
 		checks []string
 	}{
-		{"unit-validate-group:document", []string{"1", "10"}},
-		{"unit-validate-group:design", []string{"2", "3", "4"}},
-		{"unit-validate-group:acceptance", []string{"5"}},
-		{"unit-validate-group:external", []string{"6", "7", "8", "9"}},
+		{"unit-validate-group:document", []string{"1", "9"}},
+		{"unit-validate-group:design", []string{"2", "3"}},
+		{"unit-validate-group:acceptance", []string{"4"}},
+		{"unit-validate-group:external", []string{"5", "6", "7", "8"}},
 	}
 	for _, group := range groups {
 		fingerprint, err := UnitValidateGroupFingerprint(root, group.checks)
@@ -567,7 +566,6 @@ func TestProtocolMechanismEditsKeepFingerprints(t *testing.T) {
 		{"spec_writing_guide.md", "## Guide Scope"},
 		{"spec_writing_guide.md", "## Design Review Before Writeback"},
 		{"spec_writing_guide.md", "### Spec-First Planning and Execution Lifecycle"},
-		{"spec_writing_guide.md", "### Evidence Record Operations"},
 		{"spec_writing_guide.md", "### 14.5 Association display"},
 		{"spec_writing_guide.md", "#### Example"},
 		{"core/promise_model.md", "## Promise state record"},
@@ -803,12 +801,12 @@ func TestProtocolPresentationSectionsDoNotMoveFingerprints(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	validateBefore, err := UnitValidateGroupFingerprint(root, []string{"1", "10"})
+	validateBefore, err := UnitValidateGroupFingerprint(root, []string{"1", "9"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	appendUnderHeading("unit_validate_checklist.md", "## Present Findings", "Presentation wording changed: decision group becomes individual group.")
-	validateAfter, err := UnitValidateGroupFingerprint(root, []string{"1", "10"})
+	validateAfter, err := UnitValidateGroupFingerprint(root, []string{"1", "9"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -816,7 +814,7 @@ func TestProtocolPresentationSectionsDoNotMoveFingerprints(t *testing.T) {
 		t.Fatal("a Present Findings presentation edit must not move the validate standard fingerprint")
 	}
 	appendUnderHeading("unit_validate_checklist.md", "### Severity handling", "A new grading rule.")
-	validateRuleChanged, err := UnitValidateGroupFingerprint(root, []string{"1", "10"})
+	validateRuleChanged, err := UnitValidateGroupFingerprint(root, []string{"1", "9"})
 	if err != nil {
 		t.Fatal(err)
 	}

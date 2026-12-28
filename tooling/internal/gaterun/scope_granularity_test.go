@@ -387,7 +387,7 @@ func TestDeltaNarrativeOnlyEditRerunsContradictionCluster(t *testing.T) {
 	}
 }
 
-func TestDeltaSpecStructureChangeRerunsEvidenceStructureObjects(t *testing.T) {
+func TestDeltaSpecStructureChangeRerunsSpecStructureObjects(t *testing.T) {
 	repoRoot := writeEvidenceScopeRepo(t)
 	writeEvidenceScopeBaseline(t, repoRoot)
 
@@ -402,7 +402,7 @@ func TestDeltaSpecStructureChangeRerunsEvidenceStructureObjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"evidence:unit_auth:structure", "evidence:unit_auth:consistency", "global:graph"} {
+	for _, id := range []string{"global:graph"} {
 		if !containsRerunObject(run, id) {
 			t.Fatalf("%s must re-run after a spec structural change; rerun=%v", id, run.RerunObjects)
 		}

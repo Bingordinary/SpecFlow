@@ -29,10 +29,10 @@ func TestContractGroups(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{
-		"document":   "1,10",
-		"design":     "2,3,4",
-		"acceptance": "5",
-		"external":   "6,7,8,9",
+		"document":   "1,9",
+		"design":     "2,3",
+		"acceptance": "4",
+		"external":   "5,6,7,8",
 	}
 	got := map[string]string{}
 	for _, group := range contract.Groups {
@@ -176,7 +176,7 @@ func TestBuildCatalogFromContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog := BuildCatalog(g, CatalogInput{Unit: "auth", Rules: []string{"g_rule_global"}, EvidenceBase: "unit_auth"}, contract)
+	catalog := BuildCatalog(g, CatalogInput{Unit: "auth", Rules: []string{"g_rule_global"}}, contract)
 	byID := map[string]Key{}
 	for _, key := range catalog.Keys {
 		byID[key.ID] = key
@@ -187,7 +187,6 @@ func TestBuildCatalogFromContract(t *testing.T) {
 		"promise:auth.login_api:coverage",
 		"rule:b_rule_x:section:Authentication model",
 		"rule:g_rule_global:section:Authentication model",
-		"rule:g_rule_global:evidence",
 		"global:rule-interactions",
 		"global:surface-associations",
 	} {
@@ -207,7 +206,7 @@ func TestBuildCatalogFromContract(t *testing.T) {
 // TestContractReadmeKinds pins the vocabulary the generic engine supports.
 // A new kind or read is a deliberate engine change, not a checklist edit.
 func TestContractReadmeKinds(t *testing.T) {
-	if len(validKinds) != 10 || len(validReads) != 26 {
+	if len(validKinds) != 8 || len(validReads) != 23 {
 		t.Fatalf("selector vocabulary changed: kinds=%d reads=%d — update the contract documentation and this test deliberately", len(validKinds), len(validReads))
 	}
 }

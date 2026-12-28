@@ -105,9 +105,9 @@ const (
 	LensAlignment = "alignment"
 
 	// ConsistencyCheck is the unit validate check key of the internal
-	// consistency check (Check 10): read the unit spec and report
+	// consistency check (Check 9): read the unit spec and report
 	// cross-section contradictions.
-	ConsistencyCheck = "10"
+	ConsistencyCheck = "9"
 
 	// CrossKey is the reserved check key of the cross-check.
 	CrossKey = "cross"
@@ -365,14 +365,14 @@ type JudgmentBaseline struct {
 	ValidateObjects []validatekeys.Key `json:"validate_objects,omitempty"`
 	// ReadDigests records the content identity (RegionCID of the normalized
 	// region text) of each named structural read ref — section, acceptance
-	// item, promise, and evidence-record section — at the time the baseline
-	// was judged. The delta planner compares current identities against this
-	// map to decide which objects re-run. A ref absent from the map (or from
-	// current content) is treated as changed (fail closed).
+	// item, and promise — at the time the baseline was judged. The delta
+	// planner compares current identities against this map to decide which
+	// objects re-run. A ref absent from the map (or from current content) is
+	// treated as changed (fail closed).
 	ReadDigests map[string]string `json:"read_digests,omitempty"`
 	// FilePresence records whether every declared `affects.files` path and
 	// every cited `affects.evidence_files` path existed when the baseline was
-	// judged. Check 6 and Check 9 read file existence, so an add/remove must
+	// judged. Check 5 and Check 8 read file existence, so an add/remove must
 	// invalidate their objects even when the unit spec itself did not move.
 	FilePresence    map[string]bool `json:"file_presence,omitempty"`
 	SynthesisDigest string          `json:"synthesis_digest"`
@@ -832,11 +832,10 @@ func (d *Derivation) appendRunInputs(run *Run, inputs []string) ([]string, error
 				// undeclarable) by each consumer.
 				canonical = ref
 			} else if ref, ok := specpaths.LogicalUnitRefForPath(repoRoot, canonical); ok {
-				// A unit spec or evidence record is carried by its logical
-				// reference for the same reason: the recorded evidence must
-				// survive the file's layer move (a promote), or the run's
-				// own recorded pins would dangle against a path the move
-				// retired.
+				// A unit spec is carried by its logical reference for the
+				// same reason: the recorded evidence must survive the file's
+				// layer move (a promote), or the run's own recorded pins
+				// would dangle against a path the move retired.
 				canonical = ref
 			}
 		}
@@ -860,7 +859,7 @@ func (d *Derivation) appendRunInputs(run *Run, inputs []string) ([]string, error
 				// run: a whole accepted round discarded where a rejected
 				// input costs one command, and extend cannot remove the
 				// entry once it is in the snapshot.
-				return nil, fmt.Errorf("input %q resolves to no file — units and rules resolve current-layer (candidate first, stable fallback); a unit evidence reference is spelled unit:{name}:evidence", canonical)
+				return nil, fmt.Errorf("input %q resolves to no file — units and rules resolve current-layer (candidate first, stable fallback)", canonical)
 			}
 			run.Refs = append(run.Refs, entry)
 			continue
@@ -1328,13 +1327,6 @@ func (d *Derivation) resolveRun(gate, targetKind, targetName, target, mode strin
 		Surfaces:      surfaces,
 	}
 	run.OwnSpecFiles = []string{mainSpecRef(run)}
-	if targetKind == TargetKindUnit {
-		evidenceFiles, err := unitEvidenceRecordPath(repoRoot, targetName, target)
-		if err != nil {
-			return nil, err
-		}
-		run.OwnSpecFiles = append(run.OwnSpecFiles, evidenceFiles...)
-	}
 	// Mark the formal rule references before supplemental inputs join the run.
 	if gate == GateVerify {
 		if err := d.addReviewInputs(run); err != nil {
@@ -1370,33 +1362,9 @@ func (d *Derivation) resolveRun(gate, targetKind, targetName, target, mode strin
 		if err != nil {
 			return nil, fmt.Errorf("list global rules: %w", err)
 		}
-		var evidenceBase string
-		var evidenceSections []validatekeys.EvidenceSection
-		for _, path := range run.OwnSpecFiles {
-			clean := filepath.ToSlash(path)
-			if !strings.Contains(clean, "/evidence/") {
-				continue
-			}
-			base := strings.TrimSuffix(filepath.Base(clean), ".md")
-			if base == "" {
-				continue
-			}
-			evidenceBase = base
-			data, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(path)))
-			if err != nil {
-				return nil, fmt.Errorf("read evidence record %s: %w", path, err)
-			}
-			sections, err := validatekeys.ParseEvidenceRecord(base, string(data), graph)
-			if err != nil {
-				return nil, fmt.Errorf("evidence record: %w", err)
-			}
-			evidenceSections = sections
-		}
 		catalog := validatekeys.BuildCatalog(graph, validatekeys.CatalogInput{
-			Unit:             targetName,
-			Rules:            ruleIDs,
-			EvidenceBase:     evidenceBase,
-			EvidenceSections: evidenceSections,
+			Unit:  targetName,
+			Rules: ruleIDs,
 		}, contract)
 		run.ValidateObjects = catalog.Keys
 	}
@@ -2040,8 +2008,8 @@ func (d *Derivation) derive(gate, targetKind, targetName, target string) ([]Ref,
 
 // providerPromisePins maps each provider unit named by content's promise
 // depends_on edges to the consumed promise contracts and their fingerprints in
-// the run's target promise scope. Provider evidence records are not pinned:
-// they are explanatory support truth, not contract.
+// the run's target promise scope. Provider narrative and acceptance items are
+// not pinned: only the consumed promise contracts govern the dependency.
 func providerPromisePins(repoRoot, content, target, self string) (map[string][]SnapshotPromisePin, error) {
 	deps := specvalidation.PromiseDependencyIDs(content)
 	if len(deps) == 0 {
@@ -2120,15 +2088,15 @@ func comparisonRef(repoRoot, rel string) Ref {
 }
 
 // deriveUnitValidate resolves a validate unit run's inputs: the unit's own
-// spec files in the target layer, the provider units named by its promises'
+// main spec in the target layer, the provider units named by its promises'
 // depends_on edges (current layer for a candidate, stable layer for a stable
 // confirmation), and the bound and global rules. A candidate validate also
 // adds the provider's published stable main spec as comparison evidence when
 // the provider has a candidate; that copy is read-only evidence, not a
 // dependency pin. affects.files are verify inputs and never join this
 // surface. Cross-unit edges are one-way: a unit reads the providers it
-// declares, never unrelated peers — Check 7 reads only the declared
-// dependencies' promises, and Check 9 is the mechanical `specflowctl surfaces`
+// declares, never unrelated peers — Check 6 reads only the declared
+// dependencies' promises, and Check 8 is the mechanical `specflowctl surfaces`
 // audit, which reads the repository directly and needs no peer spec read refs.
 func deriveUnitValidate(repoRoot, unitName, target string) ([]Ref, error) {
 	unitMain := targetLayerSpecRef(TargetKindUnit, unitName, target)
@@ -2138,13 +2106,6 @@ func deriveUnitValidate(repoRoot, unitName, target string) ([]Ref, error) {
 	}
 	var refs []Ref
 	refs = append(refs, physicalRef(repoRoot, unitMain, SourceDerived))
-	evidenceFiles, err := unitEvidenceRecordPath(repoRoot, unitName, target)
-	if err != nil {
-		return nil, err
-	}
-	for _, evidenceFile := range evidenceFiles {
-		refs = append(refs, physicalRef(repoRoot, evidenceFile, SourceDerived))
-	}
 	providerPins, err := providerPromisePins(repoRoot, content, target, unitName)
 	if err != nil {
 		return nil, err
@@ -2163,7 +2124,7 @@ func deriveUnitValidate(repoRoot, unitName, target string) ([]Ref, error) {
 		// stable main spec as read-only comparison evidence. It is not a
 		// promise dependency pin: the current-layer contract pin above stays
 		// the dependency, and a provider narrative edit must not drift the
-		// consumer. See framework/unit_validate_checklist.md Check 7.
+		// consumer. See framework/unit_validate_checklist.md Check 6.
 		if target != TargetStable && fileExists(filepath.Join(repoRoot, filepath.FromSlash(specpaths.CandidateUnitSpecFileRef(provider)))) {
 			stable := specpaths.StableUnitSpecFileRef(provider)
 			if fileExists(filepath.Join(repoRoot, filepath.FromSlash(stable))) {
@@ -2208,7 +2169,7 @@ func specAffectsRefs(repoRoot string, paths []string) ([]Ref, error) {
 }
 
 // deriveUnitCodeGate resolves a verify unit run's inputs: the unit's
-// own spec files in the target layer plus the declared code surface
+// own main spec in the target layer plus the declared code surface
 // (implementation_surface directories expanded to their repository-content
 // files + affects.files). It fails closed before any run state is written on
 // an unresolvable declared surface. The promise-model checks already guarantee
@@ -2223,13 +2184,6 @@ func (d *Derivation) deriveUnitCodeGate(unitName, target string) ([]Ref, []Surfa
 	}
 	var refs []Ref
 	refs = append(refs, physicalRef(repoRoot, unitMain, SourceDerived))
-	evidenceFiles, err := unitEvidenceRecordPath(repoRoot, unitName, target)
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, evidenceFile := range evidenceFiles {
-		refs = append(refs, physicalRef(repoRoot, evidenceFile, SourceDerived))
-	}
 	providerPins, err := providerPromisePins(repoRoot, content, target, unitName)
 	if err != nil {
 		return nil, nil, err
@@ -2408,19 +2362,6 @@ func (d *Derivation) resolveSurface(surface Surface) (Surface, error) {
 	return surface, nil
 }
 
-// unitEvidenceRecordPath lists the unit's evidence record in one layer: a
-// one-element slice when the record exists, nil when it does not.
-func unitEvidenceRecordPath(repoRoot, unitName, layer string) ([]string, error) {
-	record, err := specpaths.UnitEvidenceRecord(repoRoot, unitName, layer)
-	if err != nil {
-		return nil, err
-	}
-	if record == nil {
-		return nil, nil
-	}
-	return []string{record.Path}, nil
-}
-
 // ------------------------------------------------------------
 // Entry construction and refresh
 // ------------------------------------------------------------
@@ -2435,17 +2376,6 @@ func physicalRef(repoRoot, rel, source string) Ref {
 		ref.Hash = hash
 	}
 	return ref
-}
-
-// logicalEvidenceRef maps the own evidence-record path to the logical
-// reference form the cache records for it. The main spec has no logical
-// self-reference and returns "".
-func logicalEvidenceRef(run *Run, path string) string {
-	clean := filepath.ToSlash(path)
-	if !strings.Contains(clean, "/evidence/") {
-		return ""
-	}
-	return "unit:" + run.TargetName + ":evidence"
 }
 
 func logicalUnitRef(repoRoot, unitName, source string) Ref {
@@ -2546,11 +2476,7 @@ func (ref Ref) ResolvedPathAt(repoRoot string) string {
 func resolveLogical(repoRoot, ref string) string {
 	var abs string
 	if rest, found := strings.CutPrefix(ref, "unit:"); found {
-		if unit, isEvidence := strings.CutSuffix(rest, ":evidence"); isEvidence {
-			abs = specpaths.ResolveEvidenceRecord(repoRoot, unit)
-		} else {
-			abs = specpaths.ResolveUnitFile(repoRoot, rest)
-		}
+		abs = specpaths.ResolveUnitFile(repoRoot, rest)
 	} else if rest, found := strings.CutPrefix(ref, "rule:"); found {
 		abs = specpaths.ResolveRuleFile(repoRoot, rest)
 	}

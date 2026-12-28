@@ -107,7 +107,6 @@ func TestOpenDerivesUnitValidateSurface(t *testing.T) {
 	extra := "    affects:\n      files:\n        - docs/notes.md\n"
 	writeUnit(t, repoRoot, "candidate", "auth", "dep", "b_rule_x", "src", extra)
 	writeUnit(t, repoRoot, "candidate", "dep", "none", "none", "src", "")
-	writeFile(t, repoRoot, "docs/specs/units/candidate/evidence/unit_dep.md", "---\nunit: dep\n---\n\n# Evidence\n\n## Dep behavior\n\nKeys:\n  - item:dep.core\n\nObserved dep behavior.\n")
 	writeRule(t, repoRoot, "candidate", "b_rule_x")
 	writeRule(t, repoRoot, "candidate", "g_rule_repo")
 	writeRule(t, repoRoot, "stable", "g_rule_repo")
@@ -983,10 +982,10 @@ func TestOpenLogicalInputRef(t *testing.T) {
 func TestOpenRejectsUnresolvedLogicalInputRef(t *testing.T) {
 	repoRoot := newValidateRepo(t)
 	writeUnit(t, repoRoot, "candidate", "auth", "none", "none", "src", "")
-	writeFile(t, repoRoot, "docs/specs/units/candidate/evidence/unit_auth.md", "---\nunit: auth\n---\n\n# Evidence\n\n## auth.core — observed\n\nKeys:\n  - item:auth.core\n\nclaim details\n")
+	writeUnit(t, repoRoot, "candidate", "dep", "none", "none", "src", "")
 
 	for _, ref := range []string{
-		"unit:auth:evidence.md", // evidence ref spelled with its .md suffix
+		"unit:dep.md", // logical ref spelled with its .md suffix
 		"unit:missing",
 		"rule:g_rule_missing",
 	} {
@@ -994,8 +993,8 @@ func TestOpenRejectsUnresolvedLogicalInputRef(t *testing.T) {
 			t.Fatalf("expected logical input %q to be rejected at plan time, got %v", ref, err)
 		}
 	}
-	if _, err := open(t, repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, []string{"unit:auth:evidence"}, time.Now()); err != nil {
-		t.Fatalf("expected the correctly spelled evidence ref to plan, got %v", err)
+	if _, err := open(t, repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, []string{"unit:dep"}, time.Now()); err != nil {
+		t.Fatalf("expected the correctly spelled logical ref to plan, got %v", err)
 	}
 	entries, err := os.ReadDir(filepath.Join(repoRoot, "meta", "gate_runs"))
 	if err != nil && !os.IsNotExist(err) {

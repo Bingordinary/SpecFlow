@@ -125,15 +125,14 @@ var grFrameworkFixtureSections = map[string][]struct {
 		{2, "Target-layer applicability"},
 		{2, "Execution Rules"},
 		{2, "Check 1 — Structural integrity"},
-		{2, "Check 2 — Design soundness"},
-		{2, "Check 3 — Scope integrity"},
-		{2, "Check 4 — Evidence-driven vs design-driven consistency"},
-		{2, "Check 5 — Acceptance coverage & verifiability"},
-		{2, "Check 6 — Affects-source validity"},
-		{2, "Check 7 — Cross-unit consistency"},
-		{2, "Check 8 — Constraint alignment"},
-		{2, "Check 9 — File associations (mechanical)"},
-		{2, "Check 10 — Clarity"},
+		{2, "Check 2 — Design executability"},
+		{2, "Check 3 — Scope consistency"},
+		{2, "Check 4 — Acceptance coverage & verifiability"},
+		{2, "Check 5 — Affects-source validity"},
+		{2, "Check 6 — Cross-unit consistency"},
+		{2, "Check 7 — Constraint alignment"},
+		{2, "Check 8 — File associations (mechanical)"},
+		{2, "Check 9 — Internal consistency"},
 		{3, "Severity handling"},
 	},
 	"rule_validate_checklist.md": {
@@ -532,16 +531,15 @@ func grFinalizeOK(t *testing.T, repoRoot, runID string, args ...string) string {
 }
 
 var grCheckNames = map[string]string{
-	"1":  "Structural integrity",
-	"2":  "Design soundness",
-	"3":  "Scope integrity",
-	"4":  "Evidence-driven vs design-driven consistency",
-	"5":  "Acceptance coverage & correctness",
-	"6":  "Affects-source validity",
-	"7":  "Cross-unit consistency",
-	"8":  "Constraint alignment",
-	"9":  "File associations & shared agreements",
-	"10": "Clarity",
+	"1": "Structural integrity",
+	"2": "Design executability",
+	"3": "Scope consistency",
+	"4": "Acceptance coverage & verifiability",
+	"5": "Affects-source validity",
+	"6": "Cross-unit consistency",
+	"7": "Constraint alignment",
+	"8": "File associations (mechanical)",
+	"9": "Internal consistency",
 }
 
 // grValidateReport builds a validate session report: PASS verdicts for the
@@ -551,8 +549,8 @@ func grValidateReport(checks []string, scopes map[string][]string) string {
 	var b strings.Builder
 	for _, c := range checks {
 		fmt.Fprintf(&b, "%s. %s: PASS — checked\n", c, grCheckNames[c])
-		if c == "5" {
-			for _, subcheck := range []string{"5a", "5b", "5e", "5h"} {
+		if c == "4" {
+			for _, subcheck := range []string{"4a", "4b", "4e"} {
 				fmt.Fprintf(&b, "  %s. Required acceptance sub-check: PASS — checked\n", subcheck)
 			}
 		}
@@ -566,27 +564,9 @@ func grValidateReport(checks []string, scopes map[string][]string) string {
 	return b.String()
 }
 
-// grDependenciesReport builds a dependency-group validate report. Check 9
-// (file associations) joined the group; when the caller provides no legacy
-// scope line for it, check 7's line is reused — scope lines are inert
-// fixtures now (reports carry no dependency declarations) and these tests
-// exercise the gate mechanics.
+// grDependenciesReport builds an external-group validate report.
 func grDependenciesReport(scopes map[string][]string) string {
-	if _, ok := scopes["9"]; !ok {
-		if lines, ok := scopes["7"]; ok {
-			scopes["9"] = lines
-		} else if lines, ok := scopes["8"]; ok {
-			scopes["9"] = lines
-		}
-	}
-	if _, ok := scopes["6"]; !ok {
-		if lines, ok := scopes["8"]; ok {
-			scopes["6"] = lines
-		} else if lines, ok := scopes["7"]; ok {
-			scopes["6"] = lines
-		}
-	}
-	return grValidateReport([]string{"6", "7", "8", "9"}, scopes)
+	return grValidateReport([]string{"5", "6", "7", "8"}, scopes)
 }
 
 // grCrossReport builds a cross-check session report.
@@ -769,7 +749,7 @@ func grBaselineLines(t *testing.T, repoRoot, runID, sessionID string) string {
 
 // grSubmitValidateSessions submits the four-group validate plan for a spec.
 // extraScopes are appended to the document session's check-1 scope lines
-// (e.g. evidence-record declarations).
+// (e.g. narrative section references).
 func grSubmitValidateSessions(t *testing.T, repoRoot, runID, specPath string, extraScopes ...string) {
 	t.Helper()
 	desc := specPath + ": Description"
@@ -779,13 +759,13 @@ func grSubmitValidateSessions(t *testing.T, repoRoot, runID, specPath string, ex
 		"1":                      append([]string{front, desc}, extraScopes...),
 		gaterun.ConsistencyCheck: {specPath + ": all"},
 	})+grBaselineLines(t, repoRoot, runID, "document"))
-	grSubmitOK(t, repoRoot, runID, "design", grValidateReport([]string{"2", "3", "4"}, map[string][]string{
+	grSubmitOK(t, repoRoot, runID, "design", grValidateReport([]string{"2", "3"}, map[string][]string{
 		"2": {desc},
 		"3": {accept},
 		"4": {desc},
 	})+grBaselineLines(t, repoRoot, runID, "design"))
-	grSubmitOK(t, repoRoot, runID, "acceptance", grValidateReport([]string{"5"}, map[string][]string{
-		"5": {accept},
+	grSubmitOK(t, repoRoot, runID, "acceptance", grValidateReport([]string{"4"}, map[string][]string{
+		"4": {accept},
 	})+grBaselineLines(t, repoRoot, runID, "acceptance"))
 	grSubmitOK(t, repoRoot, runID, "external", grDependenciesReport(map[string][]string{
 		"6": {accept},
@@ -820,13 +800,13 @@ func grSubmitPlannedValidateSessions(t *testing.T, repoRoot, runID, specPath str
 			"1":                      {front, desc},
 			gaterun.ConsistencyCheck: {specPath + ": all"},
 		}),
-		"design": grValidateReport([]string{"2", "3", "4"}, map[string][]string{
+		"design": grValidateReport([]string{"2", "3"}, map[string][]string{
 			"2": {desc},
 			"3": {accept},
 			"4": {desc},
 		}),
-		"acceptance": grValidateReport([]string{"5"}, map[string][]string{
-			"5": {accept},
+		"acceptance": grValidateReport([]string{"4"}, map[string][]string{
+			"4": {accept},
 		}),
 		"external": grDependenciesReport(map[string][]string{
 			"6": {accept},
@@ -938,14 +918,14 @@ func TestGatePlanValidateUnitPlan(t *testing.T) {
 	if got := strings.Join(coverageKeysOf(run), ","); got != strings.Join(wantIDs, ",") {
 		t.Fatalf("expected coverage keys %v, got %s", wantIDs, got)
 	}
-	if got := strings.Join(run.ReportKeys(*run.CoverageByKey("document")), ","); got != "1,10" {
-		t.Fatalf("expected document checks 1,10, got %s", got)
+	if got := strings.Join(run.ReportKeys(*run.CoverageByKey("document")), ","); got != "1,9" {
+		t.Fatalf("expected document checks 1,9, got %s", got)
 	}
 	document, err := grBuildSessionSpec(repoRoot, run, []string{"document"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(document.CheckKeys, ",") != "1,10" {
+	if strings.Join(document.CheckKeys, ",") != "1,9" {
 		t.Fatalf("the document session must own checks 1 and 10, got %+v", document)
 	}
 	if run.CoverageByKey("cross") != nil {
@@ -957,7 +937,7 @@ func TestGatePlanValidateUnitPlan(t *testing.T) {
 }
 
 // TestValidateClarityGroupIsNormalCheck pins D8: the clarity group is a single
-// normal checks session that owns check 10 with check 1, reads the unit spec,
+// normal checks session that owns checks 1 and 9, reads the unit spec,
 // and obeys the standard verdict/finding contract (a FAIL needs a P0/P1
 // finding).
 func TestValidateClarityGroupIsNormalCheck(t *testing.T) {
@@ -968,18 +948,18 @@ func TestValidateClarityGroupIsNormalCheck(t *testing.T) {
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
 
 	spec := grRunSpec(t, repoRoot, runID, "document")
-	if strings.Join(spec.CheckKeys, ",") != "1,10" {
-		t.Fatalf("document session checks = %v, want 1,10", spec.CheckKeys)
+	if strings.Join(spec.CheckKeys, ",") != "1,9" {
+		t.Fatalf("document session checks = %v, want 1,9", spec.CheckKeys)
 	}
 	if !grContainsString(spec.ReadRefs, main) {
 		t.Fatalf("document session must read the unit main spec, got %v", spec.ReadRefs)
 	}
 
-	noFinding := "1. Structural integrity: PASS — checked\n10. Internal consistency: FAIL — ambiguous\n\ncheck-1: " + main + ": all\ncheck-10: " + main + ": Description\n"
+	noFinding := "1. Structural integrity: PASS — checked\n9. Internal consistency: FAIL — ambiguous\n\ncheck-1: " + main + ": all\ncheck-9: " + main + ": Description\n"
 	if _, err := grSubmit(t, repoRoot, runID, "document", noFinding); err == nil || !strings.Contains(err.Error(), "requires at least one P0/P1 finding") {
 		t.Fatalf("expected a clarity FAIL without a finding to be rejected, got %v", err)
 	}
-	withFinding := "1. Structural integrity: PASS — checked\n10. Internal consistency: FAIL — ambiguous\n\n[P1] clarity — the spec is ambiguous (actionable)\nFinding affects: " + grRunFindingID(runID, "document", 1) + " = 10\n\ncheck-1: " + main + ": all\ncheck-10: " + main + ": Description\n"
+	withFinding := "1. Structural integrity: PASS — checked\n9. Internal consistency: FAIL — ambiguous\n\n[P1] clarity — the spec is ambiguous (actionable)\nFinding affects: " + grRunFindingID(runID, "document", 1) + " = 9\n\ncheck-1: " + main + ": all\ncheck-9: " + main + ": Description\n"
 	grSubmitOK(t, repoRoot, runID, "document", withFinding)
 }
 
@@ -1220,11 +1200,11 @@ func TestGateRunValidateGroupStandardMoveRerunsOnlyThatGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := "## Check 5 — Acceptance coverage & verifiability\n\nFixture."
+	old := "## Check 4 — Acceptance coverage & verifiability\n\nFixture."
 	if !strings.Contains(string(data), old) {
-		t.Fatalf("fixture checklist has no Check 5 section:\n%s", data)
+		t.Fatalf("fixture checklist has no Check 4 section:\n%s", data)
 	}
-	edited := strings.Replace(string(data), old, "## Check 5 — Acceptance coverage & verifiability\n\nFixture edited.", 1)
+	edited := strings.Replace(string(data), old, "## Check 4 — Acceptance coverage & verifiability\n\nFixture edited.", 1)
 	if err := os.WriteFile(docPath, []byte(edited), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -1257,14 +1237,14 @@ func TestGateRunValidateGroupStandardMoveRerunsOnlyThatGroup(t *testing.T) {
 	if got := strings.Join(groups, ","); got != "acceptance" {
 		t.Fatalf("coverage = %s, want acceptance", got)
 	}
-	for _, key := range []string{"1", "2", "3", "4", "6", "7", "8", "9", gaterun.ConsistencyCheck} {
+	for _, key := range []string{"1", "2", "3", "5", "6", "7", "8", gaterun.ConsistencyCheck} {
 		if !stringInList(run.CarriedKeys, key) {
 			t.Fatalf("check %s must carry under the unchanged group standards, carried=%v", key, run.CarriedKeys)
 		}
 	}
 
 	acceptKey := "docs/specs/units/candidate/unit_auth.md: Acceptance Items"
-	grSubmitOK(t, repoRoot, deltaID, "acceptance", grValidateReport([]string{"5"}, map[string][]string{"5": {acceptKey}}))
+	grSubmitOK(t, repoRoot, deltaID, "acceptance", grValidateReport([]string{"4"}, map[string][]string{"4": {acceptKey}}))
 	out := grFinalizeOK(t, repoRoot, deltaID)
 	if !strings.Contains(out, "Self-check: FRESH") {
 		t.Fatalf("delta finalize self-check failed:\n%s", out)
@@ -1512,11 +1492,11 @@ func TestGateRunRecordsWholeFileEvidence(t *testing.T) {
 		"3": {main + ": all"},
 		"6": {main + ": all"},
 	}))
-	grSubmitOK(t, repoRoot, runID, "design", grValidateReport([]string{"2", "3", "4"}, map[string][]string{
+	grSubmitOK(t, repoRoot, runID, "design", grValidateReport([]string{"2", "3"}, map[string][]string{
 		"2": {main + ": all"},
 		"4": {main + ": all"},
 	}))
-	grSubmitOK(t, repoRoot, runID, "acceptance", grValidateReport([]string{"5"}, map[string][]string{"5": {main + ": all"}}))
+	grSubmitOK(t, repoRoot, runID, "acceptance", grValidateReport([]string{"4"}, map[string][]string{"4": {main + ": all"}}))
 	grSubmitOK(t, repoRoot, runID, "external", grDependenciesReport(map[string][]string{
 		"7": {main + ": all"},
 		"8": {main + ": all"},
@@ -1593,12 +1573,12 @@ func TestGateRunLogicalReference(t *testing.T) {
 		"3": {main + ": Acceptance Items"},
 		"6": {main + ": Acceptance Items"},
 	}))
-	grSubmitOK(t, repoRoot, runID, "design", grValidateReport([]string{"2", "3", "4"}, map[string][]string{
+	grSubmitOK(t, repoRoot, runID, "design", grValidateReport([]string{"2", "3"}, map[string][]string{
 		"2": {main + ": Description"},
 		"4": {main + ": Description"},
 	}))
-	grSubmitOK(t, repoRoot, runID, "acceptance", grValidateReport([]string{"5"}, map[string][]string{
-		"5": {main + ": Acceptance Items"},
+	grSubmitOK(t, repoRoot, runID, "acceptance", grValidateReport([]string{"4"}, map[string][]string{
+		"4": {main + ": Acceptance Items"},
 	}))
 	grSubmitOK(t, repoRoot, runID, "external", grDependenciesReport(map[string][]string{
 		"7": {"unit:auth: Acceptance Items"},
@@ -1653,12 +1633,12 @@ func TestGateRunGlobalRuleUsesCurrentLayer(t *testing.T) {
 		"3": {main + ": Acceptance Items"},
 		"6": {main + ": Acceptance Items"},
 	}))
-	grSubmitOK(t, repoRoot, runID, "design", grValidateReport([]string{"2", "3", "4"}, map[string][]string{
+	grSubmitOK(t, repoRoot, runID, "design", grValidateReport([]string{"2", "3"}, map[string][]string{
 		"2": {main + ": Description"},
 		"4": {main + ": Description"},
 	}))
-	grSubmitOK(t, repoRoot, runID, "acceptance", grValidateReport([]string{"5"}, map[string][]string{
-		"5": {main + ": Acceptance Items"},
+	grSubmitOK(t, repoRoot, runID, "acceptance", grValidateReport([]string{"4"}, map[string][]string{
+		"4": {main + ": Acceptance Items"},
 	}))
 	grSubmitOK(t, repoRoot, runID, "external", grDependenciesReport(map[string][]string{
 		"7": {main + ": frontmatter"},
@@ -1738,12 +1718,12 @@ func TestGateRunGlobalRuleWithBoundRuleStaysFresh(t *testing.T) {
 		"3": {main + ": Acceptance Items"},
 		"6": {main + ": Acceptance Items"},
 	}))
-	grSubmitOK(t, repoRoot, runID, "design", grValidateReport([]string{"2", "3", "4"}, map[string][]string{
+	grSubmitOK(t, repoRoot, runID, "design", grValidateReport([]string{"2", "3"}, map[string][]string{
 		"2": {main + ": Description"},
 		"4": {main + ": Description"},
 	}))
-	grSubmitOK(t, repoRoot, runID, "acceptance", grValidateReport([]string{"5"}, map[string][]string{
-		"5": {main + ": Acceptance Items"},
+	grSubmitOK(t, repoRoot, runID, "acceptance", grValidateReport([]string{"4"}, map[string][]string{
+		"4": {main + ": Acceptance Items"},
 	}))
 	grSubmitOK(t, repoRoot, runID, "external", grDependenciesReport(map[string][]string{
 		"7": {main + ": frontmatter"},
@@ -1802,12 +1782,12 @@ func TestGateRunValidateExtendedRuleStaysFresh(t *testing.T) {
 		"3": {main + ": Acceptance Items"},
 		"6": {main + ": Acceptance Items"},
 	}))
-	grSubmitOK(t, repoRoot, runID, "design", grValidateReport([]string{"2", "3", "4"}, map[string][]string{
+	grSubmitOK(t, repoRoot, runID, "design", grValidateReport([]string{"2", "3"}, map[string][]string{
 		"2": {main + ": Description"},
 		"4": {main + ": Description"},
 	}))
-	grSubmitOK(t, repoRoot, runID, "acceptance", grValidateReport([]string{"5"}, map[string][]string{
-		"5": {main + ": Acceptance Items"},
+	grSubmitOK(t, repoRoot, runID, "acceptance", grValidateReport([]string{"4"}, map[string][]string{
+		"4": {main + ": Acceptance Items"},
 	}))
 	grSubmitOK(t, repoRoot, runID, "external", grDependenciesReport(map[string][]string{
 		"7": {main + ": frontmatter"},
@@ -2080,7 +2060,7 @@ func TestGateFindingsRequireResolutionLabel(t *testing.T) {
 	main := "docs/specs/units/candidate/unit_auth.md"
 
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
-	noLabel := "2. Design soundness: FAIL — contradiction\n3. Scope integrity: PASS — checked\n4. Evidence-driven vs design-driven consistency: PASS — ok\n\n[P1] design — contradiction\n\ncheck-2: " + main + ": Description\ncheck-4: " + main + ": Description\n"
+	noLabel := "2. Design executability: FAIL — contradiction\n3. Scope consistency: PASS — checked\n\n[P1] design — contradiction\n\ncheck-2: " + main + ": Description\ncheck-4: " + main + ": Description\n"
 	if _, err := grSubmit(t, repoRoot, runID, "design", noLabel); err == nil || !strings.Contains(err.Error(), "carries no resolution label") {
 		t.Fatalf("expected the missing-label rejection, got %v", err)
 	}
@@ -2099,11 +2079,11 @@ func TestGateFindingsRequireDetailBlock(t *testing.T) {
 	grWriteSpec(t, repoRoot, "auth")
 	main := "docs/specs/units/candidate/unit_auth.md"
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
-	base := "2. Design soundness: FAIL — contradiction\n3. Scope integrity: PASS — checked\n4. Evidence-driven vs design-driven consistency: PASS — ok\n\n"
+	base := "2. Design executability: FAIL — contradiction\n3. Scope consistency: PASS — checked\n\n"
 	affects := fmt.Sprintf("Finding affects: %s = 2\n", grRunFindingID(runID, "design", 1))
 
 	bare := base + "[P1] design — contradiction (actionable)\n" +
-		"check-2: " + main + ": Description\ncheck-4: " + main + ": Description\n" + affects
+		"check-2: " + main + ": Description\n" + affects
 	if _, err := grSubmitRaw(t, repoRoot, runID, "design", bare); err == nil || !strings.Contains(err.Error(), `missing a non-empty "problem:"`) {
 		t.Fatalf("expected the missing-detail rejection, got %v", err)
 	}
@@ -2113,7 +2093,7 @@ func TestGateFindingsRequireDetailBlock(t *testing.T) {
 		"  evidence: both statements\n" +
 		"  impact: implementation direction is unclear\n" +
 		"  decision: choose which statement is authoritative\n" +
-		"check-2: " + main + ": Description\ncheck-4: " + main + ": Description\n" + affects
+		"check-2: " + main + ": Description\n" + affects
 	if _, err := grSubmitRaw(t, repoRoot, runID, "design", noOptions); err == nil || !strings.Contains(err.Error(), "options:") {
 		t.Fatalf("expected the missing-options rejection, got %v", err)
 	}
@@ -2216,7 +2196,7 @@ func TestResolveCrossFindingsMergesAffectedObjects(t *testing.T) {
 // everything else (framework/severity_policy.md §9.4).
 func TestResolveCrossFindingsRegradeLowersWithEvidence(t *testing.T) {
 	input := []gaterun.Finding{
-		{ID: "p/F1", Severity: "P1", Text: "misplaced", Detail: "[P1] misplaced — issue", SourceKey: "5h"},
+		{ID: "p/F1", Severity: "P1", Text: "misplaced", Detail: "[P1] misplaced — issue", SourceKey: "4e"},
 	}
 	got, err := resolveCrossFindings(input, nil, []gaterun.FindingDisposition{
 		{FindingID: "p/F1", Action: "regraded", TargetID: "P2", Reason: "the promise states the same fields completely — placement only"},
@@ -2231,7 +2211,7 @@ func TestResolveCrossFindingsRegradeLowersWithEvidence(t *testing.T) {
 	// A merged group keeps its most severe effective grade: the regraded P2
 	// contributes P2, the merged P1 member keeps the group at P1.
 	group := append(append([]gaterun.Finding(nil), input...),
-		gaterun.Finding{ID: "p/F0", Severity: "P1", Text: "high", Detail: "[P1] high — issue", SourceKey: "5h"})
+		gaterun.Finding{ID: "p/F0", Severity: "P1", Text: "high", Detail: "[P1] high — issue", SourceKey: "4e"})
 	got, err = resolveCrossFindings(group, nil, []gaterun.FindingDisposition{
 		{FindingID: "p/F0", Action: "merged", TargetID: "p/F1"},
 		{FindingID: "p/F1", Action: "regraded", TargetID: "P2", Reason: "placement only"},
@@ -2407,8 +2387,8 @@ func TestGateRunValidateCandidateFailWritesFailureRecord(t *testing.T) {
 		"3": {main + ": Acceptance Items"},
 		"6": {main + ": Acceptance Items"},
 	}))
-	grSubmitOK(t, repoRoot, runID, "design", "2. Design soundness: FAIL — contradiction\n3. Scope integrity: PASS — checked\n4. Evidence-driven vs design-driven consistency: PASS — ok\n\n[P1] design — contradiction (actionable)\n\ncheck-2: "+main+": Description\ncheck-4: "+main+": Description\n"+fmt.Sprintf("Finding affects: %s = 2\n", grRunFindingID(runID, "design", 1)))
-	grSubmitOK(t, repoRoot, runID, "acceptance", grValidateReport([]string{"5"}, map[string][]string{"5": {main + ": Acceptance Items"}}))
+	grSubmitOK(t, repoRoot, runID, "design", "2. Design executability: FAIL — contradiction\n3. Scope consistency: PASS — checked\n\n[P1] design — contradiction (actionable)\n\ncheck-2: "+main+": Description\ncheck-4: "+main+": Description\n"+fmt.Sprintf("Finding affects: %s = 2\n", grRunFindingID(runID, "design", 1)))
+	grSubmitOK(t, repoRoot, runID, "acceptance", grValidateReport([]string{"4"}, map[string][]string{"4": {main + ": Acceptance Items"}}))
 	grSubmitOK(t, repoRoot, runID, "external", grDependenciesReport(map[string][]string{
 		"7": {main + ": Description"},
 		"8": {main + ": Description"},
@@ -2465,8 +2445,8 @@ func TestGateRunValidateFullFailRecoveryFlow(t *testing.T) {
 		"3": {main + ": Acceptance Items"},
 		"6": {main + ": Acceptance Items"},
 	}))
-	grSubmitOK(t, repoRoot, fullRun, "design", "2. Design soundness: FAIL — contradiction\n3. Scope integrity: PASS — checked\n4. Evidence-driven vs design-driven consistency: PASS — ok\n\n[P1] design — contradiction (actionable)\n\ncheck-2: "+main+": Description\ncheck-4: "+main+": Description\n"+fmt.Sprintf("Finding affects: %s = 2\n", grRunFindingID(fullRun, "design", 1)))
-	grSubmitOK(t, repoRoot, fullRun, "acceptance", grValidateReport([]string{"5"}, map[string][]string{"5": {main + ": Acceptance Items"}}))
+	grSubmitOK(t, repoRoot, fullRun, "design", "2. Design executability: FAIL — contradiction\n3. Scope consistency: PASS — checked\n\n[P1] design — contradiction (actionable)\n\ncheck-2: "+main+": Description\ncheck-4: "+main+": Description\n"+fmt.Sprintf("Finding affects: %s = 2\n", grRunFindingID(fullRun, "design", 1)))
+	grSubmitOK(t, repoRoot, fullRun, "acceptance", grValidateReport([]string{"4"}, map[string][]string{"4": {main + ": Acceptance Items"}}))
 	grSubmitOK(t, repoRoot, fullRun, "external", grDependenciesReport(map[string][]string{
 		"7": {main + ": Description"},
 		"8": {main + ": Description"},
@@ -2508,9 +2488,9 @@ func TestGateRunValidateFullFailRecoveryFlow(t *testing.T) {
 	// `not fixed` keeps the defect blocking under its baseline grade — no
 	// session-authored finding is needed, the owning check reports FAIL — and
 	// the written failure record carries the finding under its original id.
-	notFixedReport := "2. Design soundness: FAIL — contradiction persists\n" +
-		"4. Evidence-driven vs design-driven consistency: PASS — ok\n" +
-		"\ncheck-2: " + main + ": Description\ncheck-4: " + main + ": Description\n" +
+	notFixedReport := "2. Design executability: FAIL — contradiction persists\n" +
+		"" +
+		"\ncheck-2: " + main + ": Description\n" +
 		"Baseline finding: " + baselineID + " = not fixed — the contradiction is still in the narrative\n"
 	grSubmitOK(t, repoRoot, recoveryRun, "design", notFixedReport)
 	grFinalizeOK(t, repoRoot, recoveryRun, "--result", "fail", "--p1-count", "1")
@@ -2533,9 +2513,9 @@ func TestGateRunValidateFullFailRecoveryFlow(t *testing.T) {
 	if next.Mode != gaterun.ModeRepair {
 		t.Fatalf("the unresolved finding must keep the recovery on the repair path, got %q (notices %v)", next.Mode, next.Notices)
 	}
-	fixedReport := "2. Design soundness: PASS — contradiction resolved\n" +
-		"4. Evidence-driven vs design-driven consistency: PASS — ok\n" +
-		"\ncheck-2: " + main + ": Description\ncheck-4: " + main + ": Description\n" +
+	fixedReport := "2. Design executability: PASS — contradiction resolved\n" +
+		"" +
+		"\ncheck-2: " + main + ": Description\n" +
 		"Baseline finding: " + baselineID + " = fixed — the contradiction was removed from the narrative\n"
 	grSubmitOK(t, repoRoot, nextRun, "design", fixedReport)
 	grFinalizeOK(t, repoRoot, nextRun, "--result", "pass")
@@ -2572,7 +2552,7 @@ func TestGateSubmitValidation(t *testing.T) {
 		t.Fatalf("expected a missing-verdict rejection, got %v", err)
 	}
 	// A FAIL verdict with no P0/P1 finding is inconsistent.
-	failWithoutFinding := "1. Structural integrity: FAIL — broken\n10. Internal consistency: PASS — ok\n"
+	failWithoutFinding := "1. Structural integrity: FAIL — broken\n9. Internal consistency: PASS — ok\n"
 	if _, err := grSubmit(t, repoRoot, runID, "document", failWithoutFinding); err == nil || !strings.Contains(err.Error(), "P0/P1 finding") {
 		t.Fatalf("expected a FAIL-without-finding rejection, got %v", err)
 	}
@@ -2611,8 +2591,8 @@ func TestConcurrentGateSubmitKeepsFirstTerminalResult(t *testing.T) {
 	grWriteSpec(t, repoRoot, "auth")
 	main := "docs/specs/units/candidate/unit_auth.md"
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
-	report := grValidateReport([]string{"5"}, map[string][]string{
-		"5": {main + ": Acceptance Items"},
+	report := grValidateReport([]string{"4"}, map[string][]string{
+		"4": {main + ": Acceptance Items"},
 	})
 
 	reportPaths := []string{
@@ -2721,24 +2701,20 @@ func mustLoadRun(t *testing.T, repoRoot, runID string) *gaterun.Run {
 // Coverage and publication
 // ------------------------------------------------------------
 
-func TestGateRunEvidenceCoverage(t *testing.T) {
+func TestValidateFinalizePreservesCacheOnRejectedRun(t *testing.T) {
 	repoRoot := createValidateRepo(t)
 	grWriteSpec(t, repoRoot, "auth")
 	main := "docs/specs/units/candidate/unit_auth.md"
-	evidence := "docs/specs/units/candidate/evidence/unit_auth.md"
-	grWriteFile(t, repoRoot, evidence, "---\nunit: auth\n---\n\n## auth.core — observed\n\nKeys:\n  - item:auth.core\n\nPOST /login.\n")
 
-	// The structural session declares the evidence record as evidence, so
-	// the record reaches the validated surface.
 	runID := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
-	grSubmitValidateSessions(t, repoRoot, runID, main, evidence+": all")
+	grSubmitValidateSessions(t, repoRoot, runID, main)
 	grFinalizeOK(t, repoRoot, runID, "--result", "pass")
 	res, err := validationcache.CheckValidate(repoRoot, "auth")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !res.Fresh {
-		t.Fatalf("expected FRESH with the evidence record, got: %s", res.Reason)
+		t.Fatalf("expected FRESH after validate finalize, got: %s", res.Reason)
 	}
 
 	// A rejected finalize must not destroy or rewrite the last valid
@@ -2770,7 +2746,7 @@ func TestGateRunEvidenceCoverage(t *testing.T) {
 
 	// A valid later candidate replaces the canonical cache.
 	runID = grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
-	grSubmitValidateSessions(t, repoRoot, runID, main, evidence+": all")
+	grSubmitValidateSessions(t, repoRoot, runID, main)
 	grFinalizeOK(t, repoRoot, runID, "--result", "pass", "--timestamp", "2026-09-17T12:34:56Z")
 	replaced, err := os.ReadFile(cachePath)
 	if err != nil {
@@ -2815,8 +2791,6 @@ func TestGateRunSnapshotDivergences(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
 	specPath := grWriteSpec(t, repoRoot, "auth")
 	main := "docs/specs/units/candidate/unit_auth.md"
-	evidence := "docs/specs/units/candidate/evidence/unit_auth.md"
-	grWriteFile(t, repoRoot, evidence, "---\nunit: auth\n---\n\n## auth.core — observed\n\nKeys:\n  - item:auth.core\n\nprotocol details\n")
 	grWriteFile(t, repoRoot, "src/auth.go", "package auth\n")
 	grWriteFile(t, repoRoot, "tests/auth_test.go", "package tests\n")
 
@@ -2825,9 +2799,9 @@ func TestGateRunSnapshotDivergences(t *testing.T) {
 	// or an extra input), so every key is invalidated.
 	verifySortedKeys := "item:auth:auth.core,unit:auth"
 	// validateSortedKeys lists every unit validate report key: every group
-	// reads the unit's own spec files, so a spec or evidence-record edit invalidates
+	// reads the unit's own spec file, so a spec edit invalidates
 	// all of them.
-	validateSortedKeys := "1,10,2,3,4,5,6,7,8,9"
+	validateSortedKeys := "1,2,3,4,5,6,7,8,9"
 
 	cases := []struct {
 		name     string
@@ -2843,23 +2817,11 @@ func TestGateRunSnapshotDivergences(t *testing.T) {
 			name: "modified spec",
 			plan: []string{"--gate", "validate", "--unit", "auth", "--target", "candidate"},
 			sessions: func(runID string) {
-				grSubmitValidateSessions(t, repoRoot, runID, main, evidence+": all")
+				grSubmitValidateSessions(t, repoRoot, runID, main)
 			},
 			mutate: func() {
 				data, _ := os.ReadFile(specPath)
 				os.WriteFile(specPath, []byte(strings.Replace(string(data), "Prose.", "Prose. Edited.", 1)), 0644)
-			},
-			salvage:     true,
-			invalidated: validateSortedKeys,
-		},
-		{
-			name: "modified evidence record",
-			plan: []string{"--gate", "validate", "--unit", "auth", "--target", "candidate"},
-			sessions: func(runID string) {
-				grSubmitValidateSessions(t, repoRoot, runID, main, evidence+": all")
-			},
-			mutate: func() {
-				grWriteFile(t, repoRoot, evidence, "---\nunit: auth\n---\n\n## auth.core — observed\n\nKeys:\n  - item:auth.core\n\nPOST /login.\n")
 			},
 			salvage:     true,
 			invalidated: validateSortedKeys,
@@ -2975,12 +2937,12 @@ func TestGateRunSalvagesLogicalRefLayerMove(t *testing.T) {
 		"3": {main + ": Acceptance Items"},
 		"6": {main + ": Acceptance Items"},
 	}))
-	grSubmitOK(t, repoRoot, runID, "design", grValidateReport([]string{"2", "3", "4"}, map[string][]string{
+	grSubmitOK(t, repoRoot, runID, "design", grValidateReport([]string{"2", "3"}, map[string][]string{
 		"2": {main + ": Description"},
 		"4": {main + ": Description"},
 	}))
-	grSubmitOK(t, repoRoot, runID, "acceptance", grValidateReport([]string{"5"}, map[string][]string{
-		"5": {main + ": Acceptance Items"},
+	grSubmitOK(t, repoRoot, runID, "acceptance", grValidateReport([]string{"4"}, map[string][]string{
+		"4": {main + ": Acceptance Items"},
 	}))
 	grSubmitOK(t, repoRoot, runID, "external", grDependenciesReport(map[string][]string{
 		"7": {"unit:auth: Description"},
@@ -3035,12 +2997,12 @@ func TestGateRunSalvageRepairRecovery(t *testing.T) {
 		"3": {main + ": Acceptance Items"},
 		"6": {main + ": Acceptance Items"},
 	}))
-	grSubmitOK(t, repoRoot, runID, "design", grValidateReport([]string{"2", "3", "4"}, map[string][]string{
+	grSubmitOK(t, repoRoot, runID, "design", grValidateReport([]string{"2", "3"}, map[string][]string{
 		"2": {main + ": Description"},
 		"4": {main + ": Description"},
 	}))
-	grSubmitOK(t, repoRoot, runID, "acceptance", grValidateReport([]string{"5"}, map[string][]string{
-		"5": {main + ": Acceptance Items"},
+	grSubmitOK(t, repoRoot, runID, "acceptance", grValidateReport([]string{"4"}, map[string][]string{
+		"4": {main + ": Acceptance Items"},
 	}))
 	grSubmitOK(t, repoRoot, runID, "external", grDependenciesReport(map[string][]string{
 		"7": {"unit:auth: Description"},
@@ -3258,32 +3220,6 @@ func TestGateRunDeltaFlow(t *testing.T) {
 	}
 }
 
-func TestGateRunDeltaNewEvidenceRecordCoversFullScope(t *testing.T) {
-	repoRoot := createValidateRepo(t)
-	grEnableMissionLayout(t, repoRoot)
-	grWriteSpec(t, repoRoot, "auth")
-	main := "docs/specs/units/candidate/unit_auth.md"
-
-	fullRun := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate")
-	grSubmitValidateSessions(t, repoRoot, fullRun, main)
-	grFinalizeOK(t, repoRoot, fullRun, "--result", "pass")
-
-	evidence := "docs/specs/units/candidate/evidence/unit_auth.md"
-	grWriteFile(t, repoRoot, evidence, "---\nunit: auth\n---\n\n## auth.core — observed\n\nKeys:\n  - item:auth.core\n\nMore.\n")
-
-	deltaRun := grPlan(t, repoRoot, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--mode", "delta")
-	run := mustLoadRun(t, repoRoot, deltaRun)
-	if run.Mode != gaterun.ModeFull {
-		t.Fatalf("a new own evidence record is own content and must cover the full scope, got %q", run.Mode)
-	}
-	if len(run.Coverage) != 4 {
-		t.Fatalf("expected the four coverage groups, got %v", coverageKeysOf(run))
-	}
-	if !strings.Contains(strings.Join(run.Notices, " "), evidence) {
-		t.Fatalf("expected the changed evidence record in the notice, got %v", run.Notices)
-	}
-}
-
 func TestGateRunPeerEditDoesNotStaleValidateCache(t *testing.T) {
 	repoRoot := createValidateRepo(t)
 	grEnableMissionLayout(t, repoRoot)
@@ -3299,12 +3235,12 @@ func TestGateRunPeerEditDoesNotStaleValidateCache(t *testing.T) {
 		"3": {accept},
 		"6": {accept},
 	}))
-	grSubmitOK(t, repoRoot, fullRun, "design", grValidateReport([]string{"2", "3", "4"}, map[string][]string{
+	grSubmitOK(t, repoRoot, fullRun, "design", grValidateReport([]string{"2", "3"}, map[string][]string{
 		"2": {desc},
 		"4": {desc},
 	}))
-	grSubmitOK(t, repoRoot, fullRun, "acceptance", grValidateReport([]string{"5"}, map[string][]string{
-		"5": {accept},
+	grSubmitOK(t, repoRoot, fullRun, "acceptance", grValidateReport([]string{"4"}, map[string][]string{
+		"4": {accept},
 	}))
 	grSubmitOK(t, repoRoot, fullRun, "external", grDependenciesReport(map[string][]string{
 		"7": {desc},
@@ -3436,7 +3372,7 @@ func TestValidateFailureRecordRecoversWithFullRun(t *testing.T) {
 		}
 		report := grValidateReport(checks, scopes)
 		if ck.Key == "design" {
-			report = strings.Replace(report, "2. Design soundness: PASS — checked", "2. Design soundness: FAIL — combined design contradiction", 1)
+			report = strings.Replace(report, "2. Design executability: PASS — checked", "2. Design executability: FAIL — combined design contradiction", 1)
 			report += "\n[P1] design — combined design contradiction (actionable)\n"
 			report += fmt.Sprintf("Finding affects: %s = 2\n", grRunFindingID(deltaRun, "design", 1))
 		}
@@ -3903,12 +3839,12 @@ func TestGateRunLogicalRefItemRegionLayerMove(t *testing.T) {
 		"3": {main + ": Acceptance Items"},
 		"6": {main + ": Acceptance Items"},
 	}))
-	grSubmitOK(t, repoRoot, runID, "design", grValidateReport([]string{"2", "3", "4"}, map[string][]string{
+	grSubmitOK(t, repoRoot, runID, "design", grValidateReport([]string{"2", "3"}, map[string][]string{
 		"2": {main + ": Description"},
 		"4": {main + ": Description"},
 	}))
-	grSubmitOK(t, repoRoot, runID, "acceptance", grValidateReport([]string{"5"}, map[string][]string{
-		"5": {main + ": Acceptance Items"},
+	grSubmitOK(t, repoRoot, runID, "acceptance", grValidateReport([]string{"4"}, map[string][]string{
+		"4": {main + ": Acceptance Items"},
 	}))
 	grSubmitOK(t, repoRoot, runID, "external", grDependenciesReport(map[string][]string{
 		"7": {"unit:auth: acceptance_item:auth.core"},
@@ -4092,9 +4028,9 @@ func TestValidateSessionExcludesAffectsFiles(t *testing.T) {
 		}
 	}
 
-	report := "1. Structural integrity: PASS — ok\n10. Internal consistency: PASS — ok\n\n" +
+	report := "1. Structural integrity: PASS — ok\n9. Internal consistency: PASS — ok\n\n" +
 		"check-1: " + specPath + ": Description\n" +
-		"check-10: " + specPath + ": Description\n"
+		"check-9: " + specPath + ": Description\n"
 	grSubmitOK(t, repoRoot, runID, "document", report)
 }
 
@@ -4142,12 +4078,12 @@ func TestGateSubmitNormalizesDeclarationPaths(t *testing.T) {
 		"3": {accept},
 		"6": {accept},
 	}))
-	grSubmitOK(t, repoRoot, runID, "design", grValidateReport([]string{"2", "3", "4"}, map[string][]string{
+	grSubmitOK(t, repoRoot, runID, "design", grValidateReport([]string{"2", "3"}, map[string][]string{
 		"2": {desc},
 		"4": {desc},
 	}))
-	grSubmitOK(t, repoRoot, runID, "acceptance", grValidateReport([]string{"5"}, map[string][]string{
-		"5": {accept},
+	grSubmitOK(t, repoRoot, runID, "acceptance", grValidateReport([]string{"4"}, map[string][]string{
+		"4": {accept},
 	}))
 	grSubmitOK(t, repoRoot, runID, "external", grDependenciesReport(map[string][]string{
 		"7": {desc},
@@ -4396,7 +4332,7 @@ func TestGatePlanRejectsEscapingLogicalInput(t *testing.T) {
 }
 
 // TestGatePlanRejectsUnresolvedLogicalInput verifies that a logical input-
-// manifest entry that resolves to no file — an evidence reference spelled with
+// manifest entry that resolves to no file — a logical reference spelled with
 // its .md suffix — is rejected at plan time with the expected spelling, before
 // run state is written, instead of surviving until finalize's evidence
 // assembly discards a fully executed run.
@@ -4405,8 +4341,8 @@ func TestGatePlanRejectsUnresolvedLogicalInput(t *testing.T) {
 	grWriteSpec(t, repoRoot, "auth")
 	grWriteFile(t, repoRoot, "src/auth.go", "package auth\n")
 
-	_, err := grPlanRaw(repoRoot, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--inputs-file", grInputsManifest(t, "unit:auth:evidence.md"))
-	if err == nil || !strings.Contains(err.Error(), "resolves to no file") || !strings.Contains(err.Error(), "unit:auth:evidence.md") {
+	_, err := grPlanRaw(repoRoot, "--gate", "verify", "--unit", "auth", "--target", "candidate", "--inputs-file", grInputsManifest(t, "unit:auth.md"))
+	if err == nil || !strings.Contains(err.Error(), "resolves to no file") || !strings.Contains(err.Error(), "unit:auth.md") {
 		t.Fatalf("expected the unresolved logical input to be rejected at plan time, got %v", err)
 	}
 	entries, err := os.ReadDir(filepath.Join(repoRoot, "meta/gate_runs"))
@@ -4555,20 +4491,19 @@ func TestGatePlanRecoveryRejudgesBlockingDecisions(t *testing.T) {
 	decisionOne := grRunFindingID(runID, "design", 1)
 	decisionTwo := grRunFindingID(runID, "design", 2)
 	advisoryDecision := grRunFindingID(runID, "design", 3)
-	designReport := "2. Design soundness: FAIL — two blocking decisions and one advisory decision\n" +
-		"3. Scope integrity: PASS — checked\n" +
-		"4. Evidence-driven vs design-driven consistency: PASS — ok\n\n" +
+	designReport := "2. Design executability: FAIL — two blocking decisions and one advisory decision\n" +
+		"3. Scope consistency: PASS — checked\n" +
+		"\n" +
 		"[P1] design — first decision (needs_decision)\n" +
 		"Finding affects: " + decisionOne + " = 2\n" +
 		"[P1] design — second decision (needs_decision)\n" +
 		"Finding affects: " + decisionTwo + " = 2\n" +
 		"[P2] design — advisory decision (needs_decision)\n" +
 		"Finding affects: " + advisoryDecision + " = 2\n\n" +
-		"check-2: " + main + ": Description\n" +
-		"check-4: " + main + ": Description\n"
+		"check-2: " + main + ": Description\n"
 	grSubmitOK(t, repoRoot, runID, "design", designReport)
-	grSubmitOK(t, repoRoot, runID, "acceptance", grValidateReport([]string{"5"}, map[string][]string{
-		"5": {main + ": Acceptance Items"},
+	grSubmitOK(t, repoRoot, runID, "acceptance", grValidateReport([]string{"4"}, map[string][]string{
+		"4": {main + ": Acceptance Items"},
 	}))
 	grSubmitOK(t, repoRoot, runID, "external", grDependenciesReport(map[string][]string{
 		"7": {main + ": Description"},
@@ -4649,13 +4584,13 @@ func TestGatePlanRecoveryRejudgesBlockingDecisions(t *testing.T) {
 			"1":                      {front, desc},
 			gaterun.ConsistencyCheck: {main + ": all"},
 		}),
-		"design": grValidateReport([]string{"2", "3", "4"}, map[string][]string{
+		"design": grValidateReport([]string{"2", "3"}, map[string][]string{
 			"2": {desc},
 			"3": {accept},
 			"4": {desc},
 		}) + grBaselineLines(t, repoRoot, planRunID, "design"),
-		"acceptance": grValidateReport([]string{"5"}, map[string][]string{
-			"5": {accept},
+		"acceptance": grValidateReport([]string{"4"}, map[string][]string{
+			"4": {accept},
 		}),
 		"external": grDependenciesReport(map[string][]string{
 			"6": {accept},
@@ -4706,16 +4641,15 @@ func TestGatePlanFullRunRejudgesBlockingDecisionFailureRecord(t *testing.T) {
 		gaterun.ConsistencyCheck: {main + ": all"},
 	}))
 	decisionID := grRunFindingID(runID, "design", 1)
-	designReport := "2. Design soundness: FAIL — needs the user's choice\n" +
-		"3. Scope integrity: PASS — checked\n" +
-		"4. Evidence-driven vs design-driven consistency: PASS — ok\n\n" +
+	designReport := "2. Design executability: FAIL — needs the user's choice\n" +
+		"3. Scope consistency: PASS — checked\n" +
+		"\n" +
 		"[P1] design — choose the authoritative behavior (needs_decision)\n" +
 		"Finding affects: " + decisionID + " = 2\n\n" +
-		"check-2: " + main + ": Description\n" +
-		"check-4: " + main + ": Description\n"
+		"check-2: " + main + ": Description\n"
 	grSubmitOK(t, repoRoot, runID, "design", designReport)
-	grSubmitOK(t, repoRoot, runID, "acceptance", grValidateReport([]string{"5"}, map[string][]string{
-		"5": {main + ": Acceptance Items"},
+	grSubmitOK(t, repoRoot, runID, "acceptance", grValidateReport([]string{"4"}, map[string][]string{
+		"4": {main + ": Acceptance Items"},
 	}))
 	grSubmitOK(t, repoRoot, runID, "external", grDependenciesReport(map[string][]string{
 		"7": {main + ": Description"},
@@ -5199,10 +5133,10 @@ func TestValidateCrossFailedItemHasBlockingFinding(t *testing.T) {
 		id     string
 		checks []string
 	}{
-		{"document", []string{"1", "10"}},
-		{"design", []string{"2", "3", "4"}},
-		{"acceptance", []string{"5"}},
-		{"external", []string{"6", "7", "8", "9"}},
+		{"document", []string{"1", "9"}},
+		{"design", []string{"2", "3"}},
+		{"acceptance", []string{"4"}},
+		{"external", []string{"5", "6", "7", "8"}},
 	} {
 		scopes := make(map[string][]string)
 		for _, check := range session.checks {
@@ -5224,7 +5158,7 @@ func TestValidateCrossFailedItemHasBlockingFinding(t *testing.T) {
 		"  fix: reconcile the design with the constraint\n" +
 		"Finding affects: " + id + " = 2\n" +
 		"cross: " + main + ": Description\n"
-	for _, check := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"} {
+	for _, check := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9"} {
 		status := "pass"
 		if check == "2" {
 			status = "fail"

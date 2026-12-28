@@ -662,7 +662,7 @@ func affectsFields(region string) (files, evidenceFiles, rules []string, err err
 		if ok {
 			name := strings.TrimSpace(key)
 			if name == "appendices" {
-				return nil, nil, nil, fmt.Errorf("affects.appendices is removed; declare the evidence section with its Keys block instead")
+				return nil, nil, nil, fmt.Errorf("affects.appendices is removed; declare the supported behavior in the main spec Design Narrative and acceptance items")
 			}
 			value := strings.TrimSpace(raw)
 			if value == "" {

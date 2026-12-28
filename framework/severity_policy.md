@@ -238,7 +238,7 @@ For unit validate, §10 defines the impact vocabulary these boundaries operate o
 
 ### 9.5 Execution Rules
 
-1. For each finding, the checker must read at least one target file beyond the surface the finding was graded on (caller, callee, consumer, dependent unit, or governing document). For document-judged findings (e.g. validate advisory findings), the beyond-surface read is the section or evidence record the finding's impact claim depends on. Re-reasoning from already-read context does not count as a check.
+1. For each finding, the checker must read at least one target file beyond the surface the finding was graded on (caller, callee, consumer, dependent unit, or governing document). For document-judged findings (e.g. validate advisory findings), the beyond-surface read is the section the finding's impact claim depends on. Re-reasoning from already-read context does not count as a check.
 2. Severity is a semantic judgment; the tooling participates only in the regrade's mechanical envelope — it accepts a regrade disposition only when the target grade is a valid P0-P3 value strictly below the assigned grade and the finding is not P0 (see `framework/verification_scope.md` §Session report contract) — and never in the judgment whether the evidence supports the grade (see `tooling_execution_policy.md`).
 
 #### Execution position and ordering
@@ -256,7 +256,7 @@ Unit validate grades findings on the same P0-P3 scale. The scale meanings of §4
 
 A finding is blocking when the spec cannot be trusted as the current shared truth:
 
-1. Two authoritative statements conflict (narrative × promise, promise × item, item × item, evidence record × promise).
+1. Two authoritative statements conflict (narrative × promise, promise × item, item × item).
 2. An acceptance item or promise references behavior, fields, error codes, or error semantics no section or promise defines.
 3. An assertion is unfalsifiable — no pass_condition can reveal a broken implementation.
 4. A decision needed for the current declared scope is missing without a stated boundary (design executability).

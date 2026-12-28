@@ -10,7 +10,7 @@ The reviewer checks each acceptance item (Steps 2 and 7) and one unit-level scan
 
 Every unit has `## Promises`. An invalid promise model — a unit without `## Promises` included — is rejected before any run. Item sessions verify the item's behavior and evidence; they do not re-verify provider code.
 
-Item sessions read the item's declared `source` blocks first: they are the narrative behavior the item proves. Source completeness is a validate Check 5a judgment, not a verify judgment obligation.
+Item sessions read the item's declared `source` blocks first: they are the narrative behavior the item proves. Source completeness is a validate Check 4a judgment, not a verify judgment obligation.
 
 ### Run Orientation and Session Plumbing
 
@@ -43,20 +43,17 @@ The steps are split by session: **Step 1**, **Step 5**, and their **Step 7** ana
 
 ## Target-layer applicability
 
-Use the planned `Target layer` (`candidate` or `stable`) shown in the gate mission when applying this checklist. The Read Procedure resolves the main spec and the evidence record from that layer, and every step reads that layer's content. A stable-only target is a drift confirmation: run Steps 1, 2, and 5 against the stable content, do not enter divergence resolution (Step 7), and do not propose spec or code repairs — report a retained P0/P1 MISMATCH as drift and recommend forking the unit; a P2/P3 mismatch is a non-blocking advisory on a passing confirmation and requires no fork (see §Stable-only mode).
+Use the planned `Target layer` (`candidate` or `stable`) shown in the gate mission when applying this checklist. The Read Procedure resolves the main spec from that layer, and every step reads that layer's content. A stable-only target is a drift confirmation: run Steps 1, 2, and 5 against the stable content, do not enter divergence resolution (Step 7), and do not propose spec or code repairs — report a retained P0/P1 MISMATCH as drift and recommend forking the unit; a P2/P3 mismatch is a non-blocking advisory on a passing confirmation and requires no fork (see §Stable-only mode).
 
 ## Prerequisite — Read all unit files
 
-The unit's complete spec is the union of the main spec and its evidence record. All verify steps that follow operate on this union. The `## Promises` block is the formal contract; evidence-record content is observed behavior that supports acceptance items — not a second contract. Evidence claims are verified as they support a promise, and normative contract content that appears only in the evidence record is a validate finding (Check 5a), not a verify contract.
+The unit's complete spec is its main spec. All verify steps that follow operate on it. The `## Promises` block is the formal contract; the Design Narrative and acceptance items are the context and proof obligations read alongside it.
 
 ### Read Procedure
 
 Before executing any verify step, the agent must read the complete unit spec. `{layer}` is the resolved target layer (`candidate` or `stable`) per §Target-layer applicability:
 
 1. Read the main spec: `docs/specs/units/{layer}/unit_{unit}.md`
-2. Read the evidence record when present: `docs/specs/units/{layer}/evidence/unit_{unit}.md`
-3. Read its frontmatter and confirm ownership by the record's `unit` field.
-4. Read the content of the record.
 
 ## Mode Selection
 
@@ -65,7 +62,7 @@ Before executing any verify step, the agent must read the complete unit spec. `{
 | `verify@{unit}` | full | Verify the spec against the declared code surface: item sessions run Step 2 per acceptance item with Step 7 for mismatches; one unit-level scan session runs Steps 1 and 5 over the whole unit with Step 7 for its own mismatches. |
 | `verify@{unit}:{keyword}` | targeted | Match keyword to spec content by title, feature name, API path, or structure → verify that content. Use the focused unit workflow. |
 
-**Keyword domain:** verify keywords resolve to spec content — section titles, feature names, API paths, acceptance item ids, evidence sections. A keyword matching no spec content is a no-match — ask the user for clarification.
+**Keyword domain:** verify keywords resolve to spec content — section titles, feature names, API paths, acceptance item ids. A keyword matching no spec content is a no-match — ask the user for clarification.
 
 **Output** — Follow `framework/verification_scope.md` §Targeted Runs. Save accepted unit results at a checkpoint or finalize when complete.
 
@@ -182,7 +179,7 @@ Next step: {concrete next command with reason, or "None"}
 A gate run is complete only when its result is persisted and visible to `fresh`/`promote`. A report alone does not satisfy the gate.
 
 - **Full (`validate@{target}` / `verify@{unit}`, `mode: full`, `basis: full`)** — complete only when the coverage run finished and its cache was written: (1) `specflowctl gate-plan --gate {validate|verify} (--unit {name} | --rule {id}) --target {candidate|stable} [--relationships NAMES|none] [--inputs-file PATH]` fixed the immutable input snapshot, local coverage set, and relationship scope (`--relationships` is required for full unit runs and optional for delta/repair; select names or `none`) **before any executor read input** (before mission assembly / sub-agent launch) — the input manifest adds evidence that every session may read but never creates a coverage key, and it must not be a repository-content file (keep it under the ignored `meta/plan_inputs/` or outside the repository); (2) the tooling's computed reviewer units for the uncovered coverage were joined by the coordinator into sessions — one per report kind, and a session's key set is split only when a session declares it exceeds that session's capacity — and, for each session, generated a mission with `specflowctl gate-mission --run <run_id> --keys <k1,k2,...> --format prompt`, sent it verbatim to one independent reviewer; the reviewer wrote the report at the mission's Report path and submitted it with the mission's `specflowctl gate-submit --run <run_id> --session <session_id> --keys <keys> --report <path>` command until `gate-status` reports full coverage; (3) when the run requires a final synthesis — unit validate: assigned relationships, blocking P0/P1 findings, or a moved recorded synthesis standard (its P2/P3 advisories need no session); verify: assigned relationships, blocking P0/P1 findings, or a moved recorded synthesis standard — one independent final synthesis was generated with `specflowctl gate-mission --run <run_id> --final --format prompt`; the synthesis reviewer wrote and submitted it with the mission's `specflowctl gate-submit --session cross --keys cross` command; rule targets never synthesize (a rule with blocking findings writes the failure record directly) and always skip this step; a run with no assigned relationships, no triggering findings, and no moved recorded synthesis standard skips this step; (4) the coordinator ran `specflowctl gate-finalize --run <run_id>` and the cache `docs/specs/meta/validation/{unit|rule}/{name}/validate_result.md` | `verify_result.md` was written; (5) `fresh@{target}` (`fresh --unit {name}` / `fresh --rule {id}`) shows the expected gate state (`FRESH` for `result: pass` / `blocking: false`, `BLOCKED` for `result: fail` / `blocking: true`). A candidate **full-run** FAIL writes a failure record (`result: fail` / `blocking: true`; validate/verify records declare `pass`/`fail` for every executed judgment) — the failure-recovery baseline; a unit validate failure record derives a repair (`basis: repair`), while a rule validate failure record recovers with the full `validate@{rule}` confirmation run. A finalize that finds mid-run content drift on a full run salvages the run: the result is persisted with the drift's affected report keys recorded in `invalidated_checks` — a salvaged pass cache is a recovery baseline that `fresh` reports `STALE` until its recovery plan re-runs the invalidated keys (unit validate: delta, rule: full scope, verify: repair); a salvaged failure record keeps its blocking findings (`BLOCKED`, or `STALE` with the findings named when its evidence also changed), and the next plan re-runs the invalidated keys with the failed judgments (unit validate and verify: the derived repair; rule validate: the full scope). A structural divergence (the input surface itself changed) and any drift on a partial run are rejected and write no cache. See `framework/validation_cache.md` §Write Rules and §Failure handling by gate role.
-- **Delta/repair (`revalidate@{unit}` / `reverify@{unit}`, `mode: full`, `basis: delta`, `basis: repair`, or — for a validate full-scope plan — `basis: full`)** — the same coverage-run sequence. A **validate** delta is planned mechanically from the per-object catalog: an object re-runs when it is not in the baseline catalog, its read set changed, or a read ref's region changed; a coverage group is selected when any of its objects re-runs, but its session receives only the re-run objects and every other object carries. For unit validate, Check 8 clause decisions are also a freshness unit: a clause re-runs when its rule pins or recorded unit-spec basis changed, a clause-only change selects the external coverage group and re-judges Check 8 even when no object re-runs, and a missing or malformed basis record fails closed to its rule's clauses. Every evidence-record section is bound by its `Keys:` block with exactly one `item:` key. If every object re-runs, the run is recorded as a full run (`basis: full`); an unusable baseline, unrecorded current input, or unattributable input covers the full scope; a moved check-section standard re-runs its own group, a shared-document edit re-runs every group that reads it, and a moved final-synthesis standard re-runs the synthesis over the carried local results. A unit validate failure record derives a repair: failed objects re-run (all objects of an unattributed failed check), persisted invalidations are forced, each baseline P0/P1 finding forces its bound objects (all objects of its check when the finding is unattributed), unchanged pass checks carry, and the run records `basis: repair`; the repair upgrades to full when it is not cheaper or its status map/catalog is unusable; a catalog addition or removal follows the object comparison (new objects re-run, a carried check containing a new object is re-judged over that batch, removed objects leave the catalog, and a missing baseline read ref counts as changed) instead of widening the repair; the plan prints the forced checks or bound objects with their counts, the re-run/carried object counts, the cost inputs, and on a full upgrade the checks/objects it would have carried. There is no review session. A recovery over a **failure record** injects the record's local P0/P1 findings into the re-run sessions: each finding is disposed by the check session its keys belong to (`fixed` / `not fixed` / `superseded`, with evidence), an unfixed finding keeps its baseline grade and stays blocking, and the recovered failure record carries the unresolved findings under their original ids so the next recovery plan re-injects them (see `framework/verification_scope.md` §Delta Runs → Failure recovery). For unit validate, the final synthesis runs when relationships are assigned (the baseline's standing relationships whenever the design or acceptance group re-runs, or the coordinator's selection on a relationship-only delta), blocking P0/P1 findings exist, or the recorded synthesis standard moved; a P2/P3-only run whose synthesis standard has not moved presents its findings directly. A **verify** delta derives the re-run set from each conclusion's own record pins and from the evidence its key currently requires (a new file in a declared surface), adds current keys the baseline never declared and explicit `--rerun` overrides (repair also forces failed judgments, persisted invalidations, and failed relationships), and carries the rest; the whole derived set executes under the standard checklist, and `gate-finalize` merges the re-run evidence with the carried baseline evidence. Rule targets have no delta.
+- **Delta/repair (`revalidate@{unit}` / `reverify@{unit}`, `mode: full`, `basis: delta`, `basis: repair`, or — for a validate full-scope plan — `basis: full`)** — the same coverage-run sequence. A **validate** delta is planned mechanically from the per-object catalog: an object re-runs when it is not in the baseline catalog, its read set changed, or a read ref's region changed; a coverage group is selected when any of its objects re-runs, but its session receives only the re-run objects and every other object carries. For unit validate, Check 7 clause decisions are also a freshness unit: a clause re-runs when its rule pins or recorded unit-spec basis changed, a clause-only change selects the external coverage group and re-judges Check 7 even when no object re-runs, and a missing or malformed basis record fails closed to its rule's clauses. If every object re-runs, the run is recorded as a full run (`basis: full`); an unusable baseline, unrecorded current input, or unattributable input covers the full scope; a moved check-section standard re-runs its own group, a shared-document edit re-runs every group that reads it, and a moved final-synthesis standard re-runs the synthesis over the carried local results. A unit validate failure record derives a repair: failed objects re-run (all objects of an unattributed failed check), persisted invalidations are forced, each baseline P0/P1 finding forces its bound objects (all objects of its check when the finding is unattributed), unchanged pass checks carry, and the run records `basis: repair`; the repair upgrades to full when it is not cheaper or its status map/catalog is unusable; a catalog addition or removal follows the object comparison (new objects re-run, a carried check containing a new object is re-judged over that batch, removed objects leave the catalog, and a missing baseline read ref counts as changed) instead of widening the repair; the plan prints the forced checks or bound objects with their counts, the re-run/carried object counts, the cost inputs, and on a full upgrade the checks/objects it would have carried. There is no review session. A recovery over a **failure record** injects the record's local P0/P1 findings into the re-run sessions: each finding is disposed by the check session its keys belong to (`fixed` / `not fixed` / `superseded`, with evidence), an unfixed finding keeps its baseline grade and stays blocking, and the recovered failure record carries the unresolved findings under their original ids so the next recovery plan re-injects them (see `framework/verification_scope.md` §Delta Runs → Failure recovery). For unit validate, the final synthesis runs when relationships are assigned (the baseline's standing relationships whenever the design or acceptance group re-runs, or the coordinator's selection on a relationship-only delta), blocking P0/P1 findings exist, or the recorded synthesis standard moved; a P2/P3-only run whose synthesis standard has not moved presents its findings directly. A **verify** delta derives the re-run set from each conclusion's own record pins and from the evidence its key currently requires (a new file in a declared surface), adds current keys the baseline never declared and explicit `--rerun` overrides (repair also forces failed judgments, persisted invalidations, and failed relationships), and carries the rest; the whole derived set executes under the standard checklist, and `gate-finalize` merges the re-run evidence with the carried baseline evidence. Rule targets have no delta.
 - **Targeted (`:check-{n}` / `:{keyword}`)** — follow `framework/verification_scope.md` §Targeted Runs. Unit reviewers submit the selected work. Report a checkpoint with outstanding keys or complete the ordinary synthesis and finalize. A rule check reports directly and records blocking contradictions through `gate-invalidate`.
 
 **Self-check:** `ls docs/specs/meta/validation/{unit|rule}/{name}/` and `fresh@{target}` (unit: `fresh --unit {name}`, rule: `fresh --rule {id}`).
@@ -225,13 +222,11 @@ surplus: found=<n> — result
 non_runnable: count=<n> — result
 # checklist rows: exactly one `row` line per assigned catalog row (the mission
 # lists them) — one declaration row for the unit's rules (`decl:rules` when
-# rules are present), one declaration row per promise entry and per
-# evidence-record section, one surplus row per declared code file, one
-# non-runnable row per `runnable: no` item, and one coverage row for the Step 5
-# Part 2 runnable-set assessment
+# rules are present), one declaration row per promise entry, one surplus row per
+# declared code file, one non-runnable row per `runnable: no` item, and one
+# coverage row for the Step 5 Part 2 runnable-set assessment
 row decl:rules: match | undetermined | mismatch — files: <comma-separated code files>
 row decl:promise:<promise-id>: match | undetermined | mismatch — files: <comma-separated code files>
-row decl:evidence:<item-id>: match | undetermined | mismatch — files: <comma-separated code files>
 row surplus:<file>: clean | surplus — result
 row non_runnable:<item-id>: ok | defect — result
 row coverage:<item-set-id>: ok | defect — result
@@ -253,14 +248,14 @@ The `decl:rules` declaration row owns implementation compliance. Read every curr
 
 **Session:** the unit-level scan session (`unit:<unit>`), together with Step 5. Item sessions do not re-derive it.
 
-**Purpose:** Cross-reference every static structure declared in the spec body and the evidence record against the actual implementation code. This catches missing interfaces, wrong signatures, and inconsistent data definitions that acceptance items alone might miss.
+**Purpose:** Cross-reference every static structure declared in the spec body against the actual implementation code. This catches missing interfaces, wrong signatures, and inconsistent data definitions that acceptance items alone might miss.
 
-**Why this exists:** Acceptance items describe "what to verify" but the spec's contract carriers (the promises' structured content) and evidence-record truth declare the structures the unit is built from. If a protocol definition or data structure declared there differs from what's implemented, verify must catch it — even if the acceptance items pass.
+**Why this exists:** Acceptance items describe "what to verify" but the spec's contract carriers (the promises' structured content) and Design Narrative declare the structures the unit is built from. If a protocol definition or data structure declared there differs from what's implemented, verify must catch it — even if the acceptance items pass.
 
 **Execution steps:**
 
-1. Read the full spec body AND the evidence record (the design narrative, the `## Promises` contract block, and evidence-record examples/supporting detail)
-2. Extract all statically verifiable structural declarations from both main spec and evidence-record content:
+1. Read the full spec body (the Design Narrative and the `## Promises` contract block).
+2. Extract all statically verifiable structural declarations from the spec content:
 
 | Declaration type | What to extract | How to verify in code | Semantic role | Match semantics | Severity if missing |
 |---|---|---|---|---|---|
@@ -284,7 +279,7 @@ The **Match semantics** column defines the comparison protocol between spec and 
 - **Exact match**: Everything the spec declares must exist in code in exactly identical form. Any deviation (missing field, different signature) → MISMATCH, using the severity from the row.
 - **Subset match (spec ⊆ code)**: The spec describes the minimum contract for the declaration. Code must contain all spec-declared fields/values; extra code fields/values do not constitute a MISMATCH — record as a note. Match rule: spec ⊆ code.
 
-**Decision-record anchors.** The Design Narrative is a decision record (`framework/spec_writing_guide.md` §9): its blocks are matched on the behavior and decisions they state, never on identifier spelling. An internal identifier rename with unchanged behavior and decisions is not a MISMATCH — the narrative does not pin internal identifiers. If a narrative passage does transcribe an identifier or an internal structure, that transcription is design-time authoring guidance under §15.2, not an alignment target and not a validate gate finding: judge the behavior and decisions the passage states. Structurally verifiable declarations are extracted from the contract carriers (the promises' structured content) and evidence-record truth per the table above.
+**Decision-record anchors.** The Design Narrative is a decision record (`framework/spec_writing_guide.md` §9): its blocks are matched on the behavior and decisions they state, never on identifier spelling. An internal identifier rename with unchanged behavior and decisions is not a MISMATCH — the narrative does not pin internal identifiers. If a narrative passage does transcribe an identifier or an internal structure, that transcription is design-time authoring guidance under §15.2, not an alignment target and not a validate gate finding: judge the behavior and decisions the passage states. Structurally verifiable declarations are extracted from the contract carriers (the promises' structured content) and the Design Narrative per the table above.
 
 3. For each declaration found in the spec, locate the corresponding implementation. Use the **Match semantics** from the extraction table above to determine the correct outcome:
 
@@ -329,13 +324,13 @@ IF a complete declaration exists in code BUT has no correspondence
 
 **Session:** item sessions (`item:<unit>:<item>`).
 
-**Purpose:** For each acceptance item, verify that the code structurally satisfies the pass_condition using static analysis. This is not about running tests — it is about confirming the code contains the structures, functions, and patterns needed to satisfy the condition. The `## Promises` block is the complete formal contract surface; Step 1 verifies its declarations against code. Evidence-record content is support truth for a promise, not a second contract: an explicit contradiction between an evidence-record declaration and a promise or acceptance item is a validate Check 5a/5b finding.
+**Purpose:** For each acceptance item, verify that the code structurally satisfies the pass_condition using static analysis. This is not about running tests — it is about confirming the code contains the structures, functions, and patterns needed to satisfy the condition. The `## Promises` block is the complete formal contract surface; Step 1 verifies its declarations against code.
 
 **Why this is achievable:** A pass_condition like "Returns HTTP 201 with id and created_at" can be verified by checking the handler code returns 201 status and includes those fields in the response struct. The subagent cannot verify the code *works correctly*, but it can verify the code *is structured correctly*.
 
 **Execution steps:**
 
-For each acceptance item in the target spec (evidence-record content is read as the item's context, not as an independent scan object — an explicit contradiction between an evidence-record declaration and a promise or item is a validate Check 5a/5b finding, and the promise block is the formal contract surface, so evidence claims are verified through the promise and the items that prove it):
+For each acceptance item in the target spec (the promise block is the formal contract surface, so behavior claims are verified through the promise and the items that prove it):
 
 1. Read `implementation_surface`, `verification_surface`, and `affects.files` to locate the implementation
 2. Parse the `pass_condition` and extract specific verifiable assertions:
@@ -477,7 +472,7 @@ c. Trace public boundary behavior to implementation, callers, and data flow;
    names and file organization alone do not prove responsibility ownership.
 ```
 
-#### 2. Match against the spec contract surface (main spec + evidence record)
+#### 2. Match against the spec contract surface (main spec)
 
 ```
 For each externally visible behavior discovered in step 1:
@@ -487,12 +482,12 @@ For each externally visible behavior discovered in step 1:
 - If evidence is missing, return the missing read ref line to the coordinator; the coordinator extends the open run with `specflowctl gate-extend` before the surplus judgment.
 
 For each remaining in-scope behavior:
-- Does a promise contract, the Design Narrative, an acceptance item's description
-  or pass_condition, or the evidence record describe it?
+- Does a promise contract, the Design Narrative, or an acceptance item's description
+  or pass_condition describe it?
 - Is it already covered by a declared behavioral requirement or an explicit
   boundary/non-goal?
 
-If the behavior has no correspondence in the main spec or the evidence record → record as a surplus candidate.
+If the behavior has no correspondence in the main spec → record as a surplus candidate.
 ```
 
 #### 3. Filter: externally visible contract behavior or internal implementation detail?
@@ -582,10 +577,9 @@ For surplus mismatches, the first-principles analysis additionally evaluates:
 
 | Context | What to read |
 |---------|-------------|
-| Spec context | The section/group containing the item, sibling items, shared definitions (error codes, types, enums, data models), rationale in section headers, and relevant evidence sections |
+| Spec context | The section/group containing the item, sibling items, shared definitions (error codes, types, enums, data models), and rationale in section headers |
 | Code context | The implementation function body where the mismatch occurs, surrounding logic, related helpers, and callers |
 | Tests | If test files exist for the relevant code module, read their assertions for the mismatched behavior |
-| Evidence context | If the mismatch involves an evidence claim, read the full evidence record to understand the claim's context and relationship to the main spec |
 
 **Analysis instruction (first-principles framework):**
 
@@ -652,7 +646,7 @@ Spec intent: {what the spec is trying to achieve, with context}
 Code intent: {what the code does and why}
 Problem: {one-sentence mismatch statement naming the item and the concrete declaration or behavior — no anchors}
 Evidence:
-  - spec: {verbatim spec text} — {source: item id, section, or evidence section}
+  - spec: {verbatim spec text} — {source: item id or section}
   - code: {verbatim code} — {file:line}
 Impact: {what goes wrong or stays undecidable if this mismatch is not resolved}
 Fix: {the concrete repair action, naming the files it touches}
@@ -725,7 +719,7 @@ Re-verification failure → item moves to the individual group. This runs before
 
 The independent final-synthesis executor may regrade each retained finding's canonical severity per `framework/severity_policy.md` §9 before its synthesis result is accepted:
 - Each finding's severity is assigned by the session that raised it; on retain or merge the final synthesis may raise it conservatively, and may lower it only through the §9.4 evidence-backed regrade
-- Raising: read at least one target file beyond the surface it was graded on that its impact claim depends on (a caller in a dependency unit, the callee implementation, or the evidence section governing the affected behavior), and verify the §9.3 boundary holds against the read evidence
+- Raising: read at least one target file beyond the surface it was graded on that its impact claim depends on (a caller in a dependency unit or the callee implementation), and verify the §9.3 boundary holds against the read evidence
 - Lowering (regrade): read the concrete content proving the assigned grade's impact claim does not hold; the disposition names the target grade strictly below the assigned one (never on a P0), with the evidence as its reason. A finding in a blocking family (contradiction, undefined referenced behavior, unfalsifiable assertion, open decision, broken traceability pin, implementation transcription) is never lowered — suppress it instead when it is a false positive
 - Evidence rules (§9.4): both directions require positive evidence read from the target; no evidence → keep the session-assigned severity
 - Deterministic severity mappings (e.g. Step 1 declaration table rows) keep their contract-decided grade
@@ -851,7 +845,7 @@ The direction table determines WHO decides (the user, per HARD RULE 3a; an `@all
 
 Executing gate commands is user-triggered only (see HARD RULE 2 in `framework/concepts.md`). After a fix is applied, the agent must NOT re-run verify automatically. The agent guides the user to a targeted re-check with the concrete command and waits for the user to trigger it. The same boundary applies inside a `verify@all` / `reverify@all` round: the round is review-only and applies no fixes; any fix after the round requires a separate user instruction, and re-checking requires a new user trigger (`reverify@all` / `verify@all` according to fresh status, see `framework/operations/batch_gates.md` §Round Re-check Boundary):
 
-- **Spec-only fixes** (spec prose, acceptance items, affects fields): map the edits to the affected content — edited body sections → those chapters and their corresponding acceptance items; edited item fields → those items; edited evidence sections → the chapters whose items they support. Propose `verify@{unit}:{keyword}` for a targeted re-check, or `verify@{unit}` if the user wants complete verification.
+- **Spec-only fixes** (spec prose, acceptance items, affects fields): map the edits to the affected content — edited body sections → those chapters and their corresponding acceptance items; edited item fields → those items. Propose `verify@{unit}:{keyword}` for a targeted re-check, or `verify@{unit}` if the user wants complete verification.
 - **Code fixes**: propose `verify@{unit}:{keyword}` (keyword = the fixed feature/area) or `verify@{unit}` for complete verification.
 - Until a re-check is triggered, do NOT claim the fix is verified — report "fixed, pending re-confirmation" (`fixed_pending_recheck`). A finding confirmed resolved by the re-check is reported as `verified` ("Re-check passed.") — this confirms the fix, not cache freshness. Check `fresh` after complete finalization. A checkpoint alone leaves the gate unconfirmed.
 
@@ -879,7 +873,7 @@ After the run's sessions complete, use the highest severity of the retained find
 ==ATOM_BEGIN:cache_evidence_path_forms==
 **Recording cache evidence — tool-generated:** gate cache entries are never agent-declared. `gate-finalize` records one entry per file of the run's input surface (the union of every coverage key's read refs and the cross-synthesis surface), each carrying the whole-file `hash` of the current bytes, plus a per-check marker (check key + lens; failure status on failure records). Reports carry no `Dependency scope` lines; there is nothing for a reviewer to declare and nothing to validate against `read_refs`.
 
-Spec objects that are resolved by name (a dependency unit's main spec or evidence record, a rule file) are recorded as **logical references** instead of physical paths — `unit:{name}` for a unit main spec, `unit:{name}:evidence` for a unit evidence record, `rule:{id}` for a rule file. The run's own target files (the unit's own main spec and evidence record; for a rule target, the candidate rule file and its stable sibling) and code files keep physical paths. A logical reference resolves at freshness time to the current-layer file (candidate first, stable fallback), so promoting the referenced unit or rule does not stale a cache whose recorded content is unchanged (see `framework/validation_cache.md` §Logical References).
+Spec objects that are resolved by name (a dependency unit's main spec, a rule file) are recorded as **logical references** instead of physical paths — `unit:{name}` for a unit main spec and `rule:{id}` for a rule file. The run's own target files (the unit's own main spec; for a rule target, the candidate rule file and its stable sibling) and code files keep physical paths. A logical reference resolves at freshness time to the current-layer file (candidate first, stable fallback), so promoting the referenced unit or rule does not stale a cache whose recorded content is unchanged (see `framework/validation_cache.md` §Logical References).
 ==ATOM_END:cache_evidence_path_forms==
 
 - **If no retained finding remains:** the coverage run writes the verify cache per `framework/validation_cache.md` format:
@@ -902,4 +896,4 @@ Candidate targets, plus stable-only targets with a usable baseline — a delta r
 1. **Preconditions** — the existing cache must have `mode: full` and one of the two baselines: `result: pass` (stale-cache recovery) or `result: fail` + `blocking: true` (failure-record recovery, §Failure recovery). A MISSING cache has no baseline — tell the user `verify@{unit}` must run instead; do not start it. A failure-record recovery of a full-run FAIL's record is anchored to the validated spec — the recovery's `pass`/`carried` items are trusted only because the unit's validate gate has passed (promote enforces this; see §Failure handling by gate role in `framework/validation_cache.md`).
 2. **Plan (derived scope)** — run `specflowctl gate-plan --gate verify --unit {name} --target {candidate|stable} --mode delta` — the planner derives delta or repair from the baseline state (a failure record or a salvaged pass cache with pending `invalidated_checks`). The planner derives the re-run set from each conclusion's own judgment record: a conclusion re-runs when its pinned file, structural region, review protocol or invalidation state no longer holds, when the evidence its key currently requires is not inside the evidence the record read (a new file in the unit's declared surface), or when it has no baseline record; current keys the baseline never declared always run; explicit `--rerun` overrides are added (an explicit unit-scan override re-judges the whole row catalog); a derived repair additionally forces the failed judgments, the persisted `invalidated_checks`, and the failed relationships; a moved final-synthesis standard re-runs the synthesis over the carried local results. No review session is scheduled. It reports the derived re-run set, the carried keys, and any degradation or full-scope statement. A checkpoint P0/P1 is persisted immediately by `gate-invalidate`, so repair re-runs it without any remembered `--rerun` argument. A named read ref without a recorded region identity is treated as changed and its objects re-run (fail closed); when a baseline is unusable for the delta/repair, the planner refuses it and directs a full run. A failure record whose per-check status map is absent, invalid, or inconsistent with its judgment baseline covers the full local scope and re-runs the standing relationship conclusions. The derived set is the whole scope; no later step widens or narrows it.
 3. **Execute** — execute the planned coverage keys (protocol: `framework/verification_scope.md` §Coverage model), generating each session's mission with `gate-mission`; the reviewer submits each report with `gate-submit --run <run_id> --session <session_id> --keys <keys> --report PATH`; and (when relationships are assigned, blocking P0/P1 findings exist, or the final-synthesis standard moved) generate the final synthesis with `gate-mission --run <run_id> --final`. Step 7 applies unchanged: a MISMATCH drives the divergence analysis, with the same input table and Context scope fill rule. Any retained P0/P1 finding from the gate → the finalize writes a **failure record** (`result: fail`, `blocking: true`, severity counts, findings body, `mode: full`, `basis: delta`, per-key `status` map — `fail`/`pass` for the re-run keys, `carried` for the carried-over ones, derived by `gate-finalize` from the accepted reports). Stop and report the failure record; a standalone run presents the findings, while an `@all` round follows `framework/operations/batch_gates.md` §Round Protocol (result file only, not reprinted).
-4. **On PASS** — `gate-finalize` rewrites `verify_result.md` with `result: pass`, `mode: full`, `basis: delta` (or `basis: repair`), `target: candidate` (stable-only target: `target: stable`), `blocking: false`, severity counts, a fresh `timestamp`, and a **complete** `files` list: fresh whole-file `hash` for the re-run paths and the plan-time snapshot's `hash` for the carried-over ones, merged by the tooling. A verify delta records no review record: the tooling derives its scope from each conclusion's own judgment-record pins. Logical references (`unit:{name}` / `unit:{name}:evidence` / `rule:{id}`) are carried over the same way. P2/P3 findings are carried by the severity counts exactly like a full run. A verify delta whose plan re-ran every conclusion still records `basis: delta`; the carry facts live in the plan's `carried_keys` and each judgment's `source`, not in `basis`.
+4. **On PASS** — `gate-finalize` rewrites `verify_result.md` with `result: pass`, `mode: full`, `basis: delta` (or `basis: repair`), `target: candidate` (stable-only target: `target: stable`), `blocking: false`, severity counts, a fresh `timestamp`, and a **complete** `files` list: fresh whole-file `hash` for the re-run paths and the plan-time snapshot's `hash` for the carried-over ones, merged by the tooling. A verify delta records no review record: the tooling derives its scope from each conclusion's own judgment-record pins. Logical references (`unit:{name}` / `rule:{id}`) are carried over the same way. P2/P3 findings are carried by the severity counts exactly like a full run. A verify delta whose plan re-ran every conclusion still records `basis: delta`; the carry facts live in the plan's `carried_keys` and each judgment's `source`, not in `basis`.

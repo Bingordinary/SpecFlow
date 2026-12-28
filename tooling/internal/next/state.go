@@ -19,7 +19,6 @@ type UnitInfo struct {
 	CandidateSpec          string
 	HasStable              bool
 	StableSpec             string
-	EvidenceRecord         []string
 	RuleRefs               []string
 	ImplementationSurfaces []string
 	AffectsFiles           []string
@@ -71,16 +70,6 @@ func DiscoverUnit(repoRoot, unitName string) (*UnitInfo, error) {
 			return nil, fmt.Errorf("read %s: %w", specRef, err)
 		}
 		populateSpecInfo(info, string(data))
-	}
-
-	for _, layer := range []string{"candidate", "stable"} {
-		record, err := specpaths.UnitEvidenceRecord(repoRoot, unitName, layer)
-		if err != nil {
-			return nil, err
-		}
-		if record != nil {
-			info.EvidenceRecord = append(info.EvidenceRecord, record.Path)
-		}
 	}
 
 	return info, nil
@@ -156,13 +145,6 @@ func FormatInfo(info *UnitInfo) string {
 
 	if !info.HasCandidate && !info.HasStable {
 		buf.WriteString("(no design recorded)\n")
-	}
-
-	if len(info.EvidenceRecord) > 0 {
-		buf.WriteString("Evidence record:\n")
-		for _, a := range info.EvidenceRecord {
-			fmt.Fprintf(&buf, "  - %s\n", a)
-		}
 	}
 
 	if len(info.RuleRefs) > 0 {

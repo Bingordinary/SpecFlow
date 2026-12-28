@@ -48,10 +48,10 @@ func TestValidateSuppressionEvidenceControlsFreshnessAndPromote(t *testing.T) {
 	grWriteFile(t, root, proof, "The complete source resolves the apparent contradiction.\n")
 	id := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--inputs-file", grInputsManifest(t, proof))
 	desc := main + ": Description"
-	accept := main + ": Testability / Acceptance Criteria"
+	accept := main + ": Acceptance Items"
 	grSubmitOK(t, root, id, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{"1": {main + ": frontmatter", desc}, "3": {accept}, "6": {accept}}))
-	grSubmitOK(t, root, id, "design", "2. Design soundness: FAIL — apparent contradiction\n3. Scope integrity: PASS — checked\n4. Evidence-driven consistency: PASS — checked\n[P1] design — apparent contradiction (actionable)\n  problem: two design statements appear to disagree\n  evidence: both design statements\n  impact: implementation direction is unclear\n  fix: resolve the apparent contradiction\ncheck-2: "+desc+"\ncheck-4: "+desc+"\nFinding affects: "+grRunFindingID(id, "design", 1)+" = 2\n")
-	grSubmitOK(t, root, id, "acceptance", grValidateReport([]string{"5"}, map[string][]string{"5": {accept}}))
+	grSubmitOK(t, root, id, "design", "2. Design executability: FAIL — apparent contradiction\n3. Scope consistency: PASS — checked\n[P1] design — apparent contradiction (actionable)\n  problem: two design statements appear to disagree\n  evidence: both design statements\n  impact: implementation direction is unclear\n  fix: resolve the apparent contradiction\ncheck-2: "+desc+"\nFinding affects: "+grRunFindingID(id, "design", 1)+" = 2\n")
+	grSubmitOK(t, root, id, "acceptance", grValidateReport([]string{"4"}, map[string][]string{"4": {accept}}))
 	grSubmitOK(t, root, id, "external", grDependenciesReport(map[string][]string{"7": {desc}, "8": {desc}}))
 	grSubmitClarity(t, root, id, main)
 	grSubmitOK(t, root, id, "cross", "Cross-check: PASS — complete decision resolves the apparent contradiction\nFinding disposition: "+grRunFindingID(id, "design", 1)+" = suppressed — the decision evidence resolves the apparent contradiction\nEffective status: 2 = pass\nEffective status: cross = pass\ncross: "+proof+": all\n")

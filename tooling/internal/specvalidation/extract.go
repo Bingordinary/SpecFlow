@@ -148,7 +148,9 @@ func parseAcceptanceItems(content string) []acceptanceItemFields {
 				key, value, _ := strings.Cut(trimmed, ":")
 				key = strings.TrimSpace(key)
 				listField = key
-				if !affectsSubfields[key] {
+				if key == "appendices" {
+					item.affectsProblems = append(item.affectsProblems, "affects.appendices is removed; declare the supported behavior in the main spec Design Narrative and acceptance items")
+				} else if !affectsSubfields[key] {
 					item.affectsProblems = append(item.affectsProblems, fmt.Sprintf("unknown affects field %q", key))
 				}
 				for _, entry := range parseInlineRefList(strings.TrimSpace(value)) {

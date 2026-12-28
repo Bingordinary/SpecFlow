@@ -137,7 +137,7 @@ func runPromote(args []string, stdout, stderr io.Writer) error {
 	repoRootPtr := fs.String("repo-root", ".", "repository root")
 	unitPtr := fs.String("unit", "", "unit name")
 	ruleIDPtr := fs.String("rule", "", "rule id")
-	dropEvidence := fs.Bool("drop-evidence", false, "declare that the candidate dropped the stable evidence record (required before promote deletes it)")
+
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -160,16 +160,12 @@ func runPromote(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintln(stderr, "Flags:")
 		fmt.Fprintln(stderr, "  --unit NAME      Unit name to promote")
 		fmt.Fprintln(stderr, "  --rule ID        Rule id to promote")
-		fmt.Fprintln(stderr, "  --drop-evidence  Declare that the candidate dropped the stable evidence record (required before promote deletes it)")
 		fmt.Fprintln(stderr, "  --repo-root PATH Repository root path (default: .)")
 		return errors.New("missing --unit or --rule flag")
 	}
 
 	if unitName != "" && ruleID != "" {
 		return errors.New("--unit and --rule are mutually exclusive")
-	}
-	if ruleID != "" && *dropEvidence {
-		return errors.New("--drop-evidence applies only to --unit promote")
 	}
 
 	absRoot, err := filepath.Abs(*repoRootPtr)
@@ -226,21 +222,7 @@ func runPromote(args []string, stdout, stderr io.Writer) error {
 	fmt.Fprintf(stdout, "Verify cache: %s\n", verifyResult.Reason)
 	fmt.Fprintln(stdout, "")
 
-	// Check the evidence record is included in validate cache
-	evidenceResult, err := validationcache.CheckEvidenceInCache(absRoot, unitName)
-	if err != nil {
-		return fmt.Errorf("evidence cache check error: %w", err)
-	}
-	if !evidenceResult.Fresh {
-		fmt.Fprintf(stdout, "Evidence cache check: FAIL — %s\n", evidenceResult.Reason)
-		fmt.Fprintln(stdout, "")
-		fmt.Fprintf(stdout, "The evidence record was not validated. Run `validate@%s` first.\n", unitName)
-		return errors.New("evidence validation check failed")
-	}
-	fmt.Fprintf(stdout, "Evidence cache: %s\n", evidenceResult.Reason)
-	fmt.Fprintln(stdout, "")
-
-	result := promote.Promote(absRoot, unitName, *dropEvidence)
+	result := promote.Promote(absRoot, unitName)
 	_, err = fmt.Fprint(stdout, promote.FormatResult(result))
 	if err != nil {
 		return err
@@ -619,7 +601,7 @@ func writeRootUsage(w io.Writer) {
 	fmt.Fprintln(w, "  specflowctl <command> [subcommand] [flags]")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Commands:")
-	fmt.Fprintln(w, "  fork       Fork a stable spec/rule (and evidence record) to candidate layer")
+	fmt.Fprintln(w, "  fork       Fork a stable spec/rule to candidate layer")
 	fmt.Fprintln(w, "  init       Install specFlow framework files and platform hooks")
 	fmt.Fprintln(w, "  doctor     Check installed specFlow structure")
 	fmt.Fprintln(w, "  lint       Read-only mechanical code-hygiene diagnostics (formatting, whitespace)")

@@ -15,12 +15,12 @@ specFlow has two formal object families:
 
 A unit owns behavior truth, implementation planning, implementation work, and verification evidence for one engineering responsibility. A unit may describe a local capability, a service slice, or a complete user-visible result chain.
 
-Unit truth lives in:
+Unit truth lives in the layer's main spec:
 
-| Layer | Main Spec | Evidence Record |
-|---|---|---|
-| stable | `docs/specs/units/stable/unit_{unit}.md` | `docs/specs/units/stable/evidence/unit_{unit}.md` |
-| candidate | `docs/specs/units/candidate/unit_{unit}.md` | `docs/specs/units/candidate/evidence/unit_{unit}.md` |
+| Layer | Main Spec |
+|---|---|
+| stable | `docs/specs/units/stable/unit_{unit}.md` |
+| candidate | `docs/specs/units/candidate/unit_{unit}.md` |
 
 Unit frontmatter records identity and `rule_refs` — the layer is encoded by the file path (see `framework/spec_writing_guide.md` §3).
 
@@ -32,15 +32,10 @@ a consumer reads the unit's formal, externally observable contract. A promise
 states what the unit offers; an acceptance item states how the unit proves a
 promise; the design narrative states why the unit is designed that way.
 
-Consumers read provider promises; they do not read provider acceptance items,
-the evidence record, or code to learn the contract. A contract statement that
-no promise carries is invalid, and an evidence record that introduces
-normative contract content outside a promise is a finding. The evidence record
-records observed behavior that supports acceptance items: if a responsibility
-needs its own contract, dependencies, acceptance items, code scope, or
-independent verification, it is a unit, not an evidence record. A promise
-has its own ID and fingerprint but is not a separate formal object family: it
-has no independent lifecycle.
+Consumers read provider promises; they do not read provider acceptance items or
+code to learn the contract. A contract statement that no promise carries is
+invalid. A promise has its own ID and fingerprint but is not a separate formal
+object family: it has no independent lifecycle.
 
 A promise does not certify its own content: it names its readers — consumers
 that exist independently of the promise's own declaration. The named readers

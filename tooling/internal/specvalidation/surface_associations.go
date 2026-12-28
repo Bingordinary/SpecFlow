@@ -243,13 +243,13 @@ func distinctDeclUnits(refs []SurfaceRef) int {
 }
 
 // checkSurfaceAssociations provides the mechanical declaration evidence behind
-// agent Check 9 (framework/unit_validate_checklist.md Check 9).
+// agent Check 8 (framework/unit_validate_checklist.md Check 8).
 func checkSurfaceAssociations(repoRoot, unitName string) CheckResult {
 	const name = "Surface associations"
 	if _, err := SurfaceAudit(repoRoot); err != nil {
 		return CheckResult{Name: name, Status: Fail, Details: err.Error()}
 	}
-	return CheckResult{Name: name, Status: Pass, Details: "file associations are valid; shared agreements are judged by Check 7"}
+	return CheckResult{Name: name, Status: Pass, Details: "file associations are valid; shared agreements are judged by Check 6"}
 }
 
 // FormatSurfaceAudit displays the audited file associations by unit layer.

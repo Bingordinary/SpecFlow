@@ -44,30 +44,7 @@ func (d *Derivation) selectValidateObjectScope(run *Run, state JudgmentBaseline,
 	if err != nil {
 		return scope, err
 	}
-	evidencePath := ""
-	for _, path := range run.OwnSpecFiles {
-		clean := filepath.ToSlash(path)
-		if !strings.Contains(clean, "/evidence/") {
-			continue
-		}
-		evidencePath = path
-		break
-	}
-	var evidenceText string
-	var evidenceSections []validatekeys.EvidenceSection
-	if evidencePath != "" {
-		data, err := os.ReadFile(filepath.Join(d.root, filepath.FromSlash(evidencePath)))
-		if err != nil {
-			return scope, err
-		}
-		evidenceText = specpaths.NormalizeText(string(data))
-		base := strings.TrimSuffix(filepath.Base(evidencePath), ".md")
-		evidenceSections, err = validatekeys.ParseEvidenceRecord(base, evidenceText, graph)
-		if err != nil {
-			return scope, err
-		}
-	}
-	currentDigests := validatekeys.RegionReadDigests(mainText, graph, evidenceText, evidenceSections)
+	currentDigests := validatekeys.RegionReadDigests(mainText, graph)
 	digestChanged := func(ref string) bool {
 		base, ok := state.ReadDigests[ref]
 		if !ok {
@@ -84,25 +61,17 @@ func (d *Derivation) selectValidateObjectScope(run *Run, state JudgmentBaseline,
 	ownSpecChanged := false
 	for _, path := range run.OwnSpecFiles {
 		ownSet[changeReportKey(path)] = true
-		if ref := logicalEvidenceRef(run, path); ref != "" {
-			ownSet[changeReportKey(ref)] = true
-		}
 	}
-	changedEvidence := false
 	for _, entry := range report.Entries {
 		key := changeReportKey(entry.Path)
 		if !ownSet[key] {
 			continue
 		}
 		ownSpecChanged = true
-		if evidenceRecordBase(entry.Path) != "" {
-			changedEvidence = true
-		}
 	}
 	// Rule and provider changes are matched to the run's actual references.
 	// A path substring such as "rule_" is not a dependency classification:
-	// an evidence record can legitimately contain that spelling, and a rule
-	// file can live outside a directory with that name.
+	// a rule file can live outside a directory with that name.
 	rulePaths := map[string]string{}
 	for _, ref := range run.Refs {
 		if !strings.HasPrefix(ref.Ref, "rule:") {
@@ -127,9 +96,6 @@ func (d *Derivation) selectValidateObjectScope(run *Run, state JudgmentBaseline,
 		}
 		if ref, ok := rulePaths[changeReportKey(entry.Path)]; ok {
 			changedRules[ref] = true
-		}
-		if evidenceRecordBase(entry.Path) != "" {
-			changedEvidence = true
 		}
 	}
 	scope.RuleChanged = len(changedRules) > 0
@@ -198,10 +164,6 @@ func (d *Derivation) selectValidateObjectScope(run *Run, state JudgmentBaseline,
 			return changedRules[ref]
 		case strings.HasPrefix(ref, "provider:"):
 			return providerChangedAny || changedPromises[strings.TrimPrefix(ref, "provider:")]
-		case strings.HasPrefix(ref, "evidence_section:"):
-			return digestChanged(ref)
-		case strings.HasPrefix(ref, "evidence:"):
-			return changedEvidence
 		case strings.HasPrefix(ref, "file:"):
 			path := strings.TrimPrefix(ref, "file:")
 			base, ok := state.FilePresence[path]
@@ -411,20 +373,6 @@ func sameReadSet(a, b []string) bool {
 		}
 	}
 	return true
-}
-
-// evidenceRecordBase reports whether a change-report path is the unit's
-// evidence record, spelled physically (…/evidence/unit_<unit>.md) or
-// logically (unit:<unit>:evidence). It returns "" for any other path.
-func evidenceRecordBase(path string) string {
-	clean := filepath.ToSlash(path)
-	if strings.Contains(clean, "/evidence/") {
-		return strings.TrimSuffix(filepath.Base(clean), ".md")
-	}
-	if strings.HasSuffix(clean, ":evidence") {
-		return clean
-	}
-	return ""
 }
 
 // Provisional, documented cost weights for the delta-vs-full decision. They

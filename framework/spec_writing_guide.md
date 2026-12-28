@@ -149,7 +149,7 @@ Use this procedure to move approved discussion conclusions into formal specFlow 
 
 1. Identify which approved conclusions affect behavior, boundary, acceptance, rule truth, or global rules.
 2. Restate the approved conclusion as current truth content, not as a transcript of the discussion.
-3. Write only current approved truth into the proper candidate, evidence record, Rule, or global rule proposal path.
+3. Write only current approved truth into the proper candidate, Rule, or global rule proposal path.
 4. Do not copy design discussion history, rejected options, or patch-note language into candidate truth.
 5. After writeback, route to the smallest legal next step.
 6. If the approved conclusion describes a larger development chain, write only the durable truth owned by the selected target and rerun routing from current repository truth for the next step.
@@ -200,7 +200,7 @@ Unit cuts should map explicitly onto the project's structure instead of existing
 2. **Do not force responsibility cuts onto technical layering.** When the project structure is organized by technical layer (e.g. controller/service), either refactor the structure first or accept cross-directory units. Forcing responsibility-based cuts onto a non-responsibility structure produces mappings that are unreadable to humans and expensive to repair later.
 3. **Extract cross-cutting constraints as rules.** Constraint-type content (protocols, component contracts) that spans responsibilities should be extracted as shared rules (see §Rule Extraction) instead of being repeated in every unit document. The adoption flow's structure-review step surfaces this option at cut time (see `framework/operations/adopt.md` Step 2). Shared constraints and file associations are defined by §14.4 File Associations and Shared Agreements.
 4. The framework does not force any specific organization: unit cuts are a decision made together with the user, recorded explicitly, and revisited when the structure changes.
-5. **Keep a unit to one responsibility; split when it stops being one.** Behavior that shares no design center with the unit — no shared state, no contract the unit and the behavior jointly define, no shared actor journey — is a separate responsibility: create a new unit for it instead of extending the current one. A unit that bundles independent responsibilities gates, evolves, and promotes them together with no shared reason, and inflates every gate run over it. Splitting the unit is the only remedy that reduces what a gate run and a promote decision carry — the evidence record stays inside the same unit's validation union, so moving content into it changes layering and dependency granularity, not governance weight. Constraints shared between the split parts — protocols and component contracts included — are extracted as rules (item 3), not left as hidden coupling inside one unit. Shared implementation may be associated with several units; verify reuses immutable judgment records when their recorded dependencies still hold — see §14.4 File Associations and Shared Agreements.
+5. **Keep a unit to one responsibility; split when it stops being one.** Behavior that shares no design center with the unit — no shared state, no contract the unit and the behavior jointly define, no shared actor journey — is a separate responsibility: create a new unit for it instead of extending the current one. A unit that bundles independent responsibilities gates, evolves, and promotes them together with no shared reason, and inflates every gate run over it. Splitting the unit is the only remedy that reduces what a gate run and a promote decision carry. Constraints shared between the split parts — protocols and component contracts included — are extracted as rules (item 3), not left as hidden coupling inside one unit. Shared implementation may be associated with several units; verify reuses immutable judgment records when their recorded dependencies still hold — see §14.4 File Associations and Shared Agreements.
 
 ## 3. Unit Frontmatter
 
@@ -222,10 +222,7 @@ rule_refs:
 
 Refs are bare unit or rule names; the ref resolves to the target's current content.
 
-A unit carries observed implementation behavior in a single **evidence record**: `docs/specs/units/<layer>/evidence/unit_<unit>.md`. The record's presence is its declaration — there is no main-spec index field. The record must contain directly readable behavioral truth — not only background, motivation, or patch notes.
-Evidence-record sections are bound to acceptance items by their `Keys:` block. The item id is the mechanical key; a matching section supplies observed support truth for that item. Evidence records are optional, and the reduced validate and verify standards apply the same way whether an item is supported by an evidence record or by design narrative.
-
-Evidence has a defined lifecycle (see §8): adoption records observed behavior, redesigned domains remove their obsolete evidence sections, and the agent decides whether the record is obsolete by deleting its candidate file (promote then drops the stable copy, declared with `--drop-evidence`). Validate Check 4 reports evidence-record contradictions and broken references as blocking findings; stale, unfilled, or unused sections are non-blocking advisories only.
+A unit adopted from existing code is written as an ordinary main spec in the standard shape; see §8.
 
 `rule_exceptions` is an optional frontmatter field recording this unit's approved deviations from rules that apply to it. Format:
 
@@ -240,7 +237,7 @@ Or `rule_exceptions: none`. Rules:
 1. Each referenced `rule` must be a current-layer global rule or a bound rule listed in this unit's `rule_refs`. A reference to any other rule is invalid.
 2. The `reason` must be written justification; exceptions without a reason are invalid.
 3. Exceptions are recorded in the unit spec only — never in the rule file. Rule files do not store unit-specific deviations.
-4. Exceptions are not permanent. Each time the unit opens a candidate round, `validate` Check 8 re-evaluates every recorded exception: if it no longer holds (architecture rewritten, rule changed, or reason expired), it is reported for removal; if it still holds, the reason is re-examined and the exception is kept.
+4. Exceptions are not permanent. Each time the unit opens a candidate round, `validate` Check 7 re-evaluates every recorded exception: if it no longer holds (architecture rewritten, rule changed, or reason expired), it is reported for removal; if it still holds, the reason is re-examined and the exception is kept.
 5. An exception applies only to the unit that records it. It does not exempt any other unit.
 
 `non_behavior_blocks` is an optional frontmatter list naming `## Design Narrative` headings that carry design expression rather than formal behavior — for example context, motivation, terminology, architecture, rationale, examples, or rule alignment:
@@ -251,7 +248,7 @@ non_behavior_blocks:
   - Rejected alternatives
 ```
 
-`non_behavior_blocks` is optional descriptive metadata; the mechanical pre-pass does not enforce narrative coverage, and Check 5a judges the source correspondence of the behavior an item actually claims.
+`non_behavior_blocks` is optional descriptive metadata; the mechanical pre-pass does not enforce narrative coverage, and Check 4a judges the source correspondence of the behavior an item actually claims.
 
 ## 4. Unit Dependencies
 
@@ -263,15 +260,10 @@ a consumer reads the unit's formal, externally observable contract. A promise
 states what the unit offers; an acceptance item states how the unit proves a
 promise; the design narrative states why the unit is designed that way.
 
-Consumers read provider promises; they do not read provider acceptance items,
-the evidence record, or code to learn the contract. A contract statement that
-no promise carries is invalid, and an evidence record that introduces
-normative contract content outside a promise is a finding. The evidence record
-records observed behavior that supports acceptance items: if a responsibility
-needs its own contract, dependencies, acceptance items, code scope, or
-independent verification, it is a unit, not an evidence record. A promise
-has its own ID and fingerprint but is not a separate formal object family: it
-has no independent lifecycle.
+Consumers read provider promises; they do not read provider acceptance items or
+code to learn the contract. A contract statement that no promise carries is
+invalid. A promise has its own ID and fingerprint but is not a separate formal
+object family: it has no independent lifecycle.
 
 A promise does not certify its own content: it names its readers — consumers
 that exist independently of the promise's own declaration. The named readers
@@ -290,11 +282,11 @@ part of the contract fingerprint. A source block change makes the projection
 re-checkable without pretending the consumer contract changed.
 ==ATOM_END:promise_carrier_role==
 
-Everything else in the unit (design narrative, body prose, the evidence record, background, motivation, design discussion) is not a formal behavior carrier.
+Everything else in the unit (design narrative, body prose, background, motivation, design discussion) is not a formal behavior carrier.
 
-**Contract statement definition:** A contract statement declares the unit's externally-observable behavior — behavior a declared consumer must read to use this unit safely: the API surface (endpoints, parameters, status codes), exchanged data formats (field/type/enum names), error codes, protocol names and formats, and timing/consistency guarantees (sync vs async, ordering, timeouts, TTL values a declared consumer must respect). The **external-visibility boundary** — which content is externally observable and which is internal design expression — is defined once, by §15.2; a statement on the internal side of that boundary is not a contract statement even when it states concrete values, because no declared consumer reads it through a promise. `validate` Check 5a checks that each contract-verifying item names its promise and a `source` block that carries the behavior it proves, and flags contradictions between an evidence-record declaration and a promise or item; internal implementation detail declared in the body or the evidence record creates no coverage obligation.
+**Contract statement definition:** A contract statement declares the unit's externally-observable behavior — behavior a declared consumer must read to use this unit safely: the API surface (endpoints, parameters, status codes), exchanged data formats (field/type/enum names), error codes, protocol names and formats, and timing/consistency guarantees (sync vs async, ordering, timeouts, TTL values a declared consumer must respect). The **external-visibility boundary** — which content is externally observable and which is internal design expression — is defined once, by §15.2; a statement on the internal side of that boundary is not a contract statement even when it states concrete values, because no declared consumer reads it through a promise. `validate` Check 4a checks that each contract-verifying item names its promise and a `source` block that carries the behavior it proves; internal implementation detail declared in the body creates no coverage obligation.
 
-Contract statements must be declared in a promise (`validate` Check 5a checks item-promise coverage and source correspondence, and Check 5b checks semantic contradictions; see §8). The cross-unit consistency check (`validate` Check 7) reads the dependency unit's promises through the consumer's `depends_on` edges; the run records the provider promise fingerprints, so a contract change is visible to the delta re-run.
+Contract statements must be declared in a promise (`validate` Check 4a checks item-promise coverage and source correspondence, and Check 4b checks semantic contradictions). The cross-unit consistency check (`validate` Check 6) reads the dependency unit's promises through the consumer's `depends_on` edges; the run records the provider promise fingerprints, so a contract change is visible to the delta re-run.
 
 Each projection is explicit. A promise declares `source:` with the Design
 Narrative block heading(s) it projects; a contract-verifying acceptance item
@@ -394,7 +386,7 @@ Rule files must not provide consumer truth. `bound_objects` is ignored as a cons
 
 ### 6.4 Spec Deletion
 
-Units, bound and global rules, and evidence records are deleted by deleting their files — there is no removal command and no deletion approval protocol. The agent decides whether a responsibility or constraint has ended; no consumers is not a deletion reason. Deleting an evidence record is deleting its candidate file (promote then drops the stable copy, declared with `--drop-evidence`); retiring a whole unit or rule is deleting its candidate and stable files. The affected unit's next `validate` reports any dangling structured reference. The tooling reclaims a retired target's durable records — its validation caches, promise state, and publication baseline — at the next sweep (`gate-plan`, a successful `promote`, or `specflowctl clean`), so deleting the spec files is the whole deletion: no manual meta cleanup is required (see `framework/validation_cache.md` §Run lifecycle). Normal promote retains rules even when a unit drops them, and fresh reports check status without recommending deletions.
+Units, bound and global rules are deleted by deleting their files — there is no removal command and no deletion approval protocol. The agent decides whether a responsibility or constraint has ended; no consumers is not a deletion reason. Retiring a whole unit or rule is deleting its candidate and stable files. The affected unit's next `validate` reports any dangling structured reference. The tooling reclaims a retired target's durable records — its validation caches, promise state, and publication baseline — at the next sweep (`gate-plan`, a successful `promote`, or `specflowctl clean`), so deleting the spec files is the whole deletion: no manual meta cleanup is required (see `framework/validation_cache.md` §Run lifecycle). Normal promote retains rules even when a unit drops them, and fresh reports check status without recommending deletions.
 
 ## 7. Acceptance Criteria
 
@@ -437,7 +429,7 @@ acceptance_item_set:
 | `description` | yes | Description of the acceptance item's behavior. For `testable` items, must use Gherkin-style Given/When/Then scenarios (see [§Gherkin-style Description Convention](#gherkin-style-description-convention)). For non-testable items, plain language is acceptable. |
 | `verification_type` | yes | How this item is verified: `testable` (automated test), `inspectable` (file/artifact inspection), `reviewable` (human review) |
 | `verification_surface` | yes | Where verification is targeted (e.g. `internal_flow`, `api`, `ui`) |
-| `implementation_surface` | yes | Implementation code surface path: a single repository-relative file or directory. A directory expands to its repository-content files — the files Git tracks plus untracked files that are not ignored; ignored dependencies and build output are not part of the surface. During design-first rounds the value may be the placeholder `<pending>` (the path is not yet known); it must be replaced with the real path before verify. A spec whose every item is still `<pending>` and that resolves no code file has no verifiable object, so verify planning rejects it before any reviewer runs; a partially backfilled spec still plans, and verify reports each leftover `<pending>` as a MISMATCH. The value is a literal anchor: it is matched against the working tree exactly as written, and semicolon-separated lists and wildcard patterns are not interpreted — declare one path per item and list additional files in `affects.files`. A non-`<pending>` value must resolve to at least one real file; `specflowctl validate` Check 3 and verify planning reject a value that does not. A spec document is not an implementation code surface: a value inside the spec tree (`docs/specs/` — a unit or rule spec, an evidence record, or a meta record) is rejected by the same Check 3 and verify planning, whether or not it resolves; reference a spec document through `affects.evidence_files` instead, and declare a contract dependency on the consumer promise's `depends_on` (§12). Files participating in this unit behavior may be shared (see §14.4 File Associations and Shared Agreements) |
+| `implementation_surface` | yes | Implementation code surface path: a single repository-relative file or directory. A directory expands to its repository-content files — the files Git tracks plus untracked files that are not ignored; ignored dependencies and build output are not part of the surface. During design-first rounds the value may be the placeholder `<pending>` (the path is not yet known); it must be replaced with the real path before verify. A spec whose every item is still `<pending>` and that resolves no code file has no verifiable object, so verify planning rejects it before any reviewer runs; a partially backfilled spec still plans, and verify reports each leftover `<pending>` as a MISMATCH. The value is a literal anchor: it is matched against the working tree exactly as written, and semicolon-separated lists and wildcard patterns are not interpreted — declare one path per item and list additional files in `affects.files`. A non-`<pending>` value must resolve to at least one real file; `specflowctl validate` Check 3 and verify planning reject a value that does not. A spec document is not an implementation code surface: a value inside the spec tree (`docs/specs/` — a unit or rule spec or a meta record) is rejected by the same Check 3 and verify planning, whether or not it resolves; reference a spec document through `affects.evidence_files` instead, and declare a contract dependency on the consumer promise's `depends_on` (§12). Files participating in this unit behavior may be shared (see §14.4 File Associations and Shared Agreements) |
 | `verification_method` | yes | The verification method in one sentence (e.g. "Go test for demo behavior"). No step-by-step test plan and no test-double names — see §15.3 |
 | `pass_condition` | yes | What constitutes a pass |
 | `runnable` | yes | `yes` or `no` |
@@ -451,7 +443,7 @@ acceptance_item_set:
 When `verification_type` is `inspectable`, the `evidence_requirements` should specify what inspection evidence is needed.
 When `verification_type` is `reviewable`, human review is the primary verification method; `evidence_requirements` may include `human_review_pass`.
 
-A contract-verifying item's `description` and `pass_condition` must not contradict the `contract` of the promise it names; `validate` Check 5b owns that comparison. The item states one specific check of the promise, not a second contract.
+A contract-verifying item's `description` and `pass_condition` must not contradict the `contract` of the promise it names; `validate` Check 4b owns that comparison. The item states one specific check of the promise, not a second contract.
 
 When `verification_type` is `testable`, the acceptance item's `description` and `pass_condition` should be designed so they can be decomposed into a set of unit test scenarios. See `framework/test_decomposition_standard.md` for the decomposition methodology.
 
@@ -533,11 +525,11 @@ Splitting is legitimate when any condition fails. Examples:
 
 #### Relationship to validate
 
-`validate` Check 5a uses this standard as its granularity baseline: coverage extraction operates on behavior domains — error paths, boundary cases, and state transitions of the same behavior subject are scenarios of one domain, not separate domains. The correspondence runs both ways: an item whose behavior subject no longer appears as a designed behavior in the spec union is an orphan traceability clue, reported by `validate` Check 5a as a non-blocking advisory unless it contradicts another statement (see §9 Cleanup obligation). Extraction targets only formal behavior (see `framework/spec_writing_guide.md` §4 Formal behavior carrier): non-constraining narrative (design discussion, motivation, illustrative examples) does not create coverage obligations. See `framework/unit_validate_checklist.md` §5a.
+`validate` Check 4a uses this standard as its granularity baseline: coverage extraction operates on behavior domains — error paths, boundary cases, and state transitions of the same behavior subject are scenarios of one domain, not separate domains. The correspondence runs both ways: an item whose behavior subject no longer appears as a designed behavior in the spec union is an orphan traceability clue, reported by `validate` Check 4a as a non-blocking advisory unless it contradicts another statement (see §9 Cleanup obligation). Extraction targets only formal behavior (see `framework/spec_writing_guide.md` §4 Formal behavior carrier): non-constraining narrative (design discussion, motivation, illustrative examples) does not create coverage obligations. See `framework/unit_validate_checklist.md` §Sub-check 4a.
 
 ### Contract Substance Baseline
 
-Promises are the formal behavior carrier of a unit (see §4); acceptance items prove them. A cross-unit check reads the provider's promise, so an acceptance item's job is to make that promise falsifiable against code: an item that carries no concrete check leaves the verification empty. The following rules are the **generation standard** — every acceptance item must satisfy all five. `validate` Check 5e enforces them. Concrete values must represent genuine Contract Anchors owned by the unit or exported by dependencies per §14 (Truth Ownership Framework); enumerating private implementation mechanisms, transient test fixtures, or collaborating unit internals is prohibited.
+Promises are the formal behavior carrier of a unit (see §4); acceptance items prove them. A cross-unit check reads the provider's promise, so an acceptance item's job is to make that promise falsifiable against code: an item that carries no concrete check leaves the verification empty. The following rules are the **generation standard** — every acceptance item must satisfy all five. `validate` Check 4e enforces them. Concrete values must represent genuine Contract Anchors owned by the unit or exported by dependencies per §14 (Truth Ownership Framework); enumerating private implementation mechanisms, transient test fixtures, or collaborating unit internals is prohibited.
 
 | Rule | Requirement | Rejected form |
 |---|---|---|
@@ -574,66 +566,21 @@ The item is falsifiable (a broken login fails it) but carries zero contract elem
 
 The item carries concrete elements (status codes, error code, token format, expiry bound) that make the promise verifiable against code.
 
-## 8. Evidence Record
+## 8. Spec Adoption
 
-An evidence record is support truth for one unit: the observed implementation behavior behind the acceptance items it supports. It does not replace the unit main Spec.
+Spec adoption brings an existing implementation under SpecFlow governance by writing the candidate main spec directly from the code (`framework/operations/adopt.md`). Adoption produces the same unit artifact as design-first work: one main spec with Design Narrative, Promises, and Acceptance Items.
 
-Evidence-record ownership is derived from the deterministic path and the record's frontmatter, not from a main-Spec index.
+### Adopted units
 
-**Contract content belongs to a promise:** the carrier rule in §4 applies. API contracts, data type definitions, error codes, and state machine transitions declared in the record are normative contract content and should be carried by a promise in the main spec's `## Promises` section, scoped to externally-observable content per §15.2's external-visibility boundary. This is authoring guidance under §15, not a separate gate obligation: `validate` Check 5a flags an explicit contradiction between an evidence-record declaration and a promise or item, rather than requiring every evidence-record sentence to be duplicated in a promise. Internal implementation detail declared in the record is design expression and creates no coverage obligation.
+An adopted unit follows the standard unit shape and the standard validate and verify standards. The main spec is the only unit document; there is no separate observed-behavior record, item key binding, or lifecycle to maintain.
 
-Each unit evidence record must:
+### Authoring an adopted unit
 
-1. use the current path shape for its layer and unit id
-2. declare `unit: {unit}` in frontmatter
-3. contain at least one `##` section; an emptied record fails mechanically and must be deleted
-
-A unit carries at most one evidence record, at a deterministic path:
-- Candidate: `docs/specs/units/candidate/evidence/unit_{unit}.md`
-- Stable: `docs/specs/units/stable/evidence/unit_{unit}.md`
-
-**Body references:** The spec body references other specs by concept name or file name, never by layer-prefixed path. Candidate paths break after promote (candidate files are deleted) and stable paths point to the prior-consensus layer during an active candidate round. The evidence record is located by its deterministic path, so the body never spells it; the item keys are the binding. See §12.
-
-### Spec Deletion
-
-Deletion is an ordinary file edit; there is no removal command. Deleting a unit's evidence record is deleting its candidate file — promote drops the old stable copy as a mirror, declared with `--drop-evidence`, so no separate stable-layer step remains. Retiring a whole unit or rule is deleting its candidate and stable files.
-
-### Evidence sections and Keys
-
-Every evidence-record `##` section declares its bound acceptance item in a `Keys:` block immediately after the heading:
-
-```markdown
-## AUTH-AC-001 — Login flow
-
-Keys:
-  - item:AUTH-AC-001
-
-observed behavior...
-```
-
-The vocabulary is closed: exactly one `item:<acceptance-item-id>` key per section, and exactly one section per evidence-driven item.
-
-`Keys:` must be the first non-blank content after the heading. A missing or unknown key, a duplicate key within one section, a second key, or a key that does not resolve fails `gate-plan`/`validate keys` (and mechanical `validate candidate` check 10). The content below `Keys:` may be prose; `###` subsections are content of the parent `##` section.
-
-### Evidence Lifecycle
-
-Evidence records are transitional artifacts created by the adoption flow for existing-code onboarding (`framework/operations/adopt.md`). They record observed implementation behavior per behavior domain — one section per behavior domain, each domain corresponding to exactly one acceptance item in the main spec. Each behavior-domain section is a `##` heading plus a `Keys:` block with exactly one `item:<id>` key; the key binds the record section to the item and, through the item's `source`, to its Design Narrative block.
-
-The replacement path is incremental, matching how real projects replace old behavior:
-
-1. **Adoption round:** the record covers all behavior domains; every evidence-driven acceptance item has a `##` section keyed `item:<item-id>`.
-2. **Incremental replacement:** when a behavior domain is redesigned in a later iteration, the corresponding acceptance item is converted to design-driven (delete its evidence section, provide design rationale); other domains keep their evidence sections.
-3. **Final round:** after the agent confirms the record is obsolete, delete its candidate file (promote then drops the stable copy, declared with `--drop-evidence`).
-
-Zombie, orphan, and residual evidence states are not blocking lifecycle defects under the reduced validate standard: an unknown `item:` key is rejected mechanically, and a section that directly contradicts the main spec or breaks a reference is a Check 4 finding; other stale or unused sections are at most non-blocking advisories.
-
-The record states the current rule or design as directly readable truth: observed behavior, not only background, motivation, principles, or patch notes.
-
-### Evidence Record Operations
-
-Before a unit fork or promote writes any file, the tooling resolves the unit's evidence record and checks the destination's path and frontmatter ownership. The destination must belong to the same unit. A different owner, unreadable file, or missing/inconsistent ownership rejects the operation with the destination path before changing main specs, evidence records, candidates, caches or baselines. The ownership check does not authorize another unit to replace an existing file.
-
-The `specflowctl fork --unit <name>` command copies the record automatically. Always use `specflowctl fork` for this operation; manual copy leaves omission risk. After editing, delete an obsolete draft record by deleting its candidate file; promote removes the stable copy.
+1. Read the code and identify behavior domains, externally observable contracts, and boundary behaviors.
+2. Write `## Design Narrative` blocks that state the adopted responsibility and the design decision to retain the observed behavior; do not invent rationale the code does not support.
+3. Write `## Promises` from the contracts the code actually offers and `## Acceptance Items` from the behavior domains it implements. Every promise and contract-verifying item declares `source:` naming the Design Narrative block it projects.
+4. Keep the spec to governed behavior: entry and exit points, the normal path, key error paths, and boundary conditions. Internal code details stay in the code.
+5. Later redesigns edit the main spec through the ordinary candidate round.
 
 ## 9. Authoring Baseline
 
@@ -693,7 +640,7 @@ Narrative prose follows §12 Prose Content Rules (no code file paths, no layer-p
 
 **Ordering statements and the content boundary.** The decision-closure obligation on ordered steps does not conflict with §15.2's exclusion of internal rendering order, prompt block layout, and internal section ordering: §15.2 decides whether an ordering statement may be stated, this contract decides whether the stated content is clear. See §15.2 "Ordering and layout against §9" for where the boundary falls.
 
-**Enforcement (validate Checks 2 and 10).** Verify gate behavior does not grade prose style. Validate Check 2 checks design executability: every decision needed by the current declared scope is defined or explicitly bounded. Validate Check 10 checks internal consistency: two authoritative statements in the spec union must not directly contradict each other. A missing current-scope decision and a direct contradiction are P0/P1 findings; localized wording suggestions are non-blocking advisories.
+**Enforcement (validate Checks 2 and 9).** Verify gate behavior does not grade prose style. Validate Check 2 checks design executability: every decision needed by the current declared scope is defined or explicitly bounded. Validate Check 9 checks internal consistency: two authoritative statements in the spec union must not directly contradict each other. A missing current-scope decision and a direct contradiction are P0/P1 findings; localized wording suggestions are non-blocking advisories.
 
 ### Spec-First Planning and Execution Lifecycle
 
@@ -705,9 +652,9 @@ A Spec is not a post-hoc implementation journal (§15.1 Current truth only); it 
 
 ### Cleanup obligation (behavior retirement)
 
-When a candidate round retires or replaces a designed behavior, the same round retires the content that carried it: its acceptance items (an item left behind is an orphan traceability clue, reported as a non-blocking advisory by `validate` Check 5a unless it contradicts another statement), its evidence sections (delete the candidate evidence record or the retired section; contract content that contradicts a promise or acceptance item is a Check 5a finding), and the narrative that described the retired behavior's operation. The candidate is current truth, not an accumulation of prior rounds; decision rationale that explains the replacement — including the rejected alternative — is legitimate design expression and stays.
+When a candidate round retires or replaces a designed behavior, the same round retires the content that carried it: its acceptance items (an item left behind is an orphan traceability clue, reported as a non-blocking advisory by `validate` Check 4a unless it contradicts another statement) and the narrative that described the retired behavior's operation. The candidate is current truth, not an accumulation of prior rounds; decision rationale that explains the replacement — including the rejected alternative — is legitimate design expression and stays.
 
-An undeclared removal is not a candidate change: the round's declared scope owns it. The checks close direct contradictions and uncovered promises — an item whose design remains may still trace a behavior that no longer exists, and a design removed while its item states a contradiction is a Check 10 finding — but a behavior both sides still carry is indistinguishable from an intended behavior, so retirement is a declared-change responsibility, not a document-diff check.
+An undeclared removal is not a candidate change: the round's declared scope owns it. The checks close direct contradictions and uncovered promises — an item whose design remains may still trace a behavior that no longer exists, and a design removed while its item states a contradiction is a Check 9 finding — but a behavior both sides still carry is indistinguishable from an intended behavior, so retirement is a declared-change responsibility, not a document-diff check.
 
 ## 10. Rule Scope Resolution
 
@@ -751,32 +698,32 @@ This rule does not apply to:
 
 ## 13. Section Regions
 
-The unit's own main spec must be section-splittable: the content is split by `##` headings — the frontmatter region (file head through the line before the first `##` heading) and one region per `##` heading. Section boundaries define where an `acceptance_item_set` ends (a `##` heading terminates the set); the three-section shape and order are enforced mechanically by the promise-model check (check 9 of `validate candidate`), and region locatability by mechanical check 7. The structure still keeps the spec machine-locatable and keeps edits contained for the delta re-run.
+The unit's own main spec must be section-splittable: the content is split by `##` headings — the frontmatter region (file head through the line before the first `##` heading) and one region per `##` heading. Section boundaries define where an `acceptance_item_set` ends (a `##` heading terminates the set); the three-section shape and order are enforced mechanically by the promise-model check (check 8 of `validate candidate`), and region locatability by mechanical check 6. The structure still keeps the spec machine-locatable and keeps edits contained for the delta re-run.
 
 A verify item conclusion pins the `source` blocks it projects, so the narrative must be addressable at a finer grain than the section: the Design Narrative's own subsections are the anchor unit.
 
 1. **`##`-organized body:** all spec body content must live inside `##` heading sections. The frontmatter region may contain only the YAML frontmatter block, the `#` document title, and blank lines — any other content before the first `##` heading is stray prose (validate Check 1 fails the spec on it; restructure the spec so the region holds only the YAML block, the title, and blank lines).
-2. **Unique headings at every level:** heading texts must be unique within the file at all levels (`#` through `######`). A source projection or unit-scan declaration locates a narrative block by heading text and a duplicated text cannot be located unambiguously, so mechanical check 7 fails a duplicated heading of any level.
-3. **`###`-organized Design Narrative:** every line of `## Design Narrative` must live inside a `###` or deeper block — the section heading may be followed only by heading lines, never by prose. An item's `source` and the unit-scan declaration rows use the narrative block headings and promise entries (`framework/verification_scope.md` §Verify scope), so prose sitting directly under the section heading would belong to no anchor and be silently uncovered; mechanical check 7 fails it. Each `###` block should cover one decision, on the same cohesion reasoning as item 4. A promise's or acceptance item's `source` names one of these blocks by heading text; the block is the projection unit, so keep it cohesive enough that one block carries one contract subject.
+2. **Unique headings at every level:** heading texts must be unique within the file at all levels (`#` through `######`). A source projection or unit-scan declaration locates a narrative block by heading text and a duplicated text cannot be located unambiguously, so mechanical check 6 fails a duplicated heading of any level.
+3. **`###`-organized Design Narrative:** every line of `## Design Narrative` must live inside a `###` or deeper block — the section heading may be followed only by heading lines, never by prose. An item's `source` and the unit-scan declaration rows use the narrative block headings and promise entries (`framework/verification_scope.md` §Verify scope), so prose sitting directly under the section heading would belong to no anchor and be silently uncovered; mechanical check 6 fails it. Each `###` block should cover one decision, on the same cohesion reasoning as item 4. A promise's or acceptance item's `source` names one of these blocks by heading text; the block is the projection unit, so keep it cohesive enough that one block carries one contract subject.
 4. **One topic per section (cohesion):** each `##` section must cover one semantic topic, so an edit stays contained in one section. If editing any small part of a section tends to touch content across its whole span, the section is too coarse — split it. Cohesion keeps a recorded change set focused, which is what a delta re-run reasons about.
 5. **`###` and deeper headings** belong to their `##` section — they never terminate the acceptance item set — and they are the **anchor unit** for source projections and unit-scan declaration rows: a conclusion pins the `###` (or deeper) block it declares, and a promise or item `source` names the same block, so an edit to a sibling block does not re-run it. A block runs from its heading through the line before the next heading of the same or a shallower level. The shape rule in the Promise Model section defines where `###` is allowed. For region mechanics, a `##` heading ends the `acceptance_item_set`, so keep the item set inside one `##` section.
 6. **Naming stability:** headings are part of the region content — the acceptance item set's structural identity changes with any content inside it, so rename deliberately (a rename is a semantic signal, not a cosmetic edit). A narrative-block heading is also its own locator: renaming it makes every conclusion that pinned it re-run, and every promise or item that named it as `source` fail to resolve, because the anchor no longer exists.
 7. **Fenced code blocks are content:** `##`-like lines inside ``` or ~~~ fences are not headings — the region mechanism never splits on them, and a fenced `acceptance_item_set:` example never starts the acceptance region. Writing examples that show headings or item sets inside fences is fully legal. A fence cannot cross a `##` heading: close the fence before the next real heading, or the fence's closing line is consumed by the section.
-8. **Scope:** this rule applies to the unit's own main spec. Evidence records and rule files need no section structure.
-9. **Reserved heading name:** `frontmatter` is a reserved spelling — it names the pre-heading region (heading `""`), so a real `## frontmatter` section cannot be located by section structure (validate Check 7 fails the reserved name). Choose a different heading text.
+8. **Scope:** this rule applies to the unit's own main spec. Rule files need no section structure.
+9. **Reserved heading name:** `frontmatter` is a reserved spelling — it names the pre-heading region (heading `""`), so a real `## frontmatter` section cannot be located by section structure (validate Check 1 fails the reserved name). Choose a different heading text.
 10. **Fixed section order:** the three-section order and its structural rules are defined once by the Promise Model section (`framework/core/promise_model.md` §Unit spec shape). The acceptance item set remains the **last** content of the file — no heading of any level (`#` through `######`, not only `##`) and no narrative follows it (see §9 Document shape). Set-level content inside the item set is attributed to the last item's region (see §7).
-11. **Narrative block organization:** every **direct-content** block under `## Design Narrative` (a `###`-or-deeper heading that carries prose, a table, or a code block of its own, not merely child headings) may describe formal behavior that a promise or acceptance item projects or design expression. `non_behavior_blocks` is optional descriptive metadata naming design-expression headings; the mechanical pre-pass does not enforce narrative coverage, and Check 5a judges whether a declared `source` exists and corresponds to the behavior the item claims. Ancestor source coverage is inherited (a `source` naming a `###` block covers its deeper children).
+11. **Narrative block organization:** every **direct-content** block under `## Design Narrative` (a `###`-or-deeper heading that carries prose, a table, or a code block of its own, not merely child headings) may describe formal behavior that a promise or acceptance item projects or design expression. `non_behavior_blocks` is optional descriptive metadata naming design-expression headings; the mechanical pre-pass does not enforce narrative coverage, and Check 4a judges whether a declared `source` exists and corresponds to the behavior the item claims. Ancestor source coverage is inherited (a `source` naming a `###` block covers its deeper children).
 
 `source` introduces no second anchor type. A source value is a heading text
 that resolves through the `###`-or-deeper block locator. Do not add line numbers, generated slugs, or inline
 `contract:<id>` anchors: if a heading block is too coarse for a projection,
 split it into cohesive blocks first.
 
-A spec that fails the structure (no `##` heading, duplicated heading texts, the reserved `frontmatter` name, stray pre-heading content, Design Narrative prose outside every `###` block, or a section order that violates item 10) fails the mechanical pre-pass (frontmatter, anchor, region, and promise-model checks) and agent validate Check 1/Check 7 for any semantic residue. The fix direction is restructuring the spec per this section.
+A spec that fails the structure (no `##` heading, duplicated heading texts, the reserved `frontmatter` name, stray pre-heading content, Design Narrative prose outside every `###` block, or a section order that violates item 10) fails the mechanical pre-pass (frontmatter, anchor, region, and promise-model checks) and agent validate Check 1 for any semantic residue. The fix direction is restructuring the spec per this section.
 
 ## 14. Abstraction Boundaries and Anti-Hardcoding Guidelines (The Truth Ownership Framework)
 
-A specification requires determinism to be verifiable, but over-specification destroys resilience and creates brittle, dangling couplings. This section establishes the **Truth Ownership Framework** to resolve the tension between contract substance (the concrete value requirement of §7 and Check 5e) and unacceptable hardcoding.
+A specification requires determinism to be verifiable, but over-specification destroys resilience and creates brittle, dangling couplings. This section establishes the **Truth Ownership Framework** to resolve the tension between contract substance (the concrete value requirement of §7 and Check 4e) and unacceptable hardcoding.
 
 ### 14.1 The Core Principle: Truth Ownership Laws
 
@@ -786,7 +733,7 @@ Whether a concrete value or assertion is an acceptable **Contract Anchor** or an
    - *Allowed*: The owner unit defines its public HTTP route (`/api/v1/sessions`), return status codes (`201 Created`, `401 Unauthorized`), caller-facing limits (`maxLoops = 20` on a run request, `tokenExpiry = 3600s` on an issued token), and exported serialization keys (`session_id`).
    - *Forbidden*: Non-owner units declaring or duplicating these definitions as private constants or independent tables. An owner declaring an internal value — an internal buffer size, an internal retry count, an internal loop cap — is over-specification under §15.2, not a contract anchor.
 
-2. **Visibility Law (Anti-Shadowing Law)**: Cross-unit contract assertions must anchor strictly to **formal behavior carriers** — the promises exported by collaborating units. A provider's acceptance items and evidence record are not its contract.
+2. **Visibility Law (Anti-Shadowing Law)**: Cross-unit contract assertions must anchor strictly to **formal behavior carriers** — the promises exported by collaborating units. A provider's acceptance items are not its contract.
    - *Allowed*: Referencing exported contract constants (e.g. `contracts.SpanAttr*`), standard protocol events (`DELEGATE_TASK_REQUESTED`), or describing behaviorally what must be exchanged.
    - *Forbidden (over-specified internal contracts)*: Non-owner units enumerating internal, volatile, or unexported parameter names/fields of collaborating units.
 
@@ -825,7 +772,7 @@ Whether a concrete value or assertion is an acceptable **Contract Anchor** or an
 
 Units describe independent responsibilities. Behavior, data meaning and shared agreements still have one authoritative source. Shared constraints belong in rules, consumed through `rule_refs`, rather than being restated in unit specs. Genuine behavior dependencies use the consumer promise's `depends_on`.
 
-Declare paths relevant to the acceptance item. Validate Check 6 checks that declared references resolve and listed paths exist; it does not judge ownership categories or whether a file should be evidence beyond those mechanical field rules. Shared-agreement single-source consistency is design-time guidance, not a Check 7 gate judgment; Check 9 reports the mechanical file-association audit. Unit responsibility boundaries remain the responsibility of the scope consistency check. File overlap alone is not a finding.
+Declare paths relevant to the acceptance item. Validate Check 5 checks that declared references resolve and listed paths exist; it does not judge ownership categories or whether a file should be evidence beyond those mechanical field rules. Shared-agreement single-source consistency is design-time guidance, not a Check 6 gate judgment; Check 8 reports the mechanical file-association audit. Unit responsibility boundaries remain the responsibility of the scope consistency check. File overlap alone is not a finding.
 
 
 ### 14.5 Association display
@@ -834,7 +781,7 @@ Declare paths relevant to the acceptance item. Validate Check 6 checks that decl
 
 ## 15. Spec Content Boundary
 
-This section defines the authoring boundary for what content belongs in a Spec. Only the parts the gates still own are enforced: unit Check 5a checks acceptance-item coverage and source correspondence (including explicit evidence-record contradictions), Check 5b checks semantic contradictions, and Check 5e checks item verifiability; rule Check 6 checks rule body quality. The remaining boundary guidance is design-time writing guidance, not a SpecFlow gate obligation. §14 governs who owns a truth across units; this section governs whether a piece of content belongs in a Spec in the first place — a unit's own internals are not exempt.
+This section defines the authoring boundary for what content belongs in a Spec. Only the parts the gates still own are enforced: unit Check 4a checks acceptance-item coverage and source correspondence, Check 4b checks semantic contradictions, and Check 4e checks item verifiability; rule Check 6 checks rule body quality. The remaining boundary guidance is design-time writing guidance, not a SpecFlow gate obligation. §14 governs who owns a truth across units; this section governs whether a piece of content belongs in a Spec in the first place — a unit's own internals are not exempt.
 
 **The boundary:** a Spec states only content that is **currently true, externally observable, and not stated elsewhere.** "Externally observable" is judged from the **declaration surface**, never from implementation files: content is externally observable when a **declared consumer** reads it, is bounded by it, or is affected by it. The declaration surface of a unit is its own promises (the `## Promises` block) together with the promises of every unit named by its promises' `depends_on` edges. The declaration surface of a rule is the units that consume it through `rule_refs`. A caller, dependent unit, or other consumer that no declaration names is not a declared consumer and cannot make content observable — the judgment is a claim about what the Spec declares, not about runtime behavior, and the runtime observation that would settle it (the implementation files) is outside the judgment surface.
 
@@ -868,7 +815,7 @@ The Spec states externally observable behavior: content a declared consumer read
 
 **Internal policy values** (internal buffer sizes, queue capacities, thresholds, retry/backoff values, internal timing) are decisions, not transcription. Stated in the narrative **as a decision with its reason** ("compression triggers at 90% capacity, because below that the eviction tail starves the hot set"), they are legal design expression; the ownership test of §9 — still true after renaming every internal identifier — is the placement judgment. They are prohibited in a promise and in an acceptance item: neither carrier states internal policy, both state externally observable contract (§15 declaration surface; this placement rule is authoring guidance, not a separate validate step).
 
-**Prohibited — the unit's own design record:** content whose subject is the Spec document itself — its sections, headings, or field values, the evidence record's layout, or any other property of the design record (for example "the unit's document contains six sections"). The Spec document's structure is a format constraint of this framework, enforced mechanically on the file (promise-model check 9 of `validate candidate`, §13), so it is never restated as an acceptance item. The boundary is the record, not the product: a document the unit produces for its consumers is the unit's output, and its observable properties are behavior stated under the categories below.
+**Prohibited — the unit's own design record:** content whose subject is the Spec document itself — its sections, headings, or field values or any other property of the design record (for example "the unit's document contains six sections"). The Spec document's structure is a format constraint of this framework, enforced mechanically on the file (promise-model check 8 of `validate candidate`, §13), so it is never restated as an acceptance item. The boundary is the record, not the product: a document the unit produces for its consumers is the unit's output, and its observable properties are behavior stated under the categories below.
 
 **Allowed — externally observable:**
 

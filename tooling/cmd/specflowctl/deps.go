@@ -247,7 +247,7 @@ func writeUnitDeps(stdout io.Writer, graph *unitgraph.Graph, issues []string, un
 		fmt.Fprintln(stdout, "promotion symptom of the unit dependency cycle reported above: validate fails")
 		fmt.Fprintln(stdout, "these units, and publishing a provider does not clear the unit cycle. Split")
 		fmt.Fprintln(stdout, "the dependency or redraw the unit boundaries (see")
-		fmt.Fprintln(stdout, "specflow/framework/unit_validate_checklist.md Check 8).")
+		fmt.Fprintln(stdout, "specflow/framework/unit_validate_checklist.md Check 7).")
 	} else {
 		fmt.Fprintln(stdout, "Publication cycle: none")
 	}

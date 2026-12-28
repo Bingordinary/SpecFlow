@@ -2,7 +2,6 @@ package gaterun
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -48,13 +47,13 @@ type UnitScanRow struct {
 	Providers []string
 }
 
-// unitScanRowCatalog lists the unit-level scan's checklist rows from the unit
-// spec's structured content: one declaration row per promise entry and per
-// evidence-record section, one surplus row per declared code file, one
-// non-runnable row per `runnable: no` acceptance item, and one coverage row
-// for the Step 5 Part 2 runnable-set assessment. The catalog is derived
-// mechanically — the planner and the record builder share it, so a row the
-// catalog declares can never be silently skipped by a report.
+// UnitScanRowCatalog lists the unit-level scan's checklist rows from the unit
+// spec's structured content: one declaration row per promise entry, one
+// surplus row per declared code file, one non-runnable row per `runnable: no`
+// acceptance item, and one coverage row for the Step 5 Part 2 runnable-set
+// assessment. The catalog is derived mechanically — the planner and the
+// record builder share it, so a row the catalog declares can never be silently
+// skipped by a report.
 func UnitScanRowCatalog(root string, run *Run) ([]UnitScanRow, error) {
 	content, err := readSpecContent(root, mainSpecRef(run))
 	if err != nil {
@@ -75,31 +74,10 @@ func UnitScanRowCatalog(root string, run *Run) ([]UnitScanRow, error) {
 	for _, p := range graph.Promises {
 		rows = append(rows, UnitScanRow{ID: "decl:promise:" + p.ID, Kind: judgments.RowKindDeclaration, Anchor: p.ID, Providers: p.DependsOn})
 	}
-	record, err := specpaths.UnitEvidenceRecord(root, run.TargetName, run.Target)
-	if err != nil {
-		return nil, err
-	}
-	if record != nil {
-		path := record.Path
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(root, filepath.FromSlash(path))
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return nil, err
-		}
-		sections, err := validatekeys.ParseEvidenceRecord(strings.TrimSuffix(filepath.Base(record.Path), ".md"), string(data), graph)
-		if err != nil {
-			return nil, fmt.Errorf("the unit-scan row catalog cannot read the evidence record: %w", err)
-		}
-		for _, s := range sections {
-			rows = append(rows, UnitScanRow{ID: "decl:evidence:" + s.Item, Kind: judgments.RowKindDeclaration, Anchor: s.Heading})
-		}
-	}
-	// A surplus row judges one *declared* code file. Input surfaces (an
-	// evidence directory supplied through the input manifest or gate-extend)
-	// stay readable background material: they are not part of the unit's
-	// declared implementation surface and must never add a checklist row.
+	// A surplus row judges one *declared* code file. Input surfaces (a
+	// directory supplied through the input manifest or gate-extend) stay
+	// readable background material: they are not part of the unit's declared
+	// implementation surface and must never add a checklist row.
 	for _, f := range surfaceFiles(run, true) {
 		rows = append(rows, UnitScanRow{ID: "surplus:" + f, Kind: judgments.RowKindSurplus, Anchor: f})
 	}
@@ -207,17 +185,13 @@ type unitRegionRef struct {
 }
 
 // unitScanSpecRegions lists the scan's spec-side declaration regions: one
-// promise-entry region per promise and one section region per evidence-record
-// section. Surplus rows pin all of them — their judgment ("this code is
-// declared nowhere") is answered against the complete declaration catalog, so
-// any catalog change reopens every surplus row. The section map resolves an
-// evidence-record section heading to its exact region, so a declaration row
-// pins the region it was judged against and never a neighboring section whose
-// heading merely contains the anchor as a prefix.
-func unitScanSpecRegions(root string, run *Run) ([]unitRegionRef, map[string]unitRegionRef, error) {
+// promise-entry region per promise. Surplus rows pin all of them — their
+// judgment ("this code is declared nowhere") is answered against the complete
+// declaration catalog, so any catalog change reopens every surplus row.
+func unitScanSpecRegions(root string, run *Run) ([]unitRegionRef, error) {
 	content, err := readSpecContent(root, mainSpecRef(run))
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	// Region pins are content identities over normalized text, matching the
 	// whole-file hash normalization and the verification path. A CRLF checkout
@@ -225,50 +199,17 @@ func unitScanSpecRegions(root string, run *Run) ([]unitRegionRef, map[string]uni
 	content = specpaths.NormalizeText(content)
 	graph, err := validatekeys.Parse(run.TargetName, content)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	var refs []unitRegionRef
 	for _, p := range graph.Promises {
 		dep, ok := contenthash.SpecAnchorDep(content, p.ID)
 		if !ok {
-			return nil, nil, fmt.Errorf("promise %q region cannot be located in %s", p.ID, mainSpecRef(run))
+			return nil, fmt.Errorf("promise %q region cannot be located in %s", p.ID, mainSpecRef(run))
 		}
 		refs = append(refs, unitRegionRef{path: mainSpecRef(run), dep: dep})
 	}
-	record, err := specpaths.UnitEvidenceRecord(root, run.TargetName, run.Target)
-	if err != nil {
-		return nil, nil, err
-	}
-	if record == nil {
-		return refs, map[string]unitRegionRef{}, nil
-	}
-	path := record.Path
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(root, filepath.FromSlash(path))
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, nil, err
-	}
-	parsed, err := validatekeys.ParseEvidenceRecord(strings.TrimSuffix(filepath.Base(record.Path), ".md"), string(data), graph)
-	if err != nil {
-		return nil, nil, err
-	}
-	evidenceText := specpaths.NormalizeText(string(data))
-	sectionRegions := map[string]unitRegionRef{}
-	for _, s := range parsed {
-		dep, ok := contenthash.SpecAnchorDep(evidenceText, s.Heading)
-		if !ok {
-			return nil, nil, fmt.Errorf("evidence-record section %q region cannot be located in %s", s.Heading, record.Path)
-		}
-		ref := unitRegionRef{path: record.Path, dep: dep}
-		refs = append(refs, ref)
-		if _, dup := sectionRegions[s.Heading]; dup {
-			return nil, nil, fmt.Errorf("duplicate evidence-record section heading %q in %s", s.Heading, record.Path)
-		}
-		sectionRegions[s.Heading] = ref
-	}
-	return refs, sectionRegions, nil
+	return refs, nil
 }
 
 // buildUnitScanRows turns a scan session's row results into the record's row
@@ -319,16 +260,8 @@ func buildUnitScanRows(root string, run *Run, ck CoverageKey, sessionRows []Scan
 
 	layer := run.Target
 	unit := run.TargetName
-	var owned []string
-	evidenceRef, err := specpaths.UnitEvidenceRecord(root, unit, layer)
-	if err != nil {
-		return nil, "", err
-	}
-	if evidenceRef != nil {
-		owned = append(owned, evidenceRef.Path)
-	}
 	ownPath := func(p string) (string, bool) {
-		if suffix, ok := judgments.OwnSuffix(p, unit, layer, owned); ok {
+		if suffix, ok := judgments.OwnSuffix(p, unit, layer); ok {
 			return suffix, true
 		}
 		return p, false
@@ -373,7 +306,7 @@ func buildUnitScanRows(root string, run *Run, ck CoverageKey, sessionRows []Scan
 		return rowRegion(p, dep)
 	}
 
-	specRegions, sectionRegions, err := unitScanSpecRegions(root, run)
+	specRegions, err := unitScanSpecRegions(root, run)
 	if err != nil {
 		return nil, "", err
 	}
@@ -426,24 +359,11 @@ func buildUnitScanRows(root string, run *Run, ck CoverageKey, sessionRows []Scan
 					}
 					pin.Deps = append(pin.Deps, judgments.Dependency{Promise: id, Scope: scope, Fingerprint: snap.Fingerprint})
 				}
-				var region unitRegionRef
-				if strings.HasPrefix(cr.ID, "decl:promise:") {
-					dep, ok := contenthash.SpecAnchorDep(specText, cr.Anchor)
-					if !ok {
-						return nil, "", fmt.Errorf("promise %q region cannot be located in %s", cr.Anchor, mainSpecRef(run))
-					}
-					region = unitRegionRef{path: mainSpecRef(run), dep: dep}
-				} else {
-					// An evidence-section declaration row: the anchor is the
-					// section heading, resolved exactly against the section
-					// map — a prefix collision with a neighboring heading
-					// must not pin the wrong region.
-					found, ok := sectionRegions[cr.Anchor]
-					if !ok {
-						return nil, "", fmt.Errorf("evidence section %q region cannot be located", cr.Anchor)
-					}
-					region = found
+				dep, ok := contenthash.SpecAnchorDep(specText, cr.Anchor)
+				if !ok {
+					return nil, "", fmt.Errorf("promise %q region cannot be located in %s", cr.Anchor, mainSpecRef(run))
 				}
+				region := unitRegionRef{path: mainSpecRef(run), dep: dep}
 				d, err := rowRegion(region.path, region.dep)
 				if err != nil {
 					return nil, "", err
@@ -588,8 +508,8 @@ type unitScanScope struct {
 //     re-runs the whole conclusion even when every row's pins hold.
 //  2. Otherwise the scope is the rows whose own pins no longer hold plus the
 //     current catalog rows the baseline never judged. A change to the
-//     declaration-row set (a promise entry or evidence-record section added
-//     or removed) reopens every surplus row as well: the surplus question is
+//     declaration-row set (a promise entry added or removed) reopens every
+//     surplus row as well: the surplus question is
 //     answered against the complete declaration catalog, and a recorded row's
 //     pin list cannot see a declaration source that did not exist when it was
 //     judged.

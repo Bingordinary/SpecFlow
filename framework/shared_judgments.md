@@ -25,7 +25,7 @@ Verify checks declared behavior against declared code. Internal implementation s
 | `item:<unit>:<item>` | Verify the current unit's acceptance requirement (Step 2, with Step 7 for mismatch analysis) |
 | `unit:<unit>` | Scan the whole unit once: Step 1 structural contract alignment and Step 5 external-contract surplus, plus Step 7 for the scan's mismatches; one session per run |
 
-A session's evidence surface is what the run declares and supplies: the unit spec and evidence record, the declared code surface, cited `affects.evidence_files`, the declared dependency spec objects, plus the related files the coordinator supplied through the input manifest. There is no repository-wide name- or stem-based discovery.
+A session's evidence surface is what the run declares and supplies: the unit spec, the declared code surface, cited `affects.evidence_files`, the declared dependency spec objects, plus the related files the coordinator supplied through the input manifest. There is no repository-wide name- or stem-based discovery.
 
 ### Report and record shape
 

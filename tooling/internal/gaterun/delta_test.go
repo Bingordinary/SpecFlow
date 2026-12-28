@@ -229,17 +229,17 @@ func TestDeltaPlanExternalChangeRunsExternalGroup(t *testing.T) {
 	if got, want := strings.Join(coverageKeysOf(run), ","), "external"; got != want {
 		t.Fatalf("coverage = %s, want %s", got, want)
 	}
-	for _, key := range []string{"1", "2", "3", "4", "5", ConsistencyCheck} {
+	for _, key := range []string{"1", "2", "3", "4", ConsistencyCheck} {
 		if !stringInSlice(run.CarriedKeys, key) {
 			t.Fatalf("check %s must carry, got %v", key, run.CarriedKeys)
 		}
 	}
-	for _, key := range []string{"6", "9"} {
+	for _, key := range []string{"5", "8"} {
 		if !stringInSlice(run.CarriedKeys, key) {
 			t.Fatalf("check %s has no object depending on the changed rule and must carry, got %v", key, run.CarriedKeys)
 		}
 	}
-	for _, key := range []string{"7", "8"} {
+	for _, key := range []string{"6", "7"} {
 		if stringInSlice(run.CarriedKeys, key) {
 			t.Fatalf("check %s is judged by the external session, got carried %v", key, run.CarriedKeys)
 		}
@@ -286,17 +286,17 @@ func TestDeltaPlanDerivedRuleChangeRunsExternalGroup(t *testing.T) {
 			if got, want := strings.Join(coverageKeysOf(run), ","), "external"; got != want {
 				t.Fatalf("coverage = %s, want %s", got, want)
 			}
-			for _, key := range []string{"1", "2", "3", "4", "5", ConsistencyCheck} {
+			for _, key := range []string{"1", "2", "3", "4", ConsistencyCheck} {
 				if !stringInSlice(run.CarriedKeys, key) {
 					t.Fatalf("check %s must carry, got %v", key, run.CarriedKeys)
 				}
 			}
-			for _, key := range []string{"6", "9"} {
+			for _, key := range []string{"5", "8"} {
 				if !stringInSlice(run.CarriedKeys, key) {
 					t.Fatalf("check %s has no object depending on the changed rule and must carry, got %v", key, run.CarriedKeys)
 				}
 			}
-			for _, key := range []string{"7", "8"} {
+			for _, key := range []string{"6", "7"} {
 				if stringInSlice(run.CarriedKeys, key) {
 					t.Fatalf("check %s is judged by the external session, got carried %v", key, run.CarriedKeys)
 				}
@@ -327,15 +327,15 @@ func TestDeltaPlanNewDerivedRuleRunsExternalGroup(t *testing.T) {
 	if stringInSlice(coverageKeysOf(run), "document") || containsRerunObject(run, "global:graph") {
 		t.Fatalf("a newly published global rule must not re-run Check 1 global:graph whose read set is unchanged, got coverage %v rerun %v", coverageKeysOf(run), run.RerunObjects)
 	}
-	for _, key := range []string{"9"} {
+	for _, key := range []string{"8"} {
 		if !stringInSlice(run.CarriedKeys, key) {
 			t.Fatalf("check %s has no object depending on the changed rule's rule_refs and must carry, got %v", key, run.CarriedKeys)
 		}
 	}
-	if stringInSlice(run.CarriedKeys, "6") {
-		t.Fatalf("a newly published global rule changes the formal rule-declaration surface and must reopen Check 6, got carried %v", run.CarriedKeys)
+	if stringInSlice(run.CarriedKeys, "5") {
+		t.Fatalf("a newly published global rule changes the formal rule-declaration surface and must reopen Check 5, got carried %v", run.CarriedKeys)
 	}
-	for _, key := range []string{"7", "8"} {
+	for _, key := range []string{"6", "7"} {
 		if stringInSlice(run.CarriedKeys, key) {
 			t.Fatalf("check %s is judged by the external session, got carried %v", key, run.CarriedKeys)
 		}
@@ -592,7 +592,7 @@ func TestDeltaPlanSubsetReRunsStandingRelationships(t *testing.T) {
 }
 
 // TestDeltaPlanDesignChangeRerunsRuleObject pins the rule-alignment input:
-// Check 8 reads the unit design, so a design edit must re-run the rule object
+// Check 7 reads the unit design, so a design edit must re-run the rule object
 // even when the rule file itself did not move. Without the whole-unit ref in
 // the rule object's reads the plan carries external over a changed design.
 func TestDeltaPlanDesignChangeRerunsRuleObject(t *testing.T) {
@@ -603,7 +603,10 @@ func TestDeltaPlanDesignChangeRerunsRuleObject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	statuses := map[string]string{"1": "pass", "2": "pass", "3": "pass", "4": "pass", "5": "pass", "6": "pass", "7": "pass", "8": "pass", "9": "pass", ConsistencyCheck: "pass"}
+	statuses := map[string]string{}
+	for _, key := range []string{"1", "2", "3", "4", "5", "6", "7", "8", ConsistencyCheck} {
+		statuses[key] = "pass"
+	}
 	judgments, err := json.Marshal(JudgmentBaseline{
 		SchemaVersion:   validationcache.RecordStateSchemaValidate,
 		LogicalStatus:   statuses,
@@ -680,37 +683,6 @@ func TestDeltaPlanDesignChangeRerunsRuleObject(t *testing.T) {
 	}
 }
 
-// TestDeltaPlanEvidenceRecordNamedRuleIsNotRuleChange pins exact ref
-// matching: a unit name that happens to contain "rule_" is own content, not a
-// rule reference. Its Keys-bound design section re-runs; the rule file is not
-// treated as the changed input.
-func TestDeltaPlanEvidenceRecordNamedRuleIsNotRuleChange(t *testing.T) {
-	repoRoot := newValidateRepo(t)
-	writeRule(t, repoRoot, "candidate", "b_rule_x")
-	extra := "    affects:\n      rules:\n        - b_rule_x\n"
-	writeUnit(t, repoRoot, "candidate", "auth_rule_notes", "none", "b_rule_x", "src", extra)
-	record := "docs/specs/units/candidate/evidence/unit_auth_rule_notes.md"
-	writeFile(t, repoRoot, record, "---\nunit: auth_rule_notes\n---\n\n# Support\n\n## Notes\n\nKeys:\n  - item:auth_rule_notes.core\n\nobserved one\n")
-	specEntry := evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/unit_auth_rule_notes.md", mainCheckMarkers())
-	evidenceEntry := evidenceEntryWithChecks(t, repoRoot, record, nil)
-	ruleEntry := evidenceEntryWithChecks(t, repoRoot, "rule:b_rule_x", nil)
-	writeValidateBaselineFor(t, repoRoot, "auth_rule_notes", []validationcache.FileEntry{specEntry, evidenceEntry, ruleEntry}, "pass", false, "full")
-
-	if err := os.WriteFile(filepath.Join(repoRoot, record), []byte("---\nunit: auth_rule_notes\n---\n\n# Support\n\n## Notes\n\nKeys:\n  - item:auth_rule_notes.core\n\nobserved two\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	run, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth_rule_notes", TargetCandidate, ModeDelta, nil, nil, nil, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if run.Mode != ModeDelta {
-		t.Fatalf("an evidence-record path containing rule_ must not be treated as a rule change, got mode %q (notices %v)", run.Mode, run.Notices)
-	}
-	if !containsRerunObject(run, "item:auth_rule_notes.core:evidence") {
-		t.Fatalf("the record's Keys-bound evidence object must re-run, got %v", run.RerunObjects)
-	}
-}
-
 // TestValidateScopeRerunsReadSetChange pins the planner contract: a changed
 // dependency surface re-runs the object even when no current line overlaps its
 // own region. The old implementation only set a graph flag and carried the
@@ -766,7 +738,7 @@ func TestDeltaPlanDeclaredFilePresenceChangeRerunsAffects(t *testing.T) {
 }
 
 // TestDeltaRerunCheckForcesObjects pins the explicit override at object
-// granularity: --rerun 5 must put every Check 5 object into the batch even
+// granularity: --rerun 4 must put every Check 4 object into the batch even
 // when no dependency changed.
 func TestDeltaRerunCheckForcesObjects(t *testing.T) {
 	repoRoot := newRepo(t)
@@ -774,7 +746,7 @@ func TestDeltaRerunCheckForcesObjects(t *testing.T) {
 	specEntry := evidenceEntryWithChecks(t, repoRoot, "docs/specs/units/candidate/unit_auth.md", mainCheckMarkers())
 	writeValidateBaseline(t, repoRoot, []validationcache.FileEntry{specEntry}, "pass", false, "full")
 
-	run, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeDelta, nil, []string{"5"}, nil, time.Now())
+	run, err := Plan(repoRoot, GateValidate, TargetKindUnit, "auth", TargetCandidate, ModeDelta, nil, []string{"4"}, nil, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -789,6 +761,6 @@ func TestDeltaRerunCheckForcesObjects(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("--rerun 5 must force Check 5 objects into the session, got %+v", spec.ValidateObjects)
+		t.Fatalf("--rerun 4 must force Check 4 objects into the session, got %+v", spec.ValidateObjects)
 	}
 }

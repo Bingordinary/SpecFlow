@@ -18,15 +18,15 @@ func TestGateValidateSessionRequiresNoObjectTable(t *testing.T) {
 
 	reports := map[string]string{
 		"document": grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
-			"1":                  {specPath + ": frontmatter", specPath + ": Description"},
+			"1":                      {specPath + ": frontmatter", specPath + ": Description"},
 			gaterun.ConsistencyCheck: {specPath + ": all"},
 		}),
-		"design": grValidateReport([]string{"2", "3", "4"}, map[string][]string{
+		"design": grValidateReport([]string{"2", "3"}, map[string][]string{
 			"2": {specPath + ": Description"},
 			"3": {specPath + ": Acceptance Items"},
 			"4": {specPath + ": Description"},
 		}),
-		"acceptance": grValidateReport([]string{"5"}, map[string][]string{
+		"acceptance": grValidateReport([]string{"4"}, map[string][]string{
 			"5": {specPath + ": Acceptance Items"},
 		}),
 		"external": grDependenciesReport(map[string][]string{

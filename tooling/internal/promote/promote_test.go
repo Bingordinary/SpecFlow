@@ -82,8 +82,7 @@ func writeCandidateUnit(t *testing.T, repoRoot, unit string) {
 	t.Helper()
 	writePrerequisiteFile(t, repoRoot, "internal/demo/main.go", "package demo\n")
 	candDir := filepath.Join(repoRoot, "docs/specs/units/candidate")
-	evidenceDir := filepath.Join(candDir, "evidence")
-	if err := os.MkdirAll(evidenceDir, 0755); err != nil {
+	if err := os.MkdirAll(candDir, 0755); err != nil {
 		t.Fatal(err)
 	}
 	spec := "---\nid: " + unit + "\nrule_refs: none\n---\n\n# " + unit + "\n\n" +
@@ -91,10 +90,6 @@ func writeCandidateUnit(t *testing.T, repoRoot, unit string) {
 		"## Promises\n\npromises:\n  - id: " + unit + ".core\n    summary: Core contract.\n    source: [Narrative]\n    contract: {invariants: [core]}\n\n" +
 		"## Acceptance Items\n\nacceptance_item_set:\n  - id: " + unit + ".core\n    promise: " + unit + ".core\n    source: [Narrative]\n    description: Given a caller, When the behavior runs, Then it is accepted.\n    verification_type: testable\n    verification_surface: internal_flow\n    implementation_surface: internal/demo\n    verification_method: Go test\n    pass_condition: passes.\n    runnable: yes\n"
 	if err := os.WriteFile(filepath.Join(candDir, "unit_"+unit+".md"), []byte(spec), 0644); err != nil {
-		t.Fatal(err)
-	}
-	record := "---\nunit: " + unit + "\n---\n\n# Evidence\n\n## " + unit + ".core — observed\n\nKeys:\n  - item:" + unit + ".core\n\nObserved " + unit + " behavior.\n"
-	if err := os.WriteFile(filepath.Join(evidenceDir, "unit_"+unit+".md"), []byte(record), 0644); err != nil {
 		t.Fatal(err)
 	}
 	writePromiseState(t, repoRoot, unit, "candidate")
@@ -128,7 +123,7 @@ func TestPromoteUnitSuccess(t *testing.T) {
 		t.Fatalf("candidate spec stat failed: %v", err)
 	}
 
-	result := Promote(repoRoot, "demo", false)
+	result := Promote(repoRoot, "demo")
 	if !result.Passed {
 		t.Fatalf("expected promote to pass, issues: %v", result.Issues)
 	}
@@ -153,11 +148,6 @@ func TestPromoteUnitSuccess(t *testing.T) {
 		t.Fatalf("stable spec permissions mismatch: got %v, want %v", got, want)
 	}
 
-	stableEvidence := filepath.Join(repoRoot, "docs/specs/units/stable/evidence/unit_demo.md")
-	if _, err := os.Stat(stableEvidence); err != nil {
-		t.Fatalf("stable evidence record missing: %v", err)
-	}
-
 	stableState, err := validationcache.PromiseStatePath(repoRoot, "demo", "stable")
 	if err != nil {
 		t.Fatal(err)
@@ -178,7 +168,7 @@ func TestPromoteUnitSuccess(t *testing.T) {
 	}
 
 	// No staged temp files may remain after a successful promote.
-	for _, dir := range []string{"docs/specs/units/stable", "docs/specs/units/stable/evidence"} {
+	for _, dir := range []string{"docs/specs/units/stable"} {
 		leftover, _ := filepath.Glob(filepath.Join(repoRoot, dir, ".sf-tmp-*"))
 		if len(leftover) > 0 {
 			t.Fatalf("staged temp files left behind under %s: %v", dir, leftover)
@@ -186,107 +176,8 @@ func TestPromoteUnitSuccess(t *testing.T) {
 	}
 }
 
-func TestPromoteMirrorsCandidateFileSet(t *testing.T) {
-	repoRoot := t.TempDir()
-	writeCandidateUnit(t, repoRoot, "demo")
-	writeVerifyCache(t, repoRoot, "demo")
-
-	// A stable-owned evidence record is overwritten by the candidate round
-	// (mirror publication), not merged or left with stale content.
-	stableEvidenceDir := filepath.Join(repoRoot, "docs/specs/units/stable/evidence")
-	if err := os.MkdirAll(stableEvidenceDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	stableRecord := filepath.Join(stableEvidenceDir, "unit_demo.md")
-	if err := os.WriteFile(stableRecord, []byte("---\nunit: demo\n---\n\n# Old\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	result := Promote(repoRoot, "demo", false)
-	if !result.Passed {
-		t.Fatalf("expected promote to pass, issues: %v", result.Issues)
-	}
-	got, err := os.ReadFile(stableRecord)
-	if err != nil {
-		t.Fatalf("stable evidence record missing: %v", err)
-	}
-	if !strings.Contains(string(got), "# Evidence") {
-		t.Fatalf("stable evidence record not overwritten by candidate: %s", got)
-	}
-	if _, err := os.Stat(filepath.Join(repoRoot, "docs/specs/units/candidate/evidence/unit_demo.md")); !os.IsNotExist(err) {
-		t.Fatal("candidate evidence record should be removed after promote")
-	}
-}
-
-func TestPromoteRefusesUndeclaredDrop(t *testing.T) {
-	repoRoot := t.TempDir()
-	writeCandidateUnit(t, repoRoot, "demo")
-	writeVerifyCache(t, repoRoot, "demo")
-
-	stableEvidenceDir := filepath.Join(repoRoot, "docs/specs/units/stable/evidence")
-	if err := os.MkdirAll(stableEvidenceDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	dropped := filepath.Join(stableEvidenceDir, "unit_demo.md")
-	if err := os.WriteFile(dropped, []byte("---\nunit: demo\n---\n\n# Evidence\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(repoRoot, "docs/specs/units/candidate/evidence/unit_demo.md")); err != nil {
-		t.Fatal(err)
-	}
-
-	result := Promote(repoRoot, "demo", false)
-	if result.Passed {
-		t.Fatal("promote must refuse a stable evidence-record drop that was not declared")
-	}
-	found := false
-	for _, issue := range result.Issues {
-		if strings.Contains(issue, "unit_demo.md") && strings.Contains(issue, "--drop-evidence") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("expected the undeclared drop to be named, issues: %v", result.Issues)
-	}
-	if _, err := os.Stat(dropped); err != nil {
-		t.Fatalf("refused promote must not delete the stable evidence record: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(repoRoot, "docs/specs/units/candidate/unit_demo.md")); err != nil {
-		t.Fatalf("refused promote must not touch the candidate: %v", err)
-	}
-
-	// The declaration removes the stable record in the same publication.
-	result = Promote(repoRoot, "demo", true)
-	if !result.Passed {
-		t.Fatalf("declared drop must pass, issues: %v", result.Issues)
-	}
-	if _, err := os.Stat(dropped); !os.IsNotExist(err) {
-		t.Fatalf("declared drop must remove the stable evidence record, got %v", err)
-	}
-}
-
-func TestPromoteRejectsUnknownDrop(t *testing.T) {
-	repoRoot := t.TempDir()
-	writeCandidateUnit(t, repoRoot, "demo")
-	writeVerifyCache(t, repoRoot, "demo")
-
-	result := Promote(repoRoot, "demo", true)
-	if result.Passed {
-		t.Fatal("promote must reject a declaration that matches no missing stable evidence record")
-	}
-	found := false
-	for _, issue := range result.Issues {
-		if strings.Contains(issue, "no missing stable evidence record") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("expected the unmatched declaration to be reported, issues: %v", result.Issues)
-	}
-}
-
 func TestPromoteRejectsCandidateLayerPaths(t *testing.T) {
-	for _, ref := range []string{"candidate/evidence/unit_demo.md", "docs/specs/units/candidate/unit_demo.md"} {
+	for _, ref := range []string{"candidate/unit_demo.md", "docs/specs/units/candidate/unit_demo.md"} {
 		t.Run(ref, func(t *testing.T) {
 			root := t.TempDir()
 			initGitRepo(t, root)
@@ -301,7 +192,7 @@ func TestPromoteRejectsCandidateLayerPaths(t *testing.T) {
 				t.Fatal(err)
 			}
 			writePromiseState(t, root, "demo", "candidate")
-			result := Promote(root, "demo", false)
+			result := Promote(root, "demo")
 			if result.Passed || !strings.Contains(strings.Join(result.Issues, " "), "Body layer-path") {
 				t.Fatalf("expected path failure: %+v", result)
 			}
@@ -351,7 +242,7 @@ func TestPromoteUnitAllowsOrdinaryCandidateCodeDirectory(t *testing.T) {
 	}
 	writeVerifyCache(t, repoRoot, "demo")
 
-	result := Promote(repoRoot, "demo", false)
+	result := Promote(repoRoot, "demo")
 	if !result.Passed {
 		t.Fatalf("ordinary code path rejected: %v", result.Issues)
 	}
@@ -365,11 +256,9 @@ func TestPromoteUnitStageFailureCleansUp(t *testing.T) {
 	writeCandidateUnit(t, repoRoot, "demo")
 	writeVerifyCache(t, repoRoot, "demo")
 
-	// Pre-create the directory tree, then make the stable dir read-only so
-	// the main-spec staging fails after the evidence record was already staged.
+	// Make the stable dir read-only so main-spec staging fails.
 	stableDir := filepath.Join(repoRoot, "docs/specs/units/stable")
-	evidenceDir := filepath.Join(stableDir, "evidence")
-	if err := os.MkdirAll(evidenceDir, 0755); err != nil {
+	if err := os.MkdirAll(stableDir, 0755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(stableDir, 0555); err != nil {
@@ -377,13 +266,13 @@ func TestPromoteUnitStageFailureCleansUp(t *testing.T) {
 	}
 	defer os.Chmod(stableDir, 0755)
 
-	result := Promote(repoRoot, "demo", false)
+	result := Promote(repoRoot, "demo")
 	if result.Passed {
 		t.Fatal("expected promote to fail when staging the main spec fails")
 	}
 
 	os.Chmod(stableDir, 0755)
-	leftover, _ := filepath.Glob(filepath.Join(evidenceDir, ".sf-tmp-*"))
+	leftover, _ := filepath.Glob(filepath.Join(stableDir, ".sf-tmp-*"))
 	if len(leftover) > 0 {
 		t.Fatalf("staged temp files left behind after failure: %v", leftover)
 	}
@@ -487,7 +376,7 @@ func TestPromoteUnitDroppedRuleRefIsRetained(t *testing.T) {
 	os.WriteFile(filepath.Join(candDir, "unit_demo.md"), []byte(candidate), 0644)
 	writeVerifyCache(t, repoRoot, "demo")
 
-	result := Promote(repoRoot, "demo", false)
+	result := Promote(repoRoot, "demo")
 	if !result.Passed {
 		t.Fatalf("expected promote to pass, issues: %v", result.Issues)
 	}
@@ -536,7 +425,7 @@ func TestPromoteUnitDroppedRuleRefAlreadyRemoved(t *testing.T) {
 	os.WriteFile(filepath.Join(candDir, "unit_demo.md"), []byte(candidate), 0644)
 	writeVerifyCache(t, repoRoot, "demo")
 
-	result := Promote(repoRoot, "demo", false)
+	result := Promote(repoRoot, "demo")
 	if !result.Passed {
 		t.Fatalf("expected promote to pass with the rule already removed, issues: %v", result.Issues)
 	}
@@ -576,7 +465,7 @@ func TestPromoteUnitDroppedRuleRefWithRetentionReasonIsRetained(t *testing.T) {
 	os.WriteFile(filepath.Join(candDir, "unit_demo.md"), []byte(candidate), 0644)
 	writeVerifyCache(t, repoRoot, "demo")
 
-	result := Promote(repoRoot, "demo", false)
+	result := Promote(repoRoot, "demo")
 	if !result.Passed {
 		t.Fatalf("expected promote to pass, issues: %v", result.Issues)
 	}
@@ -616,7 +505,7 @@ func TestPromoteUnitDroppedRuleRefStillConsumedNotRemoved(t *testing.T) {
 	os.WriteFile(filepath.Join(otherUnitDir, "unit_demo.md"), []byte(candidate), 0644)
 	writeVerifyCache(t, repoRoot, "demo")
 
-	result := Promote(repoRoot, "demo", false)
+	result := Promote(repoRoot, "demo")
 	if !result.Passed {
 		t.Fatalf("expected promote to pass, issues: %v", result.Issues)
 	}
@@ -652,7 +541,7 @@ func TestPromoteUnitDroppedGlobalRuleNotAutoRemoved(t *testing.T) {
 	os.WriteFile(filepath.Join(candDir, "unit_demo.md"), []byte(candidate), 0644)
 	writeVerifyCache(t, repoRoot, "demo")
 
-	result := Promote(repoRoot, "demo", false)
+	result := Promote(repoRoot, "demo")
 	if !result.Passed {
 		t.Fatalf("expected promote to pass, issues: %v", result.Issues)
 	}
@@ -959,15 +848,15 @@ func TestPromoteUnitCandidateRemovalFailure(t *testing.T) {
 	}
 	repoRoot := t.TempDir()
 	writeCandidateUnit(t, repoRoot, "demo")
-
-	candEvidenceDir := filepath.Join(repoRoot, "docs/specs/units/candidate/evidence")
 	writeVerifyCache(t, repoRoot, "demo")
-	if err := os.Chmod(candEvidenceDir, 0555); err != nil {
+
+	candDir := filepath.Join(repoRoot, "docs/specs/units/candidate")
+	if err := os.Chmod(candDir, 0555); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Chmod(candEvidenceDir, 0755)
+	defer os.Chmod(candDir, 0755)
 
-	result := Promote(repoRoot, "demo", false)
+	result := Promote(repoRoot, "demo")
 	if result.Passed {
 		t.Fatal("expected promote to fail when candidate cleanup fails")
 	}
@@ -986,8 +875,8 @@ func TestPromoteUnitCandidateRemovalFailure(t *testing.T) {
 		t.Fatal("candidate spec must survive a cleanup failure so promote is re-runnable")
 	}
 
-	os.Chmod(candEvidenceDir, 0755)
-	result2 := Promote(repoRoot, "demo", false)
+	os.Chmod(candDir, 0755)
+	result2 := Promote(repoRoot, "demo")
 	if !result2.Passed {
 		t.Fatalf("expected re-run promote to pass, issues: %v", result2.Issues)
 	}
@@ -1070,7 +959,7 @@ func TestPromoteUnit_WritesBaseline(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result := Promote(repoRoot, "demo", false)
+	result := Promote(repoRoot, "demo")
 	if !result.Passed {
 		t.Fatalf("expected promote to pass, issues: %v", result.Issues)
 	}
@@ -1233,7 +1122,7 @@ func TestPromoteRejectsCandidateOnlyProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result := Promote(repoRoot, "web", false)
+	result := Promote(repoRoot, "web")
 	if result.Passed {
 		t.Fatalf("expected promote to reject a candidate-only provider")
 	}

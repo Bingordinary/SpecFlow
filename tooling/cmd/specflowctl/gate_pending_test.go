@@ -33,8 +33,8 @@ func TestValidateReplanImportsOnlyCompleteCheckGroups(t *testing.T) {
 	grSubmitValidateSessions(t, root, fullID, main)
 	grFinalizeOK(t, root, fullID)
 
-	// External-only change: only checks 7/8 read the rule, so a delta session
-	// judges exactly those checks and 6/9 carry from the baseline.
+	// External-only change: only checks 6/7 read the rule, so a delta session
+	// judges exactly those checks and 5/8 carry from the baseline.
 	grWriteFile(t, root, rulePath, e2eRuleContent("Must use mutual TLS."))
 	deltaID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--mode", "delta")
 	deltaRun := mustLoadRun(t, root, deltaID)
@@ -50,22 +50,23 @@ func TestValidateReplanImportsOnlyCompleteCheckGroups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(partial.Result.Verdicts) != 2 || partial.Result.Verdicts["7"] == "" || partial.Result.Verdicts["8"] == "" {
+	if len(partial.Result.Verdicts) != 2 || partial.Result.Verdicts["6"] == "" || partial.Result.Verdicts["7"] == "" {
 		t.Fatalf("fixture did not produce the expected partial external judgment: %+v", partial.Result.Verdicts)
 	}
 
-	// A delta replan still carries 6/9, so the same partial record covers the
+	// A delta replan still carries 5/8, so the same partial record covers the
 	// checks this plan requires and must remain importable.
 	deltaReplan := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--mode", "delta", "--replace-open")
-	imported, err := grLoadSessionState(root, mustLoadRun(t, root, deltaReplan), "external")
+	replanRun := mustLoadRun(t, root, deltaReplan)
+	imported, err := grLoadSessionState(root, replanRun, "external")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if imported.Status != gaterun.SessionAccepted {
-		t.Fatalf("the partial record must import when the new plan carries the missing checks: %+v", imported)
+		t.Fatalf("the partial record must import when the new plan carries the missing checks: %+v notices=%v", imported, replanRun.Notices)
 	}
 
-	// A full replan requires all ten checks. The partial record cannot close
+	// A full replan requires all nine checks. The partial record cannot close
 	// the external group, so the group must re-run.
 	fullReplan := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--replace-open")
 	fullRun := mustLoadRun(t, root, fullReplan)
@@ -83,7 +84,7 @@ func TestValidateReplanImportsOnlyCompleteCheckGroups(t *testing.T) {
 	grSubmitValidateSessions(t, root, fullReplan, main)
 	grFinalizeOK(t, root, fullReplan)
 	cache := grReadCache(t, root, "docs/specs/meta/validation/unit/auth/validate_result.md")
-	for _, check := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"} {
+	for _, check := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9"} {
 		if !strings.Contains(cache, `"`+check+`":"`) {
 			t.Fatalf("logical status map is missing check %q:\n%s", check, cache)
 		}
@@ -104,25 +105,23 @@ func TestFailureRecordReplanImportsUnaffectedPendingAndRerunsFailed(t *testing.T
 	accept := main + ": Acceptance Items"
 	front := main + ": frontmatter"
 
-	// A full validate run that fails Check 5 writes the failure record.
+	// A full validate run that fails Check 4 writes the failure record.
 	failRun := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
 	grSubmitOK(t, root, failRun, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
-		"1":                  {front, desc},
+		"1":                      {front, desc},
 		gaterun.ConsistencyCheck: {main + ": all"},
 	}))
-	grSubmitOK(t, root, failRun, "design", grValidateReport([]string{"2", "3", "4"}, map[string][]string{
+	grSubmitOK(t, root, failRun, "design", grValidateReport([]string{"2", "3"}, map[string][]string{
 		"2": {desc},
 		"3": {accept},
-		"4": {desc},
 	}))
-	acceptFail := "5. Acceptance coverage & correctness: FAIL — missing acceptance behavior\n" +
-		"  5a. Required acceptance sub-check: PASS — checked\n" +
-		"  5b. Required acceptance sub-check: PASS — checked\n" +
-		"  5e. Required acceptance sub-check: PASS — checked\n" +
-		"  5h. Required acceptance sub-check: PASS — checked\n\n" +
+	acceptFail := "4. Acceptance coverage & verifiability: FAIL — missing acceptance behavior\n" +
+		"  4a. Required acceptance sub-check: PASS — checked\n" +
+		"  4b. Required acceptance sub-check: PASS — checked\n" +
+		"  4e. Required acceptance sub-check: PASS — checked\n\n" +
 		"[P1] acceptance — missing acceptance behavior (actionable)\n" +
-		"Finding affects: " + grRunFindingID(failRun, "acceptance", 1) + " = 5\n\n" +
-		"check-5: " + accept + "\n"
+		"Finding affects: " + grRunFindingID(failRun, "acceptance", 1) + " = 4\n\n" +
+		"check-4: " + accept + "\n"
 	grSubmitOK(t, root, failRun, "acceptance", acceptFail)
 	grSubmitOK(t, root, failRun, "external", grDependenciesReport(map[string][]string{
 		"6": {accept},
@@ -148,11 +147,11 @@ func TestFailureRecordReplanImportsUnaffectedPendingAndRerunsFailed(t *testing.T
 	// the pending store).
 	fullID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
 	grSubmitOK(t, root, fullID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
-		"1":                  {front, desc},
+		"1":                      {front, desc},
 		gaterun.ConsistencyCheck: {main + ": all"},
 	}))
-	grSubmitOK(t, root, fullID, "acceptance", grValidateReport([]string{"5"}, map[string][]string{
-		"5": {accept},
+	grSubmitOK(t, root, fullID, "acceptance", grValidateReport([]string{"4"}, map[string][]string{
+		"4": {accept},
 	}))
 
 	// The replacement delta plan over the same failure record must import the
@@ -197,7 +196,7 @@ func TestFullPlanRerunForcesExecutionInsteadOfImportingPending(t *testing.T) {
 
 	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
 	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
-		"1":                  {main + ": Description"},
+		"1":                      {main + ": Description"},
 		gaterun.ConsistencyCheck: {main + ": all"},
 	}))
 
@@ -245,16 +244,16 @@ func TestReplacingAcceptedSynthesisDisclosesDerivedConclusion(t *testing.T) {
 
 	runID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--relationships", "cross_unit_cohesion")
 	grSubmitOK(t, root, runID, "document", grValidateReport([]string{"1", gaterun.ConsistencyCheck}, map[string][]string{
-		"1":                  {main + ": Description"},
+		"1":                      {main + ": Description"},
 		gaterun.ConsistencyCheck: {main + ": all"},
 	}))
-	grSubmitOK(t, root, runID, "design", grValidateReport([]string{"2", "3", "4"}, map[string][]string{
+	grSubmitOK(t, root, runID, "design", grValidateReport([]string{"2", "3"}, map[string][]string{
 		"2": {main + ": Description"},
 		"3": {main + ": Acceptance Items"},
 		"4": {main + ": Description"},
 	}))
-	grSubmitOK(t, root, runID, "acceptance", grValidateReport([]string{"5"}, map[string][]string{
-		"5": {main + ": Acceptance Items"},
+	grSubmitOK(t, root, runID, "acceptance", grValidateReport([]string{"4"}, map[string][]string{
+		"4": {main + ": Acceptance Items"},
 	}))
 	grSubmitOK(t, root, runID, "external", grDependenciesReport(map[string][]string{
 		"6": {main + ": Acceptance Items"},
@@ -353,9 +352,9 @@ func TestValidateReplanRejectsPendingRecordForDifferentObject(t *testing.T) {
 }
 
 // TestValidateReplanProjectsPendingRecordToRequiredChecks pins the carried-check
-// half: a pending external group judged check 6 FAIL and checks 7/8/9 PASS; the
-// new delta plan carries 6 from the baseline and re-runs 7/8/9. Importing the
-// whole pending result would overwrite the carried check 6 pass and force the
+// half: a pending external group judged check 5 FAIL and checks 6/7/8 PASS; the
+// new delta plan carries 5 from the baseline and re-runs 6/7/8. Importing the
+// whole pending result would overwrite the carried check 5 pass and force the
 // final synthesis to dispose a stale finding.
 func TestValidateReplanProjectsPendingRecordToRequiredChecks(t *testing.T) {
 	root := createValidateRepo(t)
@@ -385,7 +384,7 @@ func TestValidateReplanProjectsPendingRecordToRequiredChecks(t *testing.T) {
 	grFinalizeOK(t, root, fullID)
 
 	// Remove the affects file and change the rule: the external group re-runs
-	// check 6 (file presence) and checks 7/8/9 (rule).
+	// check 5 (file presence) and checks 6/7/8 (rule).
 	if err := os.Remove(filepath.Join(root, "docs/notes/auth_contract.md")); err != nil {
 		t.Fatal(err)
 	}
@@ -395,31 +394,31 @@ func TestValidateReplanProjectsPendingRecordToRequiredChecks(t *testing.T) {
 	if got := strings.Join(coverageKeysOf(deltaRun), ","); got != "external" {
 		t.Fatalf("coverage = %s, want external", got)
 	}
-	report := fmt.Sprintf("6. %s: FAIL — the declared affects file is missing\n7. %s: PASS — checked\n8. %s: PASS — checked\n9. %s: PASS — checked\n\n", grCheckNames["6"], grCheckNames["7"], grCheckNames["8"], grCheckNames["9"])
-	report += fmt.Sprintf("check-6: %s: Acceptance Items\ncheck-7: %s: Description\ncheck-8: %s: Description\ncheck-9: %s: Description\n", main, main, main, main)
-	report += fmt.Sprintf("[P1] docs/notes/auth_contract.md — the declared affects file is missing (actionable)\nFinding affects: %s = 6\n", grRunFindingID(deltaID, "external", 1))
+	report := fmt.Sprintf("5. %s: FAIL — the declared affects file is missing\n6. %s: PASS — checked\n7. %s: PASS — checked\n8. %s: PASS — checked\n\n", grCheckNames["5"], grCheckNames["6"], grCheckNames["7"], grCheckNames["8"])
+	report += fmt.Sprintf("check-5: %s: Acceptance Items\ncheck-6: %s: Description\ncheck-7: %s: Description\ncheck-8: %s: Description\n", main, main, main, main)
+	report += fmt.Sprintf("[P1] docs/notes/auth_contract.md — the declared affects file is missing (actionable)\nFinding affects: %s = 5\n", grRunFindingID(deltaID, "external", 1))
 	grSubmitOK(t, root, deltaID, "external", report)
 
-	// Restore the file (check 6 carries) and keep the rule changed (7/8/9 re-run).
+	// Restore the file (check 5 carries) and keep the rule changed (6/7/8 re-run).
 	grWriteFile(t, root, "docs/notes/auth_contract.md", "# Auth contract\n")
 	replanID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "stable", "--mode", "delta", "--replace-open")
 	replan := mustLoadRun(t, root, replanID)
-	if !strings.Contains(strings.Join(replan.CarriedKeys, ","), "6") {
-		t.Fatalf("expected check 6 to carry, got carried=%v coverage=%v", replan.CarriedKeys, coverageKeysOf(replan))
+	if !strings.Contains(strings.Join(replan.CarriedKeys, ","), "5") {
+		t.Fatalf("expected check 5 to carry, got carried=%v coverage=%v", replan.CarriedKeys, coverageKeysOf(replan))
 	}
 	imported, err := grLoadSessionState(root, replan, "external")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if imported.Status == gaterun.SessionAccepted {
-		if _, ok := imported.Result.Verdicts["6"]; ok {
-			t.Fatalf("imported state still carries check 6 verdict %q; it would override the carried baseline status: %+v", imported.Result.Verdicts["6"], imported.Result.Verdicts)
+		if _, ok := imported.Result.Verdicts["5"]; ok {
+			t.Fatalf("imported state still carries check 5 verdict %q; it would override the carried baseline status: %+v", imported.Result.Verdicts["5"], imported.Result.Verdicts)
 		}
 	}
 	grFinalizeOK(t, root, replanID)
 	cache := grReadCache(t, root, "docs/specs/meta/validation/unit/auth/validate_result.md")
-	if !strings.Contains(cache, `"6":"pass"`) {
-		t.Fatalf("carried check 6 did not stay pass after importing the wider pending group:\n%s", cache)
+	if !strings.Contains(cache, `"5":"pass"`) {
+		t.Fatalf("carried check 5 did not stay pass after importing the wider pending group:\n%s", cache)
 	}
 }
 

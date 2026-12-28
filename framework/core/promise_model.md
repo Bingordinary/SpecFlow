@@ -22,15 +22,10 @@ a consumer reads the unit's formal, externally observable contract. A promise
 states what the unit offers; an acceptance item states how the unit proves a
 promise; the design narrative states why the unit is designed that way.
 
-Consumers read provider promises; they do not read provider acceptance items,
-the evidence record, or code to learn the contract. A contract statement that
-no promise carries is invalid, and an evidence record that introduces
-normative contract content outside a promise is a finding. The evidence record
-records observed behavior that supports acceptance items: if a responsibility
-needs its own contract, dependencies, acceptance items, code scope, or
-independent verification, it is a unit, not an evidence record. A promise
-has its own ID and fingerprint but is not a separate formal object family: it
-has no independent lifecycle.
+Consumers read provider promises; they do not read provider acceptance items or
+code to learn the contract. A contract statement that no promise carries is
+invalid. A promise has its own ID and fingerprint but is not a separate formal
+object family: it has no independent lifecycle.
 
 A promise does not certify its own content: it names its readers — consumers
 that exist independently of the promise's own declaration. The named readers
@@ -65,8 +60,8 @@ A promise separates the stable contract from its verification:
 Consumers depend on promises, not on units, files, acceptance items, or code.
 Contract closure compares promise fingerprints, and the validate and verify
 gate caches bind the same fingerprints: a consumer's cache is invalidated by a
-provider contract change, not by a provider narrative, acceptance-item, test,
-or evidence-record edit. The same contract-level boundary governs an
+provider contract change, not by a provider narrative, acceptance-item, or
+test edit. The same contract-level boundary governs an
 in-flight gate run: a provider unit main-spec read ref in the run snapshot,
 its session submission pins, and its pending judgment pins are verified by the
 consumed promise fingerprints in the run's target promise scope, never by the
@@ -128,8 +123,7 @@ Rules: exactly one of each section; no other `##` section is allowed; no
 acceptance item set is the last content of the spec.
 ==ATOM_END:promise_unit_shape==
 
-Evidence records and rules do not use this shape. An evidence record remains
-subordinate support truth owned by one unit; a rule keeps its own format.
+Rules do not use this shape; a rule keeps its own format.
 
 ## Promise block
 
@@ -559,7 +553,6 @@ edges against published stable providers.
 | Code inside an item's scope | Open (verify) | Unchanged |
 | Test/evidence | Open (verify) | Unchanged |
 | Acceptance item split/merge | Open (verify) | Unchanged |
-| Evidence record | Open (validate + verify) | Unchanged |
 | Narrative | Open (validate + verify) | Unchanged |
 | Promise source | Open (validate + verify); provider promise state REOPENED | Unchanged |
 | Promise contract | Open (validate + verify) | Reopened |
@@ -579,21 +572,6 @@ The Consumers column is enforced by both gate caches. A unit validate cache
 records a `promise_pins` block of the provider promise fingerprints it read —
 on a pass cache for freshness, on a failure record as the repair attribution
 snapshot; a verify conclusion pins the same fingerprints instead of the
-provider spec text. A provider narrative, acceptance-item, test, or
-evidence-record edit is not a contract change and leaves the consumer's caches
-FRESH. A promise contract change is reported as a promise-level change entry
+provider spec text. A provider narrative, acceptance-item, or test edit is not
+a contract change and leaves the consumer's caches FRESH. A promise contract change is reported as a promise-level change entry
 and reopens the consumer's caches.
-
-## Evidence-record role
-
-An evidence record remains subordinate support truth for one unit:
-
-- path: `docs/specs/units/<layer>/evidence/unit_<unit>.md` — one record per unit;
-- frontmatter: `unit` required;
-- every `##` section carries a `Keys:` block with exactly one `item:<acceptance-item-id>` key; the content below it is observed behavior prose, one section per evidence-driven item;
-- no acceptance items and no independent lifecycle;
-- support truth only: observed behavior that supports acceptance items.
-
-The carrier rule above applies: normative contracts belong to the main spec's
-promise blocks. An evidence record that needs its own contract, dependencies,
-acceptance items, code scope, or independent verification is a unit.

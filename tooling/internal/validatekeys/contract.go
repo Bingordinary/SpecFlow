@@ -49,14 +49,10 @@ type Unit struct {
 }
 
 // CatalogInput supplies the run-dependent references the spec graph does not
-// contain: derived/global rule ids, the unit's evidence-record base name
-// (empty when the unit carries no record), and the parsed evidence sections
-// with their item bindings.
+// contain: derived/global rule ids.
 type CatalogInput struct {
-	Unit             string
-	Rules            []string
-	EvidenceBase     string
-	EvidenceSections []EvidenceSection
+	Unit  string
+	Rules []string
 }
 
 //go:generate cp ../../../framework/unit_validate_checks.yaml contract.yaml
@@ -138,18 +134,16 @@ func LoadContract(data []byte) (*Contract, error) {
 
 var validKinds = map[string]bool{
 	"section": true, "item": true, "promise": true, "contradiction": true,
-	"file": true, "evidence": true, "rule_section": true, "rule_evidence": true,
+	"file": true, "rule_section": true,
 	"provider_pair": true, "global": true,
 }
 
 var validReads = map[string]bool{
 	"section": true, "item": true, "promise": true, "rule": true,
-	"provider": true, "evidence": true, "file": true,
-	"evidence_section": true,
-	"sources":          true, "affects": true, "dependencies": true,
+	"provider": true, "file": true,
+	"sources": true, "affects": true, "dependencies": true,
 	"items_for_promise": true, "items_sourced_by_section": true,
 	"promises_sourced_by_section": true, "file_items": true,
-	"evidence_sections_for_items_sourced_by_section": true,
 	"all_sections": true, "all_items": true, "all_promises": true,
 	"all_rules": true, "all_files": true, "all_affects": true,
 	"item_affects_ref": true, "rule_declarations": true, "structure": true, "unit": true,
@@ -158,7 +152,6 @@ var validReads = map[string]bool{
 var validWhen = map[string]bool{
 	"": true, "has_promise": true,
 	"has_sources": true, "has_rules": true, "has_files": true,
-	"has_evidence_section": true,
 }
 
 var validCheckVerdicts = map[string]bool{"PASS": true, "WARNING": true, "FAIL": true}
@@ -212,7 +205,7 @@ func validateUnits(units []Unit) error {
 			if strings.TrimSpace(unit.Key) == "" {
 				return fmt.Errorf("global unit has no key")
 			}
-		case "section", "item", "promise", "evidence":
+		case "section", "item", "promise":
 			if strings.TrimSpace(unit.Suffix) == "" {
 				return fmt.Errorf("%s unit has no suffix", unit.Kind)
 			}
@@ -227,7 +220,7 @@ func validateUnits(units []Unit) error {
 }
 
 // BuildCatalog derives the unit validate object catalog from the parsed spec
-// graph, the run's extra rule references, and the evidence record, and the contract.
+// graph, the run's extra rule references, and the contract.
 func BuildCatalog(g *Graph, in CatalogInput, contract *Contract) Catalog {
 	if in.Unit == "" {
 		in.Unit = g.Unit
@@ -295,7 +288,6 @@ type builder struct {
 	promisesBySource map[string][]string
 	itemsByID        map[string]Item
 	promisesByID     map[string]Promise
-	evidenceByItem   map[string]string
 }
 
 type buildContext struct {
@@ -306,7 +298,6 @@ type buildContext struct {
 	promiseOK bool
 	rule      string
 	provider  string
-	evidence  string
 	file      string
 	items     []string
 }
@@ -319,10 +310,6 @@ func (b *builder) prepare() {
 	b.promisesBySource = map[string][]string{}
 	b.itemsByID = map[string]Item{}
 	b.promisesByID = map[string]Promise{}
-	b.evidenceByItem = map[string]string{}
-	for _, section := range b.in.EvidenceSections {
-		b.evidenceByItem[section.Item] = EvidenceSectionRef(section.Item)
-	}
 	ruleSet := map[string]bool{}
 	fileSet := map[string]bool{}
 	for _, rule := range b.g.Rules {
@@ -386,14 +373,10 @@ func (b *builder) buildUnit(check string, unit Unit) {
 		for _, promise := range b.g.Promises {
 			b.add(check, unit, "promise:"+promise.ID+":"+unit.Suffix, b.reads(unit.Reads, buildContext{promise: promise, promiseOK: true}))
 		}
-	case "evidence":
-		if b.in.EvidenceBase != "" {
-			b.add(check, unit, "evidence:"+b.in.EvidenceBase+":"+unit.Suffix, b.reads(unit.Reads, buildContext{evidence: b.in.EvidenceBase}))
-		}
 	case "contradiction":
 		for _, cluster := range b.contradictionClusters() {
 			// Each member item's declaration is paired across the cluster, and
-			// Check 5b also compares every item against referenced or matching
+			// Check 4b also compares every item against referenced or matching
 			// promise contracts. Reading all unit promises keeps that semantic
 			// matching fail-closed without guessing subjects mechanically.
 			ctx := buildContext{items: cluster}
@@ -412,12 +395,6 @@ func (b *builder) buildUnit(check string, unit Unit) {
 				b.add(check, unit, "rule:"+rule+":section:"+section.Heading, b.reads(unit.Reads, buildContext{rule: rule, section: section.Heading}))
 			}
 		}
-	case "rule_evidence":
-		if b.in.EvidenceBase != "" {
-			for _, rule := range b.rules {
-				b.add(check, unit, "rule:"+rule+":evidence", b.reads(unit.Reads, buildContext{rule: rule, evidence: b.in.EvidenceBase}))
-			}
-		}
 	case "provider_pair":
 		for _, promise := range b.g.Promises {
 			for _, dep := range promise.DependsOn {
@@ -428,7 +405,7 @@ func (b *builder) buildUnit(check string, unit Unit) {
 		if !b.when(unit.When, buildContext{}) {
 			return
 		}
-		b.add(check, unit, unit.Key, b.reads(unit.Reads, buildContext{evidence: b.in.EvidenceBase}))
+		b.add(check, unit, unit.Key, b.reads(unit.Reads, buildContext{}))
 	}
 }
 
@@ -440,8 +417,6 @@ func (b *builder) when(condition string, ctx buildContext) bool {
 		return ctx.itemOK && ctx.item.Promise != ""
 	case "has_sources":
 		return (ctx.itemOK && len(ctx.item.Sources) > 0) || (ctx.promiseOK && len(ctx.promise.Sources) > 0)
-	case "has_evidence_section":
-		return ctx.itemOK && b.evidenceByItem[ctx.item.ID] != ""
 	case "has_rules":
 		return len(b.rules) > 0
 	case "has_files":
@@ -491,24 +466,6 @@ func (b *builder) reads(names []string, ctx buildContext) []string {
 		case "provider":
 			if ctx.provider != "" {
 				out = append(out, providerRef(ctx.provider))
-			}
-		case "evidence":
-			if ctx.evidence != "" {
-				out = append(out, "evidence:"+ctx.evidence)
-			}
-		case "evidence_section":
-			if ctx.itemOK {
-				if ref, ok := b.evidenceByItem[ctx.item.ID]; ok {
-					out = append(out, ref)
-				}
-			}
-		case "evidence_sections_for_items_sourced_by_section":
-			if ctx.section != "" {
-				for _, item := range b.itemsBySource[ctx.section] {
-					if ref, ok := b.evidenceByItem[item]; ok {
-						out = append(out, ref)
-					}
-				}
 			}
 		case "file":
 			if ctx.file != "" {
@@ -619,7 +576,7 @@ func (b *builder) reads(names []string, ctx buildContext) []string {
 				out = append(out, ref)
 			}
 		case "rule_declarations":
-			// Check 6 validates affects.rules membership against frontmatter
+			// Check 5 validates affects.rules membership against frontmatter
 			// rule_refs and the current-layer global rule set. Fingerprint those two
 			// declaration sets together so changing either membership side
 			// re-runs every item affects object without coupling it to
@@ -804,13 +761,13 @@ func contradictionClusterID(ids []string) string {
 
 func familyFor(kind string) Family {
 	switch kind {
-	case "section", "evidence":
+	case "section":
 		return FamilySection
 	case "item", "contradiction":
 		return FamilyItem
 	case "promise", "provider_pair":
 		return FamilyPromise
-	case "rule_section", "rule_evidence", "file":
+	case "rule_section", "file":
 		return FamilyExternal
 	default:
 		return FamilyGlobal

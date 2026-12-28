@@ -424,10 +424,10 @@ func validateAllowedPath(repoRoot string, target Target, entry AllowedPath) erro
 
 func matchesTargetSpecPath(target Target, rel string) bool {
 	// The family predicate is the single-level candidate-file definition
-	// (open.go isCandidateSpecPath): it rejects nested paths under evidence/,
-	// so a persisted state file cannot widen the spec surface with a deeper
-	// directory. The name binding below then keeps the entry tied to the
-	// target's own spec objects.
+	// (open.go isCandidateSpecPath): it rejects nested paths, so a persisted
+	// state file cannot widen the spec surface with a deeper directory. The
+	// name binding below then keeps the entry tied to the target's own spec
+	// objects.
 	if !isCandidateSpecPath(rel) {
 		return false
 	}
@@ -437,8 +437,6 @@ func matchesTargetSpecPath(target Target, rel string) bool {
 	case TargetKindUnit:
 		switch dir {
 		case specpaths.CandidateDir:
-			return stem == "unit_"+target.Name
-		case specpaths.CandidateEvidenceDir:
 			return stem == "unit_"+target.Name
 		default:
 			return false

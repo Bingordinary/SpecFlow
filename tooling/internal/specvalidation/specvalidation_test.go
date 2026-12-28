@@ -388,19 +388,6 @@ func TestCheckAnchors_FileBlockFollowedByRulesSubBlockPass(t *testing.T) {
 // Check 4: Reference integrity
 // ---------------------------------------------------------------------------
 
-func writeEvidenceRecord(t *testing.T, repoRoot, unitName, frontmatter string) {
-	t.Helper()
-	dir := filepath.Join(repoRoot, "docs/specs/units/candidate/evidence")
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	content := "---\n" + frontmatter + "\n---\n"
-	path := filepath.Join(dir, "unit_"+unitName+".md")
-	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestCheckReferences_PassNone(t *testing.T) {
 	repoRoot := newRepo(t)
 	createMinimalCandidate(t, repoRoot, "test_unit")
@@ -421,40 +408,8 @@ func TestCheckReferences_MissingRuleRefFail(t *testing.T) {
 	}
 }
 
-func TestCheckEvidenceRecord_NoRecordPass(t *testing.T) {
-	repoRoot := newRepo(t)
-	createMinimalCandidate(t, repoRoot, "test_unit")
-	result := checkEvidenceRecord(repoRoot, "test_unit")
-	if result.Status != Pass {
-		t.Fatalf("expected PASS for no evidence record, got %s: %s", result.Status, result.Details)
-	}
-}
-
-func TestCheckEvidenceRecord_CorrectFrontmatterPass(t *testing.T) {
-	repoRoot := newRepo(t)
-	createMinimalCandidate(t, repoRoot, "test_unit")
-	writeEvidenceRecord(t, repoRoot, "test_unit", "unit: test_unit\n")
-	result := checkEvidenceRecord(repoRoot, "test_unit")
-	if result.Status != Pass {
-		t.Fatalf("expected PASS for correct frontmatter, got %s: %s", result.Status, result.Details)
-	}
-}
-
-func TestCheckEvidenceRecord_WrongUnitFail(t *testing.T) {
-	repoRoot := newRepo(t)
-	createMinimalCandidate(t, repoRoot, "test_unit")
-	writeEvidenceRecord(t, repoRoot, "test_unit", "unit: wrong_unit\n")
-	result := checkEvidenceRecord(repoRoot, "test_unit")
-	if result.Status != Fail {
-		t.Fatalf("expected FAIL for wrong unit, got %s: %s", result.Status, result.Details)
-	}
-	if !strings.Contains(result.Details, "unit") {
-		t.Fatalf("expected error about unit mismatch, got: %s", result.Details)
-	}
-}
-
 // ---------------------------------------------------------------------------
-// Check 6: Body layer-path check
+// Check 5: Body layer-path check
 // ---------------------------------------------------------------------------
 
 func TestCheckLayerPaths_Pass(t *testing.T) {
@@ -501,17 +456,6 @@ func TestCheckLayerPaths_RelativeUnitPathFail(t *testing.T) {
 	}
 }
 
-func TestCheckLayerPaths_RelativeEvidencePathFail(t *testing.T) {
-	repoRoot := newRepo(t)
-	writeCandidate(t, repoRoot, "test_unit",
-		"---\nid: test_unit\nrule_refs: none\n---\n"+
-			"# Body\n\nClaims structure: candidate/evidence/unit_auth.md\n")
-	result := checkLayerPaths(repoRoot, "test_unit")
-	if result.Status != Fail {
-		t.Fatalf("expected FAIL for relative candidate evidence path, got %s: %s", result.Status, result.Details)
-	}
-}
-
 func TestCheckLayerPaths_CodePathNoFalsePositive(t *testing.T) {
 	repoRoot := newRepo(t)
 	writeCandidate(t, repoRoot, "test_unit",
@@ -534,24 +478,6 @@ func TestCheckLayerPaths_StablePathNotChecked(t *testing.T) {
 	result := checkLayerPaths(repoRoot, "test_unit")
 	if result.Status != Pass {
 		t.Fatalf("expected PASS for stable path (not in scope of mechanical check), got %s: %s", result.Status, result.Details)
-	}
-}
-
-func TestCheckLayerPaths_EvidenceRecordFail(t *testing.T) {
-	repoRoot := newRepo(t)
-	writeCandidate(t, repoRoot, "test_unit",
-		"---\nid: test_unit\nrule_refs: none\n---\n")
-	dir := filepath.Join(repoRoot, "docs/specs/units/candidate/evidence")
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	record := "---\nunit: test_unit\n---\n\nReferences candidate/unit_auth.md.\n"
-	if err := os.WriteFile(filepath.Join(dir, "unit_test_unit.md"), []byte(record), 0644); err != nil {
-		t.Fatal(err)
-	}
-	result := checkLayerPaths(repoRoot, "test_unit")
-	if result.Status != Fail {
-		t.Fatalf("expected FAIL for evidence-record body reference, got %s: %s", result.Status, result.Details)
 	}
 }
 
@@ -607,14 +533,11 @@ func TestValidateCandidate_IntegrationPass(t *testing.T) {
 		}
 		t.Fatal("expected PASS for valid full candidate")
 	}
-	if len(result.Checks) != 10 {
-		t.Fatalf("expected 10 checks, got %d", len(result.Checks))
+	if len(result.Checks) != 8 {
+		t.Fatalf("expected 8 checks, got %d", len(result.Checks))
 	}
-	if got := result.Checks[8].Name; got != "Promise model" {
-		t.Fatalf("check 9 = %q, want Promise model", got)
-	}
-	if got := result.Checks[9].Name; got != "Evidence keys" {
-		t.Fatalf("check 10 = %q, want Evidence keys", got)
+	if got := result.Checks[7].Name; got != "Promise model" {
+		t.Fatalf("check 8 = %q, want Promise model", got)
 	}
 }
 

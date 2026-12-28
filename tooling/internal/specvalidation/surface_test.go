@@ -428,16 +428,16 @@ func TestCheckAffectsFiles_OutsideRepositoryFails(t *testing.T) {
 // TestCheckImplementationSurfaces_SpecDocumentFails pins the issue-#88
 // invariant: implementation_surface declares an implementation code surface, so
 // a spec document is rejected even though it resolves — the unit's own main
-// spec, its own evidence record, any rule spec, and a spec directory alike.
+// spec, any rule spec, a metadata spec document, and a spec directory alike.
 func TestCheckImplementationSurfaces_SpecDocumentFails(t *testing.T) {
 	repoRoot := newRepo(t)
 	writeSurfaceFile(t, repoRoot, "docs/specs/units/stable/unit_agent.md", "# agent\n")
-	writeSurfaceFile(t, repoRoot, "docs/specs/units/candidate/evidence/unit_agent.md", "# flows\n")
+	writeSurfaceFile(t, repoRoot, "docs/specs/meta/validation/unit/agent/verify_result.md", "# flow\n")
 	writeSurfaceFile(t, repoRoot, "docs/specs/rules/stable/g_rule_scope.md", "# rule\n")
 
 	problems := CheckImplementationSurfaces(repoRoot, surfaceSpec(
 		"docs/specs/units/stable/unit_agent.md",
-		"docs/specs/units/candidate/evidence/unit_agent.md",
+		"docs/specs/meta/validation/unit/agent/verify_result.md",
 		"docs/specs/rules/stable/g_rule_scope.md",
 		"docs/specs/units/stable",
 	))

@@ -33,19 +33,7 @@ func withValidateCatalog(t *testing.T, repoRoot, unit, cache string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	evidenceBase := ""
-	var evidenceSections []validatekeys.EvidenceSection
-	recordPath := filepath.Join(repoRoot, "docs/specs/units/candidate", "evidence", "unit_"+unit+".md")
-	if recordData, rerr := os.ReadFile(recordPath); rerr == nil {
-		base := "unit_" + unit
-		evidenceBase = base
-		parsed, perr := validatekeys.ParseEvidenceRecord(base, string(recordData), graph)
-		if perr != nil {
-			t.Fatal(perr)
-		}
-		evidenceSections = parsed
-	}
-	catalog := validatekeys.BuildCatalog(graph, validatekeys.CatalogInput{Unit: unit, EvidenceBase: evidenceBase, EvidenceSections: evidenceSections}, contract).Keys
+	catalog := validatekeys.BuildCatalog(graph, validatekeys.CatalogInput{Unit: unit}, contract).Keys
 	block, err := json.Marshal(struct {
 		SchemaVersion   int                `json:"schema_version"`
 		LogicalStatus   map[string]string  `json:"logical_status"`
@@ -229,30 +217,8 @@ acceptance_item_set:
 		t.Fatal(err)
 	}
 
-	// Create a candidate evidence record
-	evidenceDir := filepath.Join(repoRoot, "docs/specs/units/candidate/evidence")
-	if err := os.MkdirAll(evidenceDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	evidenceContent := `---
-unit: test_unit
----
-
-## test_unit.core — observed
-
-Keys:
-  - item:test.check
-
-Observed behavior for test.
-`
-	evidencePath := filepath.Join(evidenceDir, "unit_test_unit.md")
-	if err := os.WriteFile(evidencePath, []byte(evidenceContent), 0644); err != nil {
-		t.Fatal(err)
-	}
-
 	// Create validate cache with correct hashes
 	specHash := computeHash(specPath)
-	evidenceHash := computeHash(evidencePath)
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/test_unit")
 	os.MkdirAll(cacheDir, 0755)
 
@@ -268,11 +234,9 @@ promise_pins: []
 files:
   - path: docs/specs/units/candidate/unit_test_unit.md
     hash: sha256:%s
-%s  - path: docs/specs/units/candidate/evidence/unit_test_unit.md
-    hash: sha256:%s
 %s---
 Validate passed.
-`, fixtureStandardsBlock(t, repoRoot), specHash, cacheDeps(t, specPath), evidenceHash, cacheDeps(t, evidencePath))
+`, fixtureStandardsBlock(t, repoRoot), specHash, cacheDeps(t, specPath))
 	validateCache = withValidateCatalog(t, repoRoot, "test_unit", validateCache)
 	if err := os.WriteFile(filepath.Join(cacheDir, "validate_result.md"), []byte(validateCache), 0644); err != nil {
 		t.Fatal(err)
@@ -340,19 +304,6 @@ Validate passed.
 		t.Fatalf("unexpected error checking candidate spec: %v", statErr)
 	}
 
-	// Verify candidate evidence record was removed after promote
-	if _, statErr := os.Stat(evidencePath); statErr == nil {
-		t.Fatal("candidate evidence record should be removed after promote, but still exists")
-	} else if !os.IsNotExist(statErr) {
-		t.Fatalf("unexpected error checking candidate evidence record: %v", statErr)
-	}
-
-	// Verify stable evidence record was created after promote
-	stableEvidencePath := filepath.Join(repoRoot, "docs/specs/units/stable/evidence/unit_test_unit.md")
-	if _, err := os.Stat(stableEvidencePath); os.IsNotExist(err) {
-		t.Fatal("stable evidence record was not created after promote")
-	}
-
 	// Verify the stable copy is a verbatim copy of the candidate content —
 	// promote performs a pure copy (the layer is encoded by the file path).
 	stableContent, err := os.ReadFile(stablePath)
@@ -363,13 +314,6 @@ Validate passed.
 		t.Fatalf("stable spec content missing, got:\n%s", string(stableContent))
 	}
 
-	stableEvidenceContent, err := os.ReadFile(stableEvidencePath)
-	if err != nil {
-		t.Fatalf("failed to read stable evidence record: %v", err)
-	}
-	if !strings.Contains(string(stableEvidenceContent), "unit: test_unit") {
-		t.Fatalf("stable evidence record content missing, got:\n%s", string(stableEvidenceContent))
-	}
 }
 
 func TestForkFailsOnMissingUnit(t *testing.T) {
@@ -434,9 +378,6 @@ Observed behavior for test.
 	if !strings.Contains(output, "Forked:") {
 		t.Fatalf("expected forked action, got %s", output)
 	}
-	if !strings.Contains(output, "Forked evidence record") {
-		t.Fatalf("expected evidence-record forked action, got %s", output)
-	}
 
 	candidateSpec := filepath.Join(repoRoot, "docs/specs/units/candidate/unit_test_unit.md")
 	if _, err := os.Stat(candidateSpec); os.IsNotExist(err) {
@@ -449,11 +390,6 @@ Observed behavior for test.
 	}
 	if string(candidateData) != specContent {
 		t.Fatalf("expected the candidate to be a verbatim copy of the stable spec, got:\n%s", string(candidateData))
-	}
-
-	candidateEvidence := filepath.Join(repoRoot, "docs/specs/units/candidate/evidence/unit_test_unit.md")
-	if _, err := os.Stat(candidateEvidence); os.IsNotExist(err) {
-		t.Fatal("candidate evidence record was not created after fork")
 	}
 
 	stableSpec := filepath.Join(repoRoot, "docs/specs/units/stable/unit_test_unit.md")
@@ -546,30 +482,8 @@ acceptance_item_set:
 		t.Fatal(err)
 	}
 
-	// Create a candidate evidence record
-	evidenceDir := filepath.Join(repoRoot, "docs/specs/units/candidate/evidence")
-	if err := os.MkdirAll(evidenceDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	evidenceContent := `---
-unit: test_unit
----
-
-## test_unit.core — observed
-
-Keys:
-  - item:test.check
-
-Observed behavior for test.
-`
-	evidencePath := filepath.Join(evidenceDir, "unit_test_unit.md")
-	if err := os.WriteFile(evidencePath, []byte(evidenceContent), 0644); err != nil {
-		t.Fatal(err)
-	}
-
 	// Create validate cache with correct hashes
 	specHash := computeHash(specPath)
-	evidenceHash := computeHash(evidencePath)
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/test_unit")
 	os.MkdirAll(cacheDir, 0755)
 
@@ -585,11 +499,9 @@ promise_pins: []
 files:
   - path: docs/specs/units/candidate/unit_test_unit.md
     hash: sha256:%s
-%s  - path: docs/specs/units/candidate/evidence/unit_test_unit.md
-    hash: sha256:%s
 %s---
 Validate passed.
-`, fixtureStandardsBlock(t, repoRoot), specHash, cacheDeps(t, specPath), evidenceHash, cacheDeps(t, evidencePath))
+`, fixtureStandardsBlock(t, repoRoot), specHash, cacheDeps(t, specPath))
 	validateCache = withValidateCatalog(t, repoRoot, "test_unit", validateCache)
 	if err := os.WriteFile(filepath.Join(cacheDir, "validate_result.md"), []byte(validateCache), 0644); err != nil {
 		t.Fatal(err)
@@ -659,30 +571,8 @@ acceptance_item_set:
 		t.Fatal(err)
 	}
 
-	// Create a candidate evidence record
-	evidenceDir := filepath.Join(repoRoot, "docs/specs/units/candidate/evidence")
-	if err := os.MkdirAll(evidenceDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	evidenceContent := `---
-unit: test_unit
----
-
-## test_unit.core — observed
-
-Keys:
-  - item:test.check
-
-Observed behavior for test.
-`
-	evidencePath := filepath.Join(evidenceDir, "unit_test_unit.md")
-	if err := os.WriteFile(evidencePath, []byte(evidenceContent), 0644); err != nil {
-		t.Fatal(err)
-	}
-
 	// Create validate cache with correct hashes
 	specHash := computeHash(specPath)
-	evidenceHash := computeHash(evidencePath)
 	cacheDir := filepath.Join(repoRoot, "docs/specs/meta/validation/unit/test_unit")
 	os.MkdirAll(cacheDir, 0755)
 
@@ -698,11 +588,9 @@ promise_pins: []
 files:
   - path: docs/specs/units/candidate/unit_test_unit.md
     hash: sha256:%s
-%s  - path: docs/specs/units/candidate/evidence/unit_test_unit.md
-    hash: sha256:%s
 %s---
 Validate passed.
-`, fixtureStandardsBlock(t, repoRoot), specHash, cacheDeps(t, specPath), evidenceHash, cacheDeps(t, evidencePath))
+`, fixtureStandardsBlock(t, repoRoot), specHash, cacheDeps(t, specPath))
 	validateCache = withValidateCatalog(t, repoRoot, "test_unit", validateCache)
 	if err := os.WriteFile(filepath.Join(cacheDir, "validate_result.md"), []byte(validateCache), 0644); err != nil {
 		t.Fatal(err)

@@ -156,7 +156,7 @@ func TestGateMissionPlanStatusAndPrompt(t *testing.T) {
 	if mission.Sessions[0].LastRejection != "" || strings.Contains(jsonOut.String(), "last_rejection") || strings.Contains(prompt.String(), "Previous submission was rejected:") {
 		t.Fatalf("first-attempt mission carries retry feedback: %s", prompt.String())
 	}
-	for _, want := range []string{mission.RunID, mission.Sessions[0].ProtocolRef, "Checks: 1, 10", "gate-submit"} {
+	for _, want := range []string{mission.RunID, mission.Sessions[0].ProtocolRef, "Checks: 1, 9", "gate-submit"} {
 		if !strings.Contains(prompt.String(), want) {
 			t.Fatalf("prompt lacks %q:\n%s", want, prompt.String())
 		}
@@ -164,7 +164,7 @@ func TestGateMissionPlanStatusAndPrompt(t *testing.T) {
 	report := mission.Sessions[0].ReportContract.Template
 	for _, pair := range [][2]string{
 		{"1. <check name>: <PASS|WARNING|FAIL> — <reason>", "1. Structural integrity: PASS — checked"},
-		{"10. <check name>: <PASS|WARNING|FAIL> — <reason>", "10. Internal consistency: PASS — checked"},
+		{"9. <check name>: <PASS|WARNING|FAIL> — <reason>", "9. Internal consistency: PASS — checked"},
 	} {
 		report = strings.Replace(report, pair[0], pair[1], 1)
 	}
@@ -176,12 +176,12 @@ func TestGateMissionPlanStatusAndPrompt(t *testing.T) {
 	if strings.Contains(report, "<") {
 		t.Fatalf("unfilled report template:\n%s", report)
 	}
-	invalid := strings.Replace(report, "10. Internal consistency: PASS — checked\n", "", 1)
-	if _, err := grSubmit(t, root, planned.RunID, "document", invalid); err == nil || !strings.Contains(err.Error(), "check \"10\" has no verdict") {
+	invalid := strings.Replace(report, "9. Internal consistency: PASS — checked\n", "", 1)
+	if _, err := grSubmit(t, root, planned.RunID, "document", invalid); err == nil || !strings.Contains(err.Error(), "check \"9\" has no verdict") {
 		t.Fatalf("missing template field was not rejected: %v", err)
 	}
 	retry := missionJSON(t, root, planned.RunID, "document")
-	if !strings.Contains(retry.Sessions[0].LastRejection, `check "10" has no verdict`) {
+	if !strings.Contains(retry.Sessions[0].LastRejection, `check "9" has no verdict`) {
 		t.Fatalf("retry mission lost rejection reason: %+v", retry.Sessions[0])
 	}
 	prompt.Reset()
@@ -196,7 +196,7 @@ func TestGateMissionPlanStatusAndPrompt(t *testing.T) {
 		t.Fatalf("second invalid report was not rejected: %v", err)
 	}
 	retry = missionJSON(t, root, planned.RunID, "document")
-	if !strings.Contains(retry.Sessions[0].LastRejection, `check "1" has no verdict`) || strings.Contains(retry.Sessions[0].LastRejection, `check "10" has no verdict`) {
+	if !strings.Contains(retry.Sessions[0].LastRejection, `check "1" has no verdict`) || strings.Contains(retry.Sessions[0].LastRejection, `check "9" has no verdict`) {
 		t.Fatalf("retry mission did not use latest rejection: %+v", retry.Sessions[0])
 	}
 	prompt.Reset()
@@ -281,7 +281,7 @@ func TestGateMissionPromptInlinesProtocol(t *testing.T) {
 		"----- Inlined protocol from framework/unit_validate_checklist.md",
 		"## Target-layer applicability",
 		"## Check 1 — Structural integrity",
-		"## Check 10 — Internal consistency",
+		"## Check 9 — Internal consistency",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("prompt lacks expected standard text %q:\n%s", want, prompt)
@@ -297,7 +297,7 @@ func TestGateMissionPromptInlinesProtocol(t *testing.T) {
 	}
 	inline := mission.Sessions[0].ProtocolInline
 	if len(inline) != 7 {
-		t.Fatalf("got %d inlined sections, want 7 (target-layer applicability, prerequisite, execution rules, severity, section 15.2, checks 1/10): %+v", len(inline), inline)
+		t.Fatalf("got %d inlined sections, want 7 (target-layer applicability, prerequisite, execution rules, severity, section 15.2, checks 1/9): %+v", len(inline), inline)
 	}
 	for _, chunk := range inline {
 		if chunk.Content == "" {
@@ -336,8 +336,8 @@ func TestGateMissionValidateFinalSynthesis(t *testing.T) {
 		"3": {main + ": Testability / Acceptance Criteria"},
 		"6": {main + ": Testability / Acceptance Criteria"},
 	}))
-	grSubmitOK(t, root, runID, "design", "2. Design soundness: FAIL — contradiction\n3. Scope integrity: PASS — checked\n4. Evidence-driven vs design-driven consistency: PASS — ok\n\n[P1] design — contradiction (actionable)\n\ncheck-2: "+main+": Description\ncheck-4: "+main+": Description\n"+fmt.Sprintf("Finding affects: %s = 2\n", grRunFindingID(runID, "design", 1)))
-	grSubmitOK(t, root, runID, "acceptance", grValidateReport([]string{"5"}, map[string][]string{"5": {main + ": Testability / Acceptance Criteria"}}))
+	grSubmitOK(t, root, runID, "design", "2. Design executability: FAIL — contradiction\n3. Scope consistency: PASS — checked\n\n[P1] design — contradiction (actionable)\n\ncheck-2: "+main+": Description\n"+fmt.Sprintf("Finding affects: %s = 2\n", grRunFindingID(runID, "design", 1)))
+	grSubmitOK(t, root, runID, "acceptance", grValidateReport([]string{"4"}, map[string][]string{"4": {main + ": Testability / Acceptance Criteria"}}))
 	grSubmitOK(t, root, runID, "external", grDependenciesReport(map[string][]string{
 		"7": {main + ": Description"},
 		"8": {main + ": Description"},

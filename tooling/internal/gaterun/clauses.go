@@ -36,7 +36,7 @@ func (r *Run) planClauses(root string) error {
 		if ref.Resolved == "" {
 			if r.Gate == GateValidate && r.Target == TargetStable {
 				continue
-			} // Check 6 reports unresolved stable bindings.
+			} // Check 5 reports unresolved stable bindings.
 			return fmt.Errorf("unresolved rule:%s", id)
 		}
 		terms, err := clauses.Load(id, filepath.Join(root, filepath.FromSlash(ref.Resolved)))
@@ -57,7 +57,7 @@ func (r *Run) planClauses(root string) error {
 	if !before.Exists || before.Target != r.Target {
 		return nil
 	}
-	owner := "8"
+	owner := "7"
 	if r.Gate == GateVerify {
 		owner = "unit:" + r.TargetName
 	}
@@ -93,7 +93,7 @@ func (r *Run) planClauses(root string) error {
 	return nil
 }
 
-// carryValidateClauses carries each validate Check 8 clause whose rule pins
+// carryValidateClauses carries each validate Check 7 clause whose rule pins
 // and recorded unit-spec basis still hold. A changed or unlocatable basis
 // re-runs only that clause; a missing or malformed basis record fails closed
 // to every clause of its rule. Any non-main-spec own input or derived surface
@@ -181,7 +181,7 @@ func (r *Run) ClauseKeys() []string {
 	return out
 }
 func (r *Run) JudgesClauses(s *SessionSpec) bool {
-	return r.TargetKind == TargetKindUnit && (s.Kind == SessionKindUnit || s.Kind == SessionKindChecks && stringInSlice(s.CheckKeys, "8"))
+	return r.TargetKind == TargetKindUnit && (s.Kind == SessionKindUnit || s.Kind == SessionKindChecks && stringInSlice(s.CheckKeys, "7"))
 }
 
 // The reviewer supplies outcomes and evidence. Only the planner supplies IDs

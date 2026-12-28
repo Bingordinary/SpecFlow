@@ -19,7 +19,6 @@ func TestUnitScanSpecRegionsNormalizeLineEndings(t *testing.T) {
 		"## Design Narrative\n### Narrative\n\nProse.\n\n" +
 		"## Promises\n\npromises:\n  - id: auth.core\n    summary: Core.\n    contract: {invariants: [core]}\n\n" +
 		"## Acceptance Items\n\nacceptance_item_set:\n  - id: auth.core\n    promise: auth.core\n    source: [Narrative]\n    description: Given X, When Y, Then Z.\n    verification_type: testable\n    verification_surface: api\n    implementation_surface: contracts.js\n    verification_method: test\n    pass_condition: Passes.\n    runnable: yes\n"
-	evidence := "---\nunit: auth\n---\n\n# Evidence\n\n## Auth behavior\n\nKeys:\n  - item:auth.core\n\nObserved.\n"
 	writeCRLF := func(ref, content string) {
 		t.Helper()
 		path := filepath.Join(root, filepath.FromSlash(ref))
@@ -31,18 +30,14 @@ func TestUnitScanSpecRegionsNormalizeLineEndings(t *testing.T) {
 		}
 	}
 	writeCRLF(specpaths.CandidateUnitSpecFileRef("auth"), spec)
-	writeCRLF(specpaths.CandidateEvidenceRecordRef("auth"), evidence)
 
 	run := &Run{TargetKind: TargetKindUnit, TargetName: "auth", Target: TargetCandidate}
-	refs, sections, err := unitScanSpecRegions(root, run)
+	refs, err := unitScanSpecRegions(root, run)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(refs) < 2 {
-		t.Fatalf("expected promise and evidence-section regions, got %+v", refs)
-	}
-	if _, ok := sections["Auth behavior"]; !ok {
-		t.Fatalf("the evidence-section region map is missing its section: %+v", sections)
+	if len(refs) != 1 {
+		t.Fatalf("expected one promise region, got %+v", refs)
 	}
 	for _, ref := range refs {
 		path := ref.path

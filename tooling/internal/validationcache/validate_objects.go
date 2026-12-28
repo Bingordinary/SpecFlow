@@ -60,14 +60,6 @@ func checkValidateObjectClosureForCache(repoRoot, unitName, specRel string, cach
 	if err != nil {
 		return CheckResult{Fresh: false, Category: CategoryStale, Reason: "validate check contract cannot be loaded: " + err.Error()}, nil
 	}
-	evidenceSections, err := evidenceSectionsForCache(repoRoot, unitName, specRel, graph)
-	if err != nil {
-		return CheckResult{Fresh: false, Category: CategoryStale, Reason: "evidence keys cannot be derived: " + err.Error()}, nil
-	}
-	evidenceBase := ""
-	if len(evidenceSections) > 0 {
-		evidenceBase = evidenceSections[0].Base
-	}
 	if strings.TrimSpace(cache.Judgments) == "" {
 		return CheckResult{Fresh: false, Category: CategoryStale, Reason: "validate cache has no per-object catalog — run the full validate"}, nil
 	}
@@ -86,10 +78,8 @@ func checkValidateObjectClosureForCache(repoRoot, unitName, specRel string, cach
 		return CheckResult{Fresh: false, Category: CategoryStale, Reason: "validate catalog rule inputs cannot be derived: " + err.Error()}, nil
 	}
 	catalog := validatekeys.BuildCatalog(graph, validatekeys.CatalogInput{
-		Unit:             unitName,
-		Rules:            rules,
-		EvidenceBase:     evidenceBase,
-		EvidenceSections: evidenceSections,
+		Unit:  unitName,
+		Rules: rules,
 	}, contract).Keys
 	recordedObjects := make(map[string]validatekeys.Key, len(recorded.ValidateObjects))
 	for _, object := range recorded.ValidateObjects {
@@ -137,33 +127,6 @@ func checkValidateObjectClosureForCache(repoRoot, unitName, specRel string, cach
 		}
 	}
 	return CheckResult{Fresh: true, Category: CategoryFresh}, nil
-}
-
-// evidenceSectionsForCache parses the unit's evidence record with its Keys
-// declarations, so the cache closure derives the same per-object catalog the
-// planner assigned.
-func evidenceSectionsForCache(repoRoot, unitName, specRel string, graph *validatekeys.Graph) ([]validatekeys.EvidenceSection, error) {
-	layer := "candidate"
-	if strings.Contains(filepath.ToSlash(specRel), "/stable/") {
-		layer = "stable"
-	}
-	record, err := specpaths.UnitEvidenceRecord(repoRoot, unitName, layer)
-	if err != nil {
-		return nil, err
-	}
-	if record == nil {
-		return nil, nil
-	}
-	path := record.Path
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(repoRoot, filepath.FromSlash(path))
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	base := strings.TrimSuffix(filepath.Base(record.Path), ".md")
-	return validatekeys.ParseEvidenceRecord(base, string(data), graph)
 }
 
 func sameReadSet(a, b []string) bool {

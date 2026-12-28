@@ -185,7 +185,7 @@ func parseSessionReport(absRoot string, run *gaterun.Run, spec *gaterun.SessionS
 
 func validateSessionBodyStructure(run *gaterun.Run, spec *gaterun.SessionSpec, report string, out *parsedReport) error {
 	switch {
-	case isUnitValidateCheck5(run, spec):
+	case isUnitValidateAcceptanceCheck(run, spec):
 		return validateUnitAcceptanceBody(report)
 	case spec.Kind == gaterun.SessionKindCross:
 		return validateCrossItemBody(run, report, out)
@@ -330,10 +330,10 @@ func validateUnitAcceptanceBody(report string) error {
 		re := regexp.MustCompile(`(?m)^[ \t]*` + subcheck + `\.[^\n:]*:\s*(` + allowed + `)\b[^\n]*$`)
 		matches := re.FindAllStringSubmatch(report, -1)
 		if len(matches) != 1 {
-			return fmt.Errorf("unit validate Check 5 report must declare exactly one %s verdict line", subcheck)
+			return fmt.Errorf("unit validate Check 4 report must declare exactly one %s verdict line", subcheck)
 		}
 		if !hasReason(matches[0][0], matches[0][1]) {
-			return fmt.Errorf("unit validate Check 5 sub-check %s carries no reason", subcheck)
+			return fmt.Errorf("unit validate Check 4 sub-check %s carries no reason", subcheck)
 		}
 	}
 	return nil
@@ -672,7 +672,7 @@ var scanRowVerdicts = map[string][]string{
 
 func scanRowKind(id string) string {
 	switch {
-	case id == "decl:rules", strings.HasPrefix(id, "decl:promise:"), strings.HasPrefix(id, "decl:evidence:"):
+	case id == "decl:rules", strings.HasPrefix(id, "decl:promise:"):
 		return gaterun.RowKindDeclaration
 	case strings.HasPrefix(id, "surplus:"):
 		return gaterun.RowKindSurplus

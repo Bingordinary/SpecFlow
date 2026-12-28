@@ -193,13 +193,12 @@ func deriveAllowedPaths(repoRoot, unit, rule string, allow []string) ([]AllowedP
 }
 
 // unitSpecEntries resolves a unit target's spec-derived scope: the candidate
-// spec file and its candidate evidence record, the acceptance items'
-// implementation_surface values, and the affects.files values.
+// spec file, the acceptance items' implementation_surface values, and the
+// affects.files values.
 //
 // When only a stable spec exists, the scope carries the deterministic
-// candidate paths (the fork targets: the candidate main spec plus the
-// candidate evidence record) instead of the never-writable stable files — the
-// fork is the standard first step of a spec change (HARD RULE 5), and its
+// candidate path (the fork target) instead of the never-writable stable file —
+// the fork is the standard first step of a spec change (HARD RULE 5), and its
 // output must already be in scope. The spec-declared surfaces are read from
 // the stable spec in that case (they are the current design intent until the
 // fork).
@@ -214,25 +213,9 @@ func unitSpecEntries(repoRoot, unit string) ([]AllowedPath, error) {
 
 	var entries []AllowedPath
 	specPath := candidate
-	if candidateExists {
-		entries = append(entries, AllowedPath{Path: candidate, Source: SourceSpecFile})
-		evidence, err := evidenceRecordFile(repoRoot, unit, "candidate")
-		if err != nil {
-			return nil, err
-		}
-		if evidence != "" {
-			entries = append(entries, AllowedPath{Path: evidence, Source: SourceSpecFile})
-		}
-	} else {
+	entries = append(entries, AllowedPath{Path: candidate, Source: SourceSpecFile})
+	if !candidateExists {
 		specPath = stable
-		entries = append(entries, AllowedPath{Path: candidate, Source: SourceSpecFile})
-		evidence, err := evidenceRecordFile(repoRoot, unit, "stable")
-		if err != nil {
-			return nil, err
-		}
-		if evidence != "" {
-			entries = append(entries, AllowedPath{Path: specpaths.CandidateEvidenceRecordRef(unit), Source: SourceSpecFile})
-		}
 	}
 
 	canonicalReadPath, err := repopath.Canonical(repoRoot, specPath)
@@ -282,19 +265,6 @@ func ruleSpecEntry(repoRoot, ruleID string) (AllowedPath, error) {
 		return AllowedPath{}, fmt.Errorf("target rule %q: %w", checkPath, err)
 	}
 	return AllowedPath{Path: candidate, Source: SourceSpecFile}, nil
-}
-
-// evidenceRecordFile returns a unit's evidence-record path in one layer as a
-// repository-relative spelling, or "" when the unit has no record there.
-func evidenceRecordFile(repoRoot, unit, layer string) (string, error) {
-	record, err := specpaths.UnitEvidenceRecord(repoRoot, unit, layer)
-	if err != nil {
-		return "", err
-	}
-	if record == nil {
-		return "", nil
-	}
-	return record.Path, nil
 }
 
 // canonicalSpecPath normalizes a spec-declared path. Empty values and the
@@ -361,7 +331,7 @@ func canonicalRequiredSpecPaths(repoRoot string, paths []string) ([]string, erro
 	}
 	for _, rel := range canonical {
 		if !isCandidateSpecPath(rel) {
-			return nil, fmt.Errorf("--require-spec path %q is not a candidate unit spec, unit evidence record, or rule spec", rel)
+			return nil, fmt.Errorf("--require-spec path %q is not a candidate unit spec or rule spec", rel)
 		}
 		if info, statErr := os.Stat(filepath.Join(repoRoot, filepath.FromSlash(rel))); statErr == nil && info.IsDir() {
 			return nil, fmt.Errorf("--require-spec path %q is a directory, not a candidate spec file", rel)
@@ -379,8 +349,6 @@ func isCandidateSpecPath(rel string) bool {
 	stem := strings.TrimSuffix(base, ".md")
 	switch dir {
 	case specpaths.CandidateDir:
-		return strings.HasPrefix(stem, "unit_") && len(strings.TrimPrefix(stem, "unit_")) > 0
-	case specpaths.CandidateEvidenceDir:
 		return strings.HasPrefix(stem, "unit_") && len(strings.TrimPrefix(stem, "unit_")) > 0
 	case specpaths.RuleCandidateDir:
 		for _, prefix := range []string{"g_rule_", "b_rule_"} {

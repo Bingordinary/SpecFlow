@@ -204,32 +204,6 @@ func denyNextDiscoveryAccess(t *testing.T, path string, directory bool) {
 	}
 }
 
-func TestNextRejectsEvidenceRecordErrors(t *testing.T) {
-	for _, layer := range []string{"candidate", "stable"} {
-		for _, failure := range []string{"permission", "directory"} {
-			t.Run(layer+"/"+failure, func(t *testing.T) {
-				root := createCLITestRepo(t)
-				grWriteFile(t, root, "docs/specs/units/candidate/unit_demo.md", nextDiscoverySpec("new"))
-				ref := "docs/specs/units/" + layer + "/evidence/unit_demo.md"
-				if failure == "permission" {
-					grWriteFile(t, root, ref, "---\nunit: demo\n---\n")
-					denyNextDiscoveryAccess(t, filepath.Join(root, filepath.FromSlash(ref)), false)
-				} else {
-					// A directory where the record file must be fails the read.
-					if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(ref)), 0755); err != nil {
-						t.Fatal(err)
-					}
-				}
-				var stdout, stderr bytes.Buffer
-				err := runNext([]string{"--unit", "demo", "--repo-root", root}, &stdout, &stderr)
-				if err == nil || !strings.Contains(err.Error(), ref) || stdout.Len() != 0 {
-					t.Fatalf("expected evidence-record discovery failure naming %s without metadata, got %v; stdout=%s", ref, err, stdout.String())
-				}
-			})
-		}
-	}
-}
-
 func TestNextDiscoversNoFiles(t *testing.T) {
 	repoRoot := createCLITestRepo(t)
 

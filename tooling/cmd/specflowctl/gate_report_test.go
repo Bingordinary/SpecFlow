@@ -89,7 +89,7 @@ func TestExtractVerdictItemIDMetacharacters(t *testing.T) {
 // token being present, or Chinese-language projects get spurious
 // "carries no reason" rejections.
 func TestHasReasonAcceptsCJK(t *testing.T) {
-	line := "5. Acceptance coverage & correctness: PASS — 见下列四项子检查，正文/附录行为域与验收项双向对应成立，改动点均有承载，无子检查失败。"
+	line := "4. Acceptance coverage & verifiability: PASS — 见下列四项子检查，正文/附录行为域与验收项双向对应成立，改动点均有承载，无子检查失败。"
 	if !hasReason(line, "PASS") {
 		t.Fatalf("an all-CJK reason must count as a reason: %q", line)
 	}
@@ -99,9 +99,9 @@ func TestHasReasonAcceptsCJK(t *testing.T) {
 // verdict followed by nothing but punctuation still carries no reason.
 func TestHasReasonRejectsPunctuationOnly(t *testing.T) {
 	for _, line := range []string{
-		"5. Acceptance coverage: PASS — 。，！",
-		"5. Acceptance coverage: PASS — ---",
-		"5. Acceptance coverage: PASS — ",
+		"4. Acceptance coverage: PASS — 。，！",
+		"4. Acceptance coverage: PASS — ---",
+		"4. Acceptance coverage: PASS — ",
 	} {
 		if hasReason(line, "PASS") {
 			t.Fatalf("a verdict followed by punctuation only must not count as a reason: %q", line)
@@ -109,13 +109,13 @@ func TestHasReasonRejectsPunctuationOnly(t *testing.T) {
 	}
 }
 
-// TestValidateUnitAcceptanceBodyAcceptsCJKReasons covers the Check 5 sub-check
+// TestValidateUnitAcceptanceBodyAcceptsCJKReasons covers the Check 4 sub-check
 // call site of hasReason (#89): all-CJK sub-check reasons must validate.
 func TestValidateUnitAcceptanceBodyAcceptsCJKReasons(t *testing.T) {
-	report := "5a. coverage: PASS — 正文与验收项双向对应成立\n" +
-		"5b. correctness: PASS — 改动点均有承载，无遗漏\n" +
-		"5e. evidence: PASS — 证据行为域与正文一致\n" +
-		"5h. disposition: PASS — 无子检查失败\n"
+	report := "4a. coverage: PASS — 正文与验收项双向对应成立\n" +
+		"4b. correctness: PASS — 改动点均有承载，无遗漏\n" +
+		"4e. evidence: PASS — 证据行为域与正文一致\n" +
+		"4h. disposition: PASS — 无子检查失败\n"
 	if err := validateUnitAcceptanceBody(report); err != nil {
 		t.Fatalf("all-CJK sub-check reasons must validate: %v", err)
 	}
@@ -124,10 +124,10 @@ func TestValidateUnitAcceptanceBodyAcceptsCJKReasons(t *testing.T) {
 // TestValidateUnitAcceptanceBodyRejectsPunctuationOnlyReason keeps the
 // pure-punctuation rejection intact after the #89 widening.
 func TestValidateUnitAcceptanceBodyRejectsPunctuationOnlyReason(t *testing.T) {
-	report := "5a. coverage: PASS — 。，\n" +
-		"5b. correctness: PASS — 改动点均有承载\n" +
-		"5e. evidence: PASS — 证据行为域与正文一致\n" +
-		"5h. disposition: PASS — 无子检查失败\n"
+	report := "4a. coverage: PASS — 。，\n" +
+		"4b. correctness: PASS — 改动点均有承载\n" +
+		"4e. evidence: PASS — 证据行为域与正文一致\n" +
+		"4h. disposition: PASS — 无子检查失败\n"
 	if err := validateUnitAcceptanceBody(report); err == nil {
 		t.Fatal("a punctuation-only sub-check reason must be rejected")
 	}

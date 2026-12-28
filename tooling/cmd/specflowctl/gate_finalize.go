@@ -487,16 +487,6 @@ func finalizeGateRun(absRoot, runID, now string, stdout io.Writer) error {
 		return fmt.Errorf("gate-finalize self-check FAILED: %s — the candidate cache is not accepted by the %s gate and was not published", check.Reason, run.Gate)
 	}
 
-	if run.Gate == "validate" && run.TargetKind == "unit" && run.Target == "candidate" && result == "pass" {
-		evidenceResult, aerr := validationcache.CheckEvidenceInRenderedCache(absRoot, run.TargetName, rendered)
-		if aerr != nil {
-			return fmt.Errorf("evidence coverage check failed: %v — the candidate cache was not published", aerr)
-		}
-		if !evidenceResult.Fresh {
-			return fmt.Errorf("gate-finalize rejected: %s — the candidate cache was not published", evidenceResult.Reason)
-		}
-	}
-
 	writtenPath, err := validationcache.PublishCache(absRoot, run.TargetKind, run.TargetName, run.Gate, rendered)
 	if err != nil {
 		return err
@@ -923,11 +913,11 @@ func validateConsumedDigests(absRoot string, run *gaterun.Run, spec *gaterun.Ses
 
 // validateReadDigests records the content identity of every named structural
 // read ref the unit validate catalog uses (sections, acceptance items,
-// promises, evidence-record sections), computed from the bytes the run judged.
-// A read region that cannot be bound to the plan-time snapshot — the file
-// drifted mid-run, disappeared, or does not parse — is left out of the map;
-// the next delta planner treats a missing identity as changed and re-runs its
-// objects (fail closed). The map only carries refs the current catalog reads.
+// promises), computed from the bytes the run judged. A read region that cannot
+// be bound to the plan-time snapshot — the file drifted mid-run, disappeared,
+// or does not parse — is left out of the map; the next delta planner treats a
+// missing identity as changed and re-runs its objects (fail closed). The map
+// only carries refs the current catalog reads.
 func validateReadDigests(absRoot string, run *gaterun.Run) map[string]string {
 	if run.Gate != gaterun.GateValidate || run.TargetKind != gaterun.TargetKindUnit || len(run.OwnSpecFiles) == 0 {
 		return nil
@@ -947,27 +937,7 @@ func validateReadDigests(absRoot string, run *gaterun.Run) map[string]string {
 	if err != nil {
 		return nil
 	}
-	var evidenceText string
-	var evidenceSections []validatekeys.EvidenceSection
-	for _, path := range run.OwnSpecFiles[1:] {
-		clean := filepath.ToSlash(path)
-		if !strings.Contains(clean, "/evidence/") {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(absRoot, filepath.FromSlash(path)))
-		if err != nil || !snapshotHashMatches(run, absRoot, path, data) {
-			continue
-		}
-		base := strings.TrimSuffix(filepath.Base(clean), ".md")
-		sections, err := validatekeys.ParseEvidenceRecord(base, specpaths.NormalizeText(string(data)), graph)
-		if err != nil {
-			continue
-		}
-		evidenceText = specpaths.NormalizeText(string(data))
-		evidenceSections = sections
-		break
-	}
-	digests := validatekeys.RegionReadDigests(string(mainData), graph, evidenceText, evidenceSections)
+	digests := validatekeys.RegionReadDigests(string(mainData), graph)
 	out := map[string]string{}
 	for ref, cid := range digests {
 		if allowed[ref] {
@@ -991,7 +961,7 @@ func snapshotHashMatches(run *gaterun.Run, absRoot, declared string, data []byte
 }
 
 // validateFilePresence records, for every `file:` ref the validate catalog
-// declares, whether the path existed at finalize. Check 6 and Check 9 read
+// declares, whether the path existed at finalize. Check 5 and Check 8 read
 // file existence; a later add/remove must invalidate those objects even when
 // the unit spec itself is unchanged.
 func validateFilePresence(absRoot string, run *gaterun.Run) map[string]bool {
@@ -1577,7 +1547,7 @@ func assembleEntries(absRoot string, run *gaterun.Run) ([]validationcache.FileEn
 			// snapshot still fails closed.
 			hash, ok := run.SnapshotHash(absRoot, ref)
 			if !ok || hash == "" {
-				return nil, fmt.Errorf("no evidence record for %q — the path is not in the plan-time input surface", ref)
+				return nil, fmt.Errorf("no input cache entry for %q — the path is not in the plan-time input surface", ref)
 			}
 			entry = &validationcache.FileEntry{Path: ref, Hash: hash}
 		}
@@ -1718,7 +1688,7 @@ func applyFailureStatuses(run *gaterun.Run, status map[string]string, entries []
 	return nil
 }
 
-// sortCheckKeys orders check keys numerically first (validate "1"-"10"), then
+// sortCheckKeys orders check keys numerically first (validate "1"-"9"), then
 // lexically (verify item ids, unit ids, "cross").
 func sortCheckKeys(keys []string) {
 	sort.Slice(keys, func(i, j int) bool {
@@ -1802,9 +1772,8 @@ func writeGateFinalizeUsage(w io.Writer) {
 	fmt.Fprintln(w, "files entry per run input-surface file (whole-file hash), attaches each")
 	fmt.Fprintln(w, "check's lens and failure status, derives the")
 	fmt.Fprintln(w, "failure-record status map mechanically, then re-reads and runs the gate's own")
-	fmt.Fprintln(w, "freshness chain (pass → FRESH, failure record → BLOCKED, salvage → STALE;")
-	fmt.Fprintln(w, "validate@ additionally checks evidence coverage). Result, blocking, severity")
-	fmt.Fprintln(w, "counts, and failure statuses are derived from accepted artifacts.")
+	fmt.Fprintln(w, "freshness chain (pass → FRESH, failure record → BLOCKED, salvage → STALE).")
+	fmt.Fprintln(w, "Result, blocking, severity counts, and failure statuses are derived from accepted artifacts.")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Flags:")
 	fmt.Fprintln(w, "  --run RUN_ID     gate run id printed by gate-plan (required)")

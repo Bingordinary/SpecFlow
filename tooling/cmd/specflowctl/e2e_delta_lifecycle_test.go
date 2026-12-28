@@ -70,7 +70,7 @@ func TestE2EMechanicalDeltaLifecycle(t *testing.T) {
 	if got := strings.Join(coverageKeysOf(deltaRun), ","); got != "external" {
 		t.Fatalf("external-only coverage = %s, want external", got)
 	}
-	if len(deltaRun.CarriedKeys) == 0 || !grContainsString(deltaRun.CarriedKeys, "5") {
+	if len(deltaRun.CarriedKeys) == 0 || !grContainsString(deltaRun.CarriedKeys, "4") {
 		t.Fatalf("the unaffected checks must carry, got %v", deltaRun.CarriedKeys)
 	}
 	grSubmitOK(t, root, deltaID, "external", grDependenciesReport(map[string][]string{
@@ -88,7 +88,7 @@ func TestE2EMechanicalDeltaLifecycle(t *testing.T) {
 	// still gets exactly one marker — the carried ones from the plan-time
 	// snapshot, the re-run ones from the accepted session.
 	markers := grCheckMarkerCounts(t, root, "validate")
-	for _, key := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"} {
+	for _, key := range []string{"1", "2", "3", "4", "5", "6", "7", "8", "9"} {
 		if markers[key] != 1 {
 			t.Fatalf("delta cache records check %q %d time(s), want exactly one (markers: %v)", key, markers[key], markers)
 		}
@@ -117,40 +117,6 @@ func TestE2EMechanicalDeltaLifecycle(t *testing.T) {
 	cache = grReadCache(t, root, "docs/specs/meta/validation/unit/auth/validate_result.md")
 	if !strings.Contains(cache, "basis: delta") {
 		t.Fatalf("expected a delta-basis cache, got:\n%s", cache)
-	}
-}
-
-// TestE2EDeletedOwnEvidenceForcesFullScope pins the own-content boundary:
-// deleting the evidence record removes it from run.OwnSpecFiles, but its
-// baseline entry still belongs to the unit's own spec union. The delta plan
-// must cover the full scope instead of classifying the removal as an external
-// ref.
-func TestE2EDeletedOwnEvidenceForcesFullScope(t *testing.T) {
-	root := createValidateRepo(t)
-	grEnableMissionLayout(t, root)
-	grWriteSpecItems(t, root, "auth", "none", "none", []string{"auth.core"})
-	main := "docs/specs/units/candidate/unit_auth.md"
-	evidence := "docs/specs/units/candidate/evidence/unit_auth.md"
-	grWriteFile(t, root, evidence, "---\nunit: auth\n---\n\n## auth.core — observed\n\nKeys:\n  - item:auth.core\n\nExtra observation.\n")
-
-	fullID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate")
-	grSubmitValidateSessions(t, root, fullID, main, evidence+": all")
-	grFinalizeOK(t, root, fullID)
-
-	if err := os.Remove(filepath.Join(root, evidence)); err != nil {
-		t.Fatal(err)
-	}
-
-	deltaID := grPlan(t, root, "--gate", "validate", "--unit", "auth", "--target", "candidate", "--mode", "delta")
-	run := mustLoadRun(t, root, deltaID)
-	if run.Mode != gaterun.ModeFull {
-		t.Fatalf("a deleted own evidence record must force the full scope, got mode %q", run.Mode)
-	}
-	if got := strings.Join(coverageKeysOf(run), ","); got != "document,design,acceptance,external" {
-		t.Fatalf("deleted-evidence coverage = %s, want the four groups", got)
-	}
-	if len(run.CarriedKeys) != 0 {
-		t.Fatalf("a full-scope plan carries nothing, got %v", run.CarriedKeys)
 	}
 }
 

@@ -14,10 +14,10 @@ func TestExplicitRerunKey(t *testing.T) {
 		},
 		RerunKeys: []string{"4"},
 	}
-	if !explicitRerunKey(validateRun, CoverageKey{Key: "design", Kind: SessionKindChecks}) {
+	if !explicitRerunKey(validateRun, CoverageKey{Key: "acceptance", Kind: SessionKindChecks}) {
 		t.Fatal("a --rerun check must force its whole coverage group")
 	}
-	if explicitRerunKey(validateRun, CoverageKey{Key: "acceptance", Kind: SessionKindChecks}) {
+	if explicitRerunKey(validateRun, CoverageKey{Key: "design", Kind: SessionKindChecks}) {
 		t.Fatal("a --rerun check must not force another group")
 	}
 

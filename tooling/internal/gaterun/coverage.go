@@ -506,8 +506,7 @@ func validateCoverage(run *Run, coverage []CoverageKey) error {
 }
 
 // targetLayerSpecRef resolves a target's own main file — a unit main spec or a
-// rule file — in the given layer (candidate or stable). The evidence record is
-// a separate file; callers that need the whole own-spec surface add it.
+// rule file — in the given layer (candidate or stable).
 func targetLayerSpecRef(targetKind, targetName, target string) string {
 	if targetKind == TargetKindRule {
 		if target == TargetCandidate {
@@ -522,15 +521,13 @@ func targetLayerSpecRef(targetKind, targetName, target string) string {
 }
 
 // mainSpecRef resolves the target's own main file — the unit main spec or the
-// rule file — in the run's target layer (candidate or stable). The evidence
-// record is a separate file; callers that need the whole own-spec surface add it.
+// rule file — in the run's target layer (candidate or stable).
 func mainSpecRef(run *Run) string {
 	return targetLayerSpecRef(run.TargetKind, run.TargetName, run.Target)
 }
 
 // requiredFiles lists the target's own main file — the file the assembled
-// cache evidence must cover (unit main spec; rule file). The evidence record is
-// covered by the evidence gate, not by this list.
+// cache evidence must cover (unit main spec; rule file).
 func requiredFiles(run *Run) []string {
 	return []string{mainSpecRef(run)}
 }
@@ -694,7 +691,7 @@ func BuildSessionSpec(repoRoot string, run *Run, keys []string) (*SessionSpec, e
 		}
 		var kept []string
 		for _, key := range spec.CheckKeys {
-			if checkHasObject[key] && !rerunChecks[key] && !(key == "8" && run.ReviewRules) {
+			if checkHasObject[key] && !rerunChecks[key] && !(key == "7" && run.ReviewRules) {
 				continue
 			}
 			kept = append(kept, key)
@@ -709,7 +706,7 @@ func BuildSessionSpec(repoRoot string, run *Run, keys []string) (*SessionSpec, e
 		if spec.ScanRowScoped {
 			spec.Context = append(spec.Context, "This is a row-scoped scan re-run: judge ONLY the assigned rows and report only their `row` lines — every other row of the scan is carried from the baseline record, and the aggregate `declarations.`/`surplus:`/`non_runnable:` summary lines and the overall verdict line are not part of this report. Assigned rows: "+strings.Join(spec.ScanRows, ", "))
 		} else {
-			spec.Context = append(spec.Context, "Report one `declarations.<class>:` line per declaration class, one `surplus:` line for the external-contract surplus scan, one `non_runnable:` line for the non-runnable assessment, and one `row <row-id>: <verdict> — files: <comma-separated code files>` line per assigned catalog row (framework/verification_scope.md §Unit-scan row bookkeeping). The assigned catalog rows are: "+strings.Join(spec.ScanRows, ", ")+". Declaration rows verify every structural declaration of one promise entry or evidence-record section and cite the files they verified them in; surplus rows judge one declared code file's undeclared externally visible behavior question; non-runnable rows assess one `runnable: no` item; the coverage row assesses the Step 5 Part 2 runnable-set coverage over the complete acceptance-item set.")
+			spec.Context = append(spec.Context, "Report one `declarations.<class>:` line per declaration class, one `surplus:` line for the external-contract surplus scan, one `non_runnable:` line for the non-runnable assessment, and one `row <row-id>: <verdict> — files: <comma-separated code files>` line per assigned catalog row (framework/verification_scope.md §Unit-scan row bookkeeping). The assigned catalog rows are: "+strings.Join(spec.ScanRows, ", ")+". Declaration rows verify every structural declaration of one promise entry and cite the files they verified them in; surplus rows judge one declared code file's undeclared externally visible behavior question; non-runnable rows assess one `runnable: no` item; the coverage row assesses the Step 5 Part 2 runnable-set coverage over the complete acceptance-item set.")
 		}
 	}
 	if kind == SessionKindChecks && run.TargetKind == TargetKindRule {
@@ -971,7 +968,7 @@ func sortedKeySet(keys map[string]bool) []string {
 // named by promise depends_on and the declared rule refs for its cross-unit
 // and constraint judgments. The logical refs here are the declared promise
 // providers and rule_refs only — a unit validate never carries unrelated peers
-// (Check 9 is the mechanical `specflowctl surfaces` audit and needs no peer
+// (Check 8 is the mechanical `specflowctl surfaces` audit and needs no peer
 // spec read ref).
 // Validate is a spec-truth gate: every group reads the unit's own spec truth
 // and the agent-declared shared inputs, and only the external group reads the
@@ -1015,8 +1012,8 @@ func affectsEvidencePaths(run *Run) []string {
 	return out
 }
 
-// ownSpecPaths lists the target's own spec files (unit main spec + evidence record
-// in the target layer; the rule file).
+// ownSpecPaths lists the target's own spec files (the unit main spec in the
+// target layer; the rule file).
 func ownSpecPaths(repoRoot string, run *Run) []string {
 	return append([]string(nil), run.OwnSpecFiles...)
 }
@@ -1068,13 +1065,12 @@ func allRefNames(run *Run) []string {
 
 // SynthesisEvidencePins pins the supplied evidence the accepted final
 // synthesis actually cited. The report is the citation record: a physical
-// evidence input or a logical reference it names (rule:{id}, unit:{name},
-// unit:{name}:evidence) is part of the synthesis's own object, so a
-// change to its resolved content re-runs the synthesis instead of carrying the
-// relationship conclusions silently. The logical spelling is pinned as
-// spelled; readers resolve it with judgments.ResolveEvidencePath, so a layer
-// move with unchanged content keeps the pin valid. The caller must have
-// verified the run snapshot.
+// evidence input or a logical reference it names (rule:{id}, unit:{name}) is
+// part of the synthesis's own object, so a change to its resolved content
+// re-runs the synthesis instead of carrying the relationship conclusions
+// silently. The logical spelling is pinned as spelled; readers resolve it with
+// judgments.ResolveEvidencePath, so a layer move with unchanged content keeps
+// the pin valid. The caller must have verified the run snapshot.
 func SynthesisEvidencePins(repoRoot string, run *Run, report string) []EvidencePin {
 	seen := map[string]bool{}
 	var pins []EvidencePin
@@ -1139,9 +1135,8 @@ func extraInputPaths(root string, run *Run) []string {
 
 // extraInputEntry maps one expanded evidence input to its carried form: a
 // spec object's physical path becomes its logical reference — a rule file to
-// rule:<id>, a unit main spec or evidence record to unit:<name> /
-// unit:<name>:evidence — so a layer move does not dangle the evidence
-// the run recorded for it.
+// rule:<id>, a unit main spec to unit:<name> — so a layer move does not dangle
+// the evidence the run recorded for it.
 func extraInputEntry(root, p string) string {
 	if ref, ok := LogicalRuleRefForPath(p); ok {
 		return ref
@@ -1169,10 +1164,10 @@ func appendUnique(base []string, values ...string) []string {
 
 // dependencySpecRefs lists the run's cross-object spec references: the logical
 // unit and rule references plus the physical provider spec files a stable run
-// resolves into the stable layer. The structural and dependency validate
-// groups read them (Check 4 reference integrity, Check 6 affects validity,
-// Check 7 cross-unit consistency); a stable run's provider refs are physical
-// so a candidate draft of the provider can never enter the confirmation.
+// resolves into the stable layer. The validate design and external groups
+// read them (affects validity and cross-unit consistency); a stable run's
+// provider refs are physical so a candidate draft of the provider can never
+// enter the confirmation.
 func dependencySpecRefs(run *Run) []string {
 	own := map[string]bool{}
 	for _, path := range run.OwnSpecFiles {

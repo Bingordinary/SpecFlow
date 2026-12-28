@@ -25,7 +25,7 @@ func TestProtocolSectionFingerprintBindsOnlyTheReadSection(t *testing.T) {
 		}
 	}
 	defer restore()
-	check5 := ProtocolSection{File: "unit_validate_checklist.md", Level: 2, Heading: "Check 5"}
+	check5 := ProtocolSection{File: "unit_validate_checklist.md", Level: 2, Heading: "Check 4"}
 	check2 := ProtocolSection{File: "unit_validate_checklist.md", Level: 2, Heading: "Check 2"}
 
 	fiveBefore, err := ProtocolSectionFingerprint(root, []ProtocolSection{check5})
@@ -37,9 +37,9 @@ func TestProtocolSectionFingerprintBindsOnlyTheReadSection(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	edited := strings.Replace(string(original), "## Check 5 — Acceptance coverage & verifiability\n", "## Check 5 — Acceptance coverage & verifiability\n\nfive edited\n", 1)
+	edited := strings.Replace(string(original), "## Check 4 — Acceptance coverage & verifiability\n", "## Check 4 — Acceptance coverage & verifiability\n\nfive edited\n", 1)
 	if edited == string(original) {
-		t.Fatal("Check 5 heading not found")
+		t.Fatal("Check 4 heading not found")
 	}
 	if err := os.WriteFile(path, []byte(edited), 0644); err != nil {
 		t.Fatal(err)
@@ -155,7 +155,7 @@ func TestProtocolNestedReportEditsKeepJudgments(t *testing.T) {
 		fingerprint              func() (string, error)
 	}{
 		{"unit_verify_checklist.md", "### Per-Item Report Format and Test Discovery", "## Step 2 — Acceptance alignment", func() (string, error) { return VerifySessionFingerprint(root, ProtocolSessionItem) }},
-		{"unit_validate_checklist.md", "## Body format (validate)", "## Check 10 —", func() (string, error) { return UnitValidateGroupFingerprint(root, []string{"1", "10"}) }},
+		{"unit_validate_checklist.md", "## Body format (validate)", "## Check 9 —", func() (string, error) { return UnitValidateGroupFingerprint(root, []string{"1", "9"}) }},
 		{"verification_scope.md", "#### Final Synthesis Mechanics", "### Final synthesis", func() (string, error) { return ProtocolSectionFingerprint(root, FinalSynthesisSections()) }},
 	} {
 		t.Run(tc.doc, func(t *testing.T) {

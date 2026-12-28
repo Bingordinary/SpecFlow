@@ -37,7 +37,7 @@ func TestProtocolSectionsResolveAgainstSourceDocs(t *testing.T) {
 	}{
 		{
 			name: "validate unit checks", gate: gaterun.GateValidate, targetKind: gaterun.TargetKindUnit,
-			kind: gaterun.SessionKindChecks, keys: []string{"2", "4", "5", "7", "8", "9", "10"},
+			kind: gaterun.SessionKindChecks, keys: []string{"2", "3", "4", "5", "6", "7", "8", "9"},
 			wantChunks: []protocolChunk{
 				{Source: "framework/unit_validate_checklist.md", Heading: "Target-layer applicability"},
 				{Source: "framework/unit_validate_checklist.md", Heading: "Prerequisite"},
@@ -45,12 +45,13 @@ func TestProtocolSectionsResolveAgainstSourceDocs(t *testing.T) {
 				{Source: "framework/unit_validate_checklist.md", Heading: "Severity handling"},
 				{Source: "framework/spec_writing_guide.md", Heading: "15.2 Externally observable only"},
 				{Source: "framework/unit_validate_checklist.md", Heading: "Check 2"},
+				{Source: "framework/unit_validate_checklist.md", Heading: "Check 3"},
 				{Source: "framework/unit_validate_checklist.md", Heading: "Check 4"},
 				{Source: "framework/unit_validate_checklist.md", Heading: "Check 5"},
+				{Source: "framework/unit_validate_checklist.md", Heading: "Check 6"},
 				{Source: "framework/unit_validate_checklist.md", Heading: "Check 7"},
 				{Source: "framework/unit_validate_checklist.md", Heading: "Check 8"},
 				{Source: "framework/unit_validate_checklist.md", Heading: "Check 9"},
-				{Source: "framework/unit_validate_checklist.md", Heading: "Check 10"},
 			},
 		},
 		{
@@ -143,25 +144,24 @@ func TestProtocolSectionsResolveAgainstSourceDocs(t *testing.T) {
 
 func TestValidateCheckSectionCoversSubChecks(t *testing.T) {
 	root := sourceRepoRoot(t)
-	chunks, err := inlineProtocol(root, "framework", []protocolSectionRef{{File: "unit_validate_checklist.md", Level: 2, Heading: "Check 5"}})
+	chunks, err := inlineProtocol(root, "framework", []protocolSectionRef{{File: "unit_validate_checklist.md", Level: 2, Heading: "Check 4"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(chunks) != 1 {
 		t.Fatalf("got %d chunks, want 1", len(chunks))
 	}
-	for _, sub := range []string{"Sub-check 5a", "Sub-check 5b", "Sub-check 5e"} {
+	for _, sub := range []string{"Sub-check 4a", "Sub-check 4b", "Sub-check 4e"} {
 		if !strings.Contains(chunks[0].Content, sub) {
-			t.Fatalf("Check 5 section omits %s", sub)
+			t.Fatalf("Check 4 section omits %s", sub)
 		}
 	}
 }
 
 // TestUnitValidateChecklistIsLayerAware locks the stable-only unit
 // confirmation fix onto the real checklist: the inlined Prerequisite resolves
-// the main spec and evidence record from the planned layer, Check 1's mechanical
-// pre-pass is candidate-only, and Check 8's promise-model command is
-// layer-parameterized, so a stable-only reviewer is not told to read a
+// the main spec from the planned layer, Check 1's mechanical pre-pass is
+// candidate-only, and Check 7's promise-model command is layer-parameterized, so a stable-only reviewer is not told to read a
 // candidate path or run a command that cannot succeed.
 func TestUnitValidateChecklistIsLayerAware(t *testing.T) {
 	root := sourceRepoRoot(t)
@@ -169,7 +169,7 @@ func TestUnitValidateChecklistIsLayerAware(t *testing.T) {
 		{File: "unit_validate_checklist.md", Level: 2, Heading: "Target-layer applicability"},
 		{File: "unit_validate_checklist.md", Level: 2, Heading: "Prerequisite"},
 		{File: "unit_validate_checklist.md", Level: 2, Heading: "Check 1"},
-		{File: "unit_validate_checklist.md", Level: 2, Heading: "Check 8"},
+		{File: "unit_validate_checklist.md", Level: 2, Heading: "Check 7"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -186,15 +186,15 @@ func TestUnitValidateChecklistIsLayerAware(t *testing.T) {
 	if !ok || !strings.Contains(check1, "candidate targets only") || !strings.Contains(check1, "A stable-only target runs no mechanical pre-pass") {
 		t.Fatalf("Check 1 is not layer-aware:\n%s", check1)
 	}
-	check8, ok := byHeading["Check 8"]
-	if !ok || !strings.Contains(check8, "specflowctl validate promise-model --unit <name> --layer <candidate|stable>") || strings.Contains(check8, "`validate candidate`") {
-		t.Fatalf("Check 8 is not layer-aware:\n%s", check8)
+	check7, ok := byHeading["Check 7"]
+	if !ok || !strings.Contains(check7, "specflowctl validate promise-model --unit <name> --layer <candidate|stable>") || strings.Contains(check7, "`validate candidate`") {
+		t.Fatalf("Check 7 is not layer-aware:\n%s", check7)
 	}
 }
 
 // TestUnitVerifyChecklistIsLayerAware locks the stable-only verify fix onto
-// the real checklist: the inlined Prerequisite resolves the main spec and
-// evidence record from the planned layer, and the layer section tells a stable-only
+// the real checklist: the inlined Prerequisite resolves the main spec from the
+// planned layer, and the layer section tells a stable-only
 // reviewer this is a drift confirmation that does not enter divergence
 // resolution.
 func TestUnitVerifyChecklistIsLayerAware(t *testing.T) {

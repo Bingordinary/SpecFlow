@@ -291,10 +291,10 @@ func TestParseNonBehaviorInlineList(t *testing.T) {
 	}
 }
 
-// TestCatalogWholeUnitJudgmentsReadEvidence pins the evidence-record input of
-// the whole-unit judgments that the checklist says must include it: goal-means,
-// cross-behavior interactions, scope, and acceptance coverage.
-func TestCatalogWholeUnitJudgmentsReadEvidence(t *testing.T) {
+// TestCatalogWholeUnitJudgmentsReadUnit pins that whole-unit judgments read
+// the unit main spec: goal-means, cross-behavior interactions, scope, and
+// acceptance coverage.
+func TestCatalogWholeUnitJudgmentsReadUnit(t *testing.T) {
 	g, err := Parse("auth", fixtureSpec)
 	if err != nil {
 		t.Fatal(err)
@@ -303,7 +303,7 @@ func TestCatalogWholeUnitJudgmentsReadEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog := BuildCatalog(g, CatalogInput{Unit: "auth", EvidenceBase: "unit_auth"}, contract)
+	catalog := BuildCatalog(g, CatalogInput{Unit: "auth"}, contract)
 	byID := map[string]Key{}
 	for _, key := range catalog.Keys {
 		byID[key.ID] = key
@@ -313,13 +313,13 @@ func TestCatalogWholeUnitJudgmentsReadEvidence(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing key %q", id)
 		}
-		if !contains(key.Reads, "evidence:unit_auth") {
-			t.Fatalf("%s reads %v, want evidence:unit_auth", id, key.Reads)
+		if !contains(key.Reads, "unit:auth") {
+			t.Fatalf("%s reads %v, want unit:auth", id, key.Reads)
 		}
 	}
 }
 
-// TestCatalogPairsItemsBySurfaceAndFile pins the Check 5b relation sources:
+// TestCatalogPairsItemsBySurfaceAndFile pins the Check 4b relation sources:
 // items that share only a verification surface or an affects.files entry are
 // still compared for contradictions, because the checklist requires that
 // comparison even when they share no promise or source.
@@ -471,7 +471,7 @@ acceptance_item_set:
 // TestOversizedContradictionClusterPreservesAllPairs proves the split of a
 // large connected group into bounded covering clusters: every cluster stays
 // within the size limit and every original pair still appears together in at
-// least one cluster, so no Check 5b comparison is dropped.
+// least one cluster, so no Check 4b comparison is dropped.
 func TestOversizedContradictionClusterPreservesAllPairs(t *testing.T) {
 	var b strings.Builder
 	b.WriteString("---\nid: auth\n---\n# Auth\n## Design Narrative\n### Shared\nShared behavior.\n## Promises\npromises:\n- id: auth.core\n  summary: Core.\n  source: [Shared]\n  contract: {invariants: [core]}\n## Acceptance Items\nacceptance_item_set:\n")

@@ -841,7 +841,7 @@ func SpecAnchorDep(text, anchor string) (string, bool) {
 	return "", false
 }
 
-// ClauseBasisDep resolves one Check 8 clause report's declared unit-spec
+// ClauseBasisDep resolves one Check 7 clause report's declared unit-spec
 // basis anchor to the dependency pin that records it. `whole-unit` pins the
 // complete normalized unit spec (an explicit whole-spec dependency); `item:`
 // names an acceptance item region; `promise:` names a promise entry; every

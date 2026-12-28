@@ -9,16 +9,15 @@ import (
 
 // RegionReadDigests computes the content identity of every structural region a
 // validate object can read by name: main-spec sections, acceptance items, and
-// promises, plus the unit's evidence-record sections. The identity is the
-// RegionCID of the region's normalized text, so it changes if and only if that
-// region's content changes — the planner compares these identities across runs
-// instead of inferring region changes from line-range overlaps.
+// promises. The identity is the RegionCID of the region's normalized text, so
+// it changes if and only if that region's content changes — the planner
+// compares these identities across runs instead of inferring region changes
+// from line-range overlaps.
 //
-// Callers pass the main-spec graph parsed from the same (normalized) main text
-// and the evidence sections parsed from the same evidence text. Refs that do
-// not resolve to a region are absent from the result; callers treat a missing
-// identity as changed (fail closed).
-func RegionReadDigests(mainText string, g *Graph, evidenceText string, evidenceSections []EvidenceSection) map[string]string {
+// Callers pass the main-spec graph parsed from the same (normalized) main text.
+// Refs that do not resolve to a region are absent from the result; callers
+// treat a missing identity as changed (fail closed).
+func RegionReadDigests(mainText string, g *Graph) map[string]string {
 	out := map[string]string{}
 	if g != nil {
 		lines := normalizedLines(mainText)
@@ -35,14 +34,6 @@ func RegionReadDigests(mainText string, g *Graph, evidenceText string, evidenceS
 		for _, promise := range g.Promises {
 			if text, ok := regionText(lines, promise.Start, promise.End); ok {
 				out[promiseRef(promise.ID)] = contenthash.RegionCID(text)
-			}
-		}
-	}
-	if strings.TrimSpace(evidenceText) != "" {
-		lines := normalizedLines(evidenceText)
-		for _, section := range evidenceSections {
-			if text, ok := regionText(lines, section.Start, section.End); ok {
-				out[EvidenceSectionRef(section.Item)] = contenthash.RegionCID(text)
 			}
 		}
 	}

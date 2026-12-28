@@ -111,4 +111,4 @@ Use this whenever you update. It also works when a runtime breaking change stops
 
 Shared implementation files may be associated with multiple units. Verify checks declared behavior against declared code and reuses immutable judgment records when their recorded dependencies still hold. Related stable acceptance requirements must remain aligned before promote. See `framework/shared_judgments.md` for records, delta invalidation and protocol binding.
 
-Spec deletion is an ordinary file edit: delete the candidate file, and its stable file to retire a whole unit or rule. Promote mirrors the candidate file set into stable, so an evidence record the candidate drops is removed on promote once it is declared with `--drop-evidence`.
+Spec deletion is an ordinary file edit: delete the candidate file, and its stable file to retire a whole unit or rule. Promote mirrors the candidate spec into stable.
