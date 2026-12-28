@@ -9,6 +9,7 @@ GEMINI.md
 REVIEW_EXPERIENCE_RULES.md
 /docs/
 .tmp/
+.codegraph/
 .claude/
 .opencode/
 reference/
